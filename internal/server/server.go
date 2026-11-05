@@ -1,0 +1,290 @@
+package server
+
+import (
+	"embed"
+	"encoding/json"
+	"fmt"
+	"io"
+	"io/fs"
+	"net/http"
+	"os"
+	"path"
+	"strconv"
+	"strings"
+
+	"placement-tracker/internal/db"
+	"placement-tracker/internal/models"
+)
+
+//go:embed dist/*
+var distFS embed.FS
+
+type Server struct {
+	repo        *db.Repository
+	profilePath string
+	port        int
+	host        string
+}
+
+func NewServer(repo *db.Repository, profilePath string, host string, port int) *Server {
+	if host == "" {
+		host = "127.0.0.1"
+	}
+	if port <= 0 {
+		port = 8080
+	}
+	return &Server{
+		repo:        repo,
+		profilePath: profilePath,
+		host:        host,
+		port:        port,
+	}
+}
+
+func (s *Server) Start() error {
+	mux := http.NewServeMux()
+
+	// API Routes
+	mux.HandleFunc("/api/placements", s.handlePlacements)
+	mux.HandleFunc("/api/placements/", s.handlePlacementByID)
+	mux.HandleFunc("/api/metrics", s.handleMetrics)
+	mux.HandleFunc("/api/profile", s.handleProfile)
+	mux.HandleFunc("/api/reports/", s.handleReportContent)
+
+	// Embedded SPA Static Files
+	embeddedSub, err := fs.Sub(distFS, "dist")
+	if err != nil {
+		return fmt.Errorf("failed to open embedded dist filesystem: %w", err)
+	}
+
+	fileServer := http.FileServer(http.FS(embeddedSub))
+
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		// If requesting an API route that didn't match, return 404
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			http.NotFound(w, r)
+			return
+		}
+
+		cleanPath := path.Clean(r.URL.Path)
+		if cleanPath == "/" {
+			fileServer.ServeHTTP(w, r)
+			return
+		}
+
+		// Check if file exists in embedded assets
+		trimmedPath := strings.TrimPrefix(cleanPath, "/")
+		f, err := embeddedSub.Open(trimmedPath)
+		if err == nil {
+			_ = f.Close()
+			fileServer.ServeHTTP(w, r)
+			return
+		}
+
+		// Fallback to index.html for SPA client-side routing
+		indexFile, err := embeddedSub.Open("index.html")
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		defer indexFile.Close()
+
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = io.Copy(w, indexFile)
+	})
+
+	addr := fmt.Sprintf("%s:%d", s.host, s.port)
+	fmt.Printf("\n🚀 Web Dashboard running at http://%s\n", addr)
+	fmt.Printf("   Press Ctrl+C to stop the server\n\n")
+
+	return http.ListenAndServe(addr, corsMiddleware(mux))
+}
+
+func corsMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) handlePlacements(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		status := r.URL.Query().Get("status")
+		search := r.URL.Query().Get("search")
+		list, err := s.repo.ListPlacements(status, search)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		writeJSON(w, http.StatusOK, list)
+
+	case http.MethodPost:
+		var p models.Placement
+		if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
+			http.Error(w, "invalid request body: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		if p.CompanyName == "" || p.Role == "" {
+			http.Error(w, "company_name and role are required", http.StatusBadRequest)
+			return
+		}
+		saved, err := s.repo.AddPlacement(&p, "web")
+		if err != nil {
+			http.Error(w, "failed to add placement: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		writeJSON(w, http.StatusCreated, saved)
+
+	default:
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	}
+}
+
+func (s *Server) handlePlacementByID(w http.ResponseWriter, r *http.Request) {
+	// Pattern: /api/placements/{id} or /api/placements/{id}/status or /api/placements/{id}/notes
+	relPath := strings.TrimPrefix(r.URL.Path, "/api/placements/")
+	parts := strings.Split(relPath, "/")
+	if len(parts) == 0 || parts[0] == "" {
+		http.NotFound(w, r)
+		return
+	}
+
+	id, err := strconv.ParseInt(parts[0], 10, 64)
+	if err != nil {
+		http.Error(w, "invalid placement id", http.StatusBadRequest)
+		return
+	}
+
+	if len(parts) == 1 {
+		// /api/placements/{id}
+		switch r.Method {
+		case http.MethodGet:
+			p, err := s.repo.GetPlacement(id)
+			if err != nil {
+				http.NotFound(w, r)
+				return
+			}
+			writeJSON(w, http.StatusOK, p)
+
+		case http.MethodDelete:
+			err := s.repo.DeletePlacement(id)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
+
+		default:
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		}
+		return
+	}
+
+	subResource := parts[1]
+	switch subResource {
+	case "status":
+		if r.Method != http.MethodPatch && r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		var payload struct {
+			Status string `json:"status"`
+			Note   string `json:"note"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			http.Error(w, "invalid request body", http.StatusBadRequest)
+			return
+		}
+		err := s.repo.UpdateStatus(id, models.PlacementStatus(payload.Status), payload.Note, "web")
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"status": "updated"})
+
+	case "notes":
+		if r.Method != http.MethodPatch && r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		var payload struct {
+			Notes string `json:"notes"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			http.Error(w, "invalid request body", http.StatusBadRequest)
+			return
+		}
+		err := s.repo.UpdateNotes(id, payload.Notes)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"status": "updated"})
+
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
+	metrics, err := s.repo.GetMetrics()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusOK, metrics)
+}
+
+func (s *Server) handleProfile(w http.ResponseWriter, r *http.Request) {
+	profile, err := models.LoadProfile(s.profilePath)
+	if err != nil {
+		// Return empty object if profile.json is missing
+		writeJSON(w, http.StatusOK, map[string]string{"error": "profile.json not found"})
+		return
+	}
+	writeJSON(w, http.StatusOK, profile)
+}
+
+func (s *Server) handleReportContent(w http.ResponseWriter, r *http.Request) {
+	relPath := strings.TrimPrefix(r.URL.Path, "/api/reports/")
+	id, err := strconv.ParseInt(relPath, 10, 64)
+	if err != nil {
+		http.Error(w, "invalid report id", http.StatusBadRequest)
+		return
+	}
+
+	p, err := s.repo.GetPlacement(id)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+
+	if p.ReportPath != "" {
+		data, err := os.ReadFile(p.ReportPath)
+		if err == nil {
+			w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+			_, _ = w.Write(data)
+			return
+		}
+	}
+
+	// Fallback to on-the-fly markdown generator
+	md := db.GenerateReportMarkdown(p)
+	w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+	_, _ = w.Write([]byte(md))
+}
+
+func writeJSON(w http.ResponseWriter, status int, data interface{}) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(data)
+}

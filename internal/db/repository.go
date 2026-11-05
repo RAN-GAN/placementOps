@@ -1,0 +1,369 @@
+package db
+
+import (
+	"fmt"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"placement-tracker/internal/models"
+)
+
+type Repository struct {
+	db      *DB
+	baseDir string
+}
+
+func NewRepository(database *DB, baseDir string) *Repository {
+	return &Repository{
+		db:      database,
+		baseDir: baseDir,
+	}
+}
+
+func (r *Repository) GetNextReportNumber() (int, error) {
+	var nextNum int
+	err := r.db.QueryRow("SELECT COALESCE(MAX(report_number), 0) + 1 FROM placements").Scan(&nextNum)
+	if err != nil {
+		return 1, err
+	}
+	return nextNum, nil
+}
+
+func (r *Repository) AddPlacement(p *models.Placement, source string) (*models.Placement, error) {
+	if p.ReportNumber <= 0 {
+		nextNum, err := r.GetNextReportNumber()
+		if err != nil {
+			return nil, fmt.Errorf("failed to get next report number: %w", err)
+		}
+		p.ReportNumber = nextNum
+	}
+
+	now := time.Now()
+	if p.CreatedAt.IsZero() {
+		p.CreatedAt = now
+	}
+	p.UpdatedAt = now
+
+	if p.Status == "" {
+		p.Status = models.StatusDiscovered
+	}
+	if p.EligibilityVerdict == "" {
+		p.EligibilityVerdict = models.VerdictEligible
+	}
+	if p.Tier == "" {
+		p.Tier = "Dream"
+	}
+	if source == "" {
+		source = "agent"
+	}
+
+	// 1. Write the markdown report file
+	reportsDir := filepath.Join(r.baseDir, "reports")
+	reportPath, err := WriteReportFile(p, reportsDir)
+	if err != nil {
+		return nil, fmt.Errorf("failed to write report markdown: %w", err)
+	}
+	p.ReportPath = reportPath
+
+	// 2. Insert into SQLite placements table
+	query := `
+	INSERT INTO placements (
+		report_number, company_name, role, job_type, tier, location,
+		ctc, ctc_numeric, stipend, eligibility_verdict, eligibility_reasons,
+		min_cgpa, allowed_branches, graduation_year, match_score,
+		matching_skills, missing_skills, prep_insights, selection_rounds,
+		deadline, oa_date, interview_date, apply_url, raw_message,
+		status, notes, report_path, created_at, updated_at
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`
+	res, err := r.db.Exec(query,
+		p.ReportNumber, p.CompanyName, p.Role, p.JobType, p.Tier, p.Location,
+		p.CTC, p.CTCNumeric, p.Stipend, string(p.EligibilityVerdict), StringSliceToJSON(p.EligibilityReasons),
+		p.MinCGPA, StringSliceToJSON(p.AllowedBranches), p.GraduationYear, p.MatchScore,
+		StringSliceToJSON(p.MatchingSkills), StringSliceToJSON(p.MissingSkills),
+		StringSliceToJSON(p.PrepInsights), StringSliceToJSON(p.SelectionRounds),
+		p.Deadline, p.OADate, p.InterviewDate, p.ApplyURL, p.RawMessage,
+		string(p.Status), p.Notes, p.ReportPath, p.CreatedAt, p.UpdatedAt,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("failed to insert placement in database: %w", err)
+	}
+
+	id, err := res.LastInsertId()
+	if err != nil {
+		return nil, fmt.Errorf("failed to get last insert id: %w", err)
+	}
+	p.ID = id
+
+	// 3. Insert status log
+	statusQuery := `
+	INSERT INTO status_history (placement_id, from_status, to_status, changed_at, source, note)
+	VALUES (?, ?, ?, ?, ?, ?)
+	`
+	_, _ = r.db.Exec(statusQuery, p.ID, "-", string(p.Status), now, source, "Initial placement registration")
+
+	// 4. Append to status-log.tsv
+	tsvPath := filepath.Join(r.baseDir, "data", "status-log.tsv")
+	_ = AppendStatusLog(tsvPath, models.StatusLogEntry{
+		ID:          p.ID,
+		PlacementID: p.ID,
+		FromStatus:  "-",
+		ToStatus:    string(p.Status),
+		ChangedAt:   now,
+		Source:      source,
+		Note:        "Initial placement registration",
+	})
+
+	// 5. Update applications.md table
+	_ = r.SyncAllToMarkdown()
+
+	return p, nil
+}
+
+func (r *Repository) GetPlacement(id int64) (*models.Placement, error) {
+	query := `SELECT id, report_number, company_name, role, job_type, tier, location,
+		ctc, ctc_numeric, stipend, eligibility_verdict, eligibility_reasons,
+		min_cgpa, allowed_branches, graduation_year, match_score,
+		matching_skills, missing_skills, prep_insights, selection_rounds,
+		deadline, oa_date, interview_date, apply_url, raw_message,
+		status, notes, report_path, created_at, updated_at
+	FROM placements WHERE id = ?`
+
+	var p models.Placement
+	var eligReasons, allowedBranches, matchingSkills, missingSkills, prepInsights, selectionRounds string
+	var verdict, status string
+
+	row := r.db.QueryRow(query, id)
+	err := row.Scan(
+		&p.ID, &p.ReportNumber, &p.CompanyName, &p.Role, &p.JobType, &p.Tier, &p.Location,
+		&p.CTC, &p.CTCNumeric, &p.Stipend, &verdict, &eligReasons,
+		&p.MinCGPA, &allowedBranches, &p.GraduationYear, &p.MatchScore,
+		&matchingSkills, &missingSkills, &prepInsights, &selectionRounds,
+		&p.Deadline, &p.OADate, &p.InterviewDate, &p.ApplyURL, &p.RawMessage,
+		&status, &p.Notes, &p.ReportPath, &p.CreatedAt, &p.UpdatedAt,
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	p.EligibilityVerdict = models.EligibilityVerdict(verdict)
+	p.Status = models.PlacementStatus(status)
+	p.EligibilityReasons = JSONToStringSlice(eligReasons)
+	p.AllowedBranches = JSONToStringSlice(allowedBranches)
+	p.MatchingSkills = JSONToStringSlice(matchingSkills)
+	p.MissingSkills = JSONToStringSlice(missingSkills)
+	p.PrepInsights = JSONToStringSlice(prepInsights)
+	p.SelectionRounds = JSONToStringSlice(selectionRounds)
+
+	return &p, nil
+}
+
+func (r *Repository) ListPlacements(statusFilter string, search string) ([]models.Placement, error) {
+	query := `SELECT id, report_number, company_name, role, job_type, tier, location,
+		ctc, ctc_numeric, stipend, eligibility_verdict, eligibility_reasons,
+		min_cgpa, allowed_branches, graduation_year, match_score,
+		matching_skills, missing_skills, prep_insights, selection_rounds,
+		deadline, oa_date, interview_date, apply_url, raw_message,
+		status, notes, report_path, created_at, updated_at
+	FROM placements WHERE 1=1`
+
+	var args []interface{}
+	if statusFilter != "" && statusFilter != "All" {
+		query += " AND status = ?"
+		args = append(args, statusFilter)
+	}
+
+	if search != "" {
+		searchTerm := "%" + strings.ToLower(search) + "%"
+		query += " AND (LOWER(company_name) LIKE ? OR LOWER(role) LIKE ? OR LOWER(matching_skills) LIKE ?)"
+		args = append(args, searchTerm, searchTerm, searchTerm)
+	}
+
+	query += " ORDER BY report_number DESC"
+
+	rows, err := r.db.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var placements []models.Placement
+	for rows.Next() {
+		var p models.Placement
+		var eligReasons, allowedBranches, matchingSkills, missingSkills, prepInsights, selectionRounds string
+		var verdict, status string
+
+		err := rows.Scan(
+			&p.ID, &p.ReportNumber, &p.CompanyName, &p.Role, &p.JobType, &p.Tier, &p.Location,
+			&p.CTC, &p.CTCNumeric, &p.Stipend, &verdict, &eligReasons,
+			&p.MinCGPA, &allowedBranches, &p.GraduationYear, &p.MatchScore,
+			&matchingSkills, &missingSkills, &prepInsights, &selectionRounds,
+			&p.Deadline, &p.OADate, &p.InterviewDate, &p.ApplyURL, &p.RawMessage,
+			&status, &p.Notes, &p.ReportPath, &p.CreatedAt, &p.UpdatedAt,
+		)
+		if err != nil {
+			return nil, err
+		}
+
+		p.EligibilityVerdict = models.EligibilityVerdict(verdict)
+		p.Status = models.PlacementStatus(status)
+		p.EligibilityReasons = JSONToStringSlice(eligReasons)
+		p.AllowedBranches = JSONToStringSlice(allowedBranches)
+		p.MatchingSkills = JSONToStringSlice(matchingSkills)
+		p.MissingSkills = JSONToStringSlice(missingSkills)
+		p.PrepInsights = JSONToStringSlice(prepInsights)
+		p.SelectionRounds = JSONToStringSlice(selectionRounds)
+
+		placements = append(placements, p)
+	}
+
+	return placements, nil
+}
+
+func (r *Repository) UpdateStatus(id int64, newStatus models.PlacementStatus, note string, source string) error {
+	p, err := r.GetPlacement(id)
+	if err != nil {
+		return fmt.Errorf("placement not found: %w", err)
+	}
+
+	oldStatus := p.Status
+	if oldStatus == newStatus {
+		return nil
+	}
+
+	now := time.Now()
+	_, err = r.db.Exec("UPDATE placements SET status = ?, updated_at = ? WHERE id = ?", string(newStatus), now, id)
+	if err != nil {
+		return fmt.Errorf("failed to update status: %w", err)
+	}
+
+	if source == "" {
+		source = "user"
+	}
+
+	_, _ = r.db.Exec("INSERT INTO status_history (placement_id, from_status, to_status, changed_at, source, note) VALUES (?, ?, ?, ?, ?, ?)",
+		id, string(oldStatus), string(newStatus), now, source, note)
+
+	tsvPath := filepath.Join(r.baseDir, "data", "status-log.tsv")
+	_ = AppendStatusLog(tsvPath, models.StatusLogEntry{
+		ID:          id,
+		PlacementID: id,
+		FromStatus:  string(oldStatus),
+		ToStatus:    string(newStatus),
+		ChangedAt:   now,
+		Source:      source,
+		Note:        note,
+	})
+
+	// Refresh markdown report and tracker table
+	p.Status = newStatus
+	p.UpdatedAt = now
+	reportsDir := filepath.Join(r.baseDir, "reports")
+	_, _ = WriteReportFile(p, reportsDir)
+	_ = r.SyncAllToMarkdown()
+
+	return nil
+}
+
+func (r *Repository) UpdateNotes(id int64, notes string) error {
+	p, err := r.GetPlacement(id)
+	if err != nil {
+		return fmt.Errorf("placement not found: %w", err)
+	}
+
+	now := time.Now()
+	_, err = r.db.Exec("UPDATE placements SET notes = ?, updated_at = ? WHERE id = ?", notes, now, id)
+	if err != nil {
+		return fmt.Errorf("failed to update notes: %w", err)
+	}
+
+	p.Notes = notes
+	p.UpdatedAt = now
+	reportsDir := filepath.Join(r.baseDir, "reports")
+	_, _ = WriteReportFile(p, reportsDir)
+
+	return nil
+}
+
+func (r *Repository) DeletePlacement(id int64) error {
+	_, err := r.db.Exec("DELETE FROM placements WHERE id = ?", id)
+	if err != nil {
+		return err
+	}
+	return r.SyncAllToMarkdown()
+}
+
+func (r *Repository) GetMetrics() (*models.PlacementMetrics, error) {
+	placements, err := r.ListPlacements("All", "")
+	if err != nil {
+		return nil, err
+	}
+
+	m := &models.PlacementMetrics{
+		TotalDrives: len(placements),
+		TopSkills:   []models.SkillFrequency{},
+	}
+
+	skillMap := make(map[string]int)
+	var totalCTC float64
+	var ctcCount int
+
+	for _, p := range placements {
+		switch p.Status {
+		case models.StatusApplied:
+			m.AppliedCount++
+		case models.StatusOA:
+			m.OACount++
+		case models.StatusInterview:
+			m.InterviewCount++
+		case models.StatusOffer:
+			m.OfferCount++
+		case models.StatusRejected:
+			m.RejectedCount++
+		}
+
+		if p.EligibilityVerdict == models.VerdictEligible {
+			m.EligibleCount++
+		}
+
+		if p.CTCNumeric > 0 {
+			totalCTC += p.CTCNumeric
+			ctcCount++
+			if p.CTCNumeric > m.MaxCTC {
+				m.MaxCTC = p.CTCNumeric
+			}
+		}
+
+		for _, s := range p.MatchingSkills {
+			skillMap[strings.TrimSpace(s)]++
+		}
+		for _, s := range p.MissingSkills {
+			skillMap[strings.TrimSpace(s)]++
+		}
+	}
+
+	if ctcCount > 0 {
+		m.AvgCTC = totalCTC / float64(ctcCount)
+	}
+
+	for skill, count := range skillMap {
+		if skill != "" {
+			m.TopSkills = append(m.TopSkills, models.SkillFrequency{
+				Skill: skill,
+				Count: count,
+			})
+		}
+	}
+
+	return m, nil
+}
+
+func (r *Repository) SyncAllToMarkdown() error {
+	placements, err := r.ListPlacements("All", "")
+	if err != nil {
+		return err
+	}
+	tablePath := filepath.Join(r.baseDir, "data", "applications.md")
+	return UpdateApplicationsMarkdown(tablePath, placements)
+}

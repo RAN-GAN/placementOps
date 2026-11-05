@@ -1,0 +1,65 @@
+package models
+
+import (
+	"encoding/json"
+	"os"
+)
+
+type EducationProfile struct {
+	College           string  `json:"college"`
+	Degree            string  `json:"degree"`
+	Branch            string  `json:"branch"`
+	BranchCode        string  `json:"branch_code"`
+	GraduationYear    int     `json:"graduation_year"`
+	CurrentSemester   int     `json:"current_semester"`
+	CGPA              float64 `json:"cgpa"`
+	TenthPercentage   float64 `json:"tenth_percentage"`
+	TwelfthPercentage float64 `json:"twelfth_percentage"`
+	ActiveBacklogs    int     `json:"active_backlogs"`
+	HistoryBacklogs   int     `json:"history_of_backlogs"`
+}
+
+type PreferencesProfile struct {
+	TargetRoles        []string `json:"target_roles"`
+	MinCTCLPA          float64  `json:"min_ctc_lpa"`
+	PreferredLocations []string `json:"preferred_locations"`
+	JobTypes           []string `json:"job_types"`
+}
+
+type SkillsProfile struct {
+	Languages      []string `json:"languages"`
+	Frontend       []string `json:"frontend"`
+	Backend        []string `json:"backend"`
+	Databases      []string `json:"databases"`
+	ToolsAndDevOps []string `json:"tools_and_devops"`
+	CoreCS         []string `json:"core_cs"`
+}
+
+type ProjectProfile struct {
+	Title       string   `json:"title"`
+	TechStack   []string `json:"tech_stack"`
+	Description string   `json:"description"`
+}
+
+type CandidateProfile struct {
+	Name        string             `json:"name"`
+	Email       string             `json:"email"`
+	Phone       string             `json:"phone"`
+	Education   EducationProfile   `json:"education"`
+	Preferences PreferencesProfile `json:"preferences"`
+	Skills      SkillsProfile      `json:"skills"`
+	Projects    []ProjectProfile   `json:"projects"`
+}
+
+// LoadProfile reads and unmarshals profile.json
+func LoadProfile(path string) (*CandidateProfile, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var p CandidateProfile
+	if err := json.Unmarshal(data, &p); err != nil {
+		return nil, err
+	}
+	return &p, nil
+}

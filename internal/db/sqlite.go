@@ -1,0 +1,97 @@
+package db
+
+import (
+	"database/sql"
+	"fmt"
+	"os"
+	"path/filepath"
+
+	_ "modernc.org/sqlite"
+)
+
+type DB struct {
+	*sql.DB
+	path string
+}
+
+func Open(dbPath string) (*DB, error) {
+	dir := filepath.Dir(dbPath)
+	if dir != "" && dir != "." {
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			return nil, fmt.Errorf("failed to create db directory: %w", err)
+		}
+	}
+
+	dsn := fmt.Sprintf("%s?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)", dbPath)
+	conn, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, fmt.Errorf("failed to open sqlite database: %w", err)
+	}
+
+	if err := conn.Ping(); err != nil {
+		return nil, fmt.Errorf("failed to ping sqlite database: %w", err)
+	}
+
+	database := &DB{DB: conn, path: dbPath}
+	if err := database.migrate(); err != nil {
+		_ = conn.Close()
+		return nil, fmt.Errorf("failed to run migrations: %w", err)
+	}
+
+	return database, nil
+}
+
+func (d *DB) migrate() error {
+	schema := `
+	CREATE TABLE IF NOT EXISTS placements (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		report_number INTEGER NOT NULL DEFAULT 0,
+		company_name TEXT NOT NULL,
+		role TEXT NOT NULL,
+		job_type TEXT DEFAULT 'Full-time',
+		tier TEXT DEFAULT 'Dream',
+		location TEXT DEFAULT '',
+		ctc TEXT DEFAULT '',
+		ctc_numeric REAL DEFAULT 0.0,
+		stipend TEXT DEFAULT '',
+		eligibility_verdict TEXT DEFAULT 'ELIGIBLE',
+		eligibility_reasons TEXT DEFAULT '[]',
+		min_cgpa REAL DEFAULT 0.0,
+		allowed_branches TEXT DEFAULT '[]',
+		graduation_year INTEGER DEFAULT 0,
+		match_score INTEGER DEFAULT 0,
+		matching_skills TEXT DEFAULT '[]',
+		missing_skills TEXT DEFAULT '[]',
+		prep_insights TEXT DEFAULT '[]',
+		selection_rounds TEXT DEFAULT '[]',
+		deadline TEXT DEFAULT '',
+		oa_date TEXT DEFAULT '',
+		interview_date TEXT DEFAULT '',
+		apply_url TEXT DEFAULT '',
+		raw_message TEXT DEFAULT '',
+		status TEXT NOT NULL DEFAULT 'Discovered',
+		notes TEXT DEFAULT '',
+		report_path TEXT DEFAULT '',
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+		updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+	);
+
+	CREATE INDEX IF NOT EXISTS idx_placements_status ON placements(status);
+	CREATE INDEX IF NOT EXISTS idx_placements_company ON placements(company_name);
+	CREATE INDEX IF NOT EXISTS idx_placements_report_number ON placements(report_number);
+
+	CREATE TABLE IF NOT EXISTS status_history (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		placement_id INTEGER NOT NULL REFERENCES placements(id) ON DELETE CASCADE,
+		from_status TEXT NOT NULL,
+		to_status TEXT NOT NULL,
+		changed_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+		source TEXT DEFAULT 'cli',
+		note TEXT DEFAULT ''
+	);
+
+	CREATE INDEX IF NOT EXISTS idx_status_history_placement ON status_history(placement_id);
+	`
+	_, err := d.Exec(schema)
+	return err
+}

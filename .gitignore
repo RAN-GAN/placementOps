@@ -1,0 +1,23 @@
+# Binaries
+placement
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+
+# Database
+placements.db
+placements.db-shm
+placements.db-wal
+
+# Go build & cache
+.go/
+
+# Node modules & build
+web/node_modules/
+web/dist/
+
+# System files
+.DS_Store
+Thumbs.db

@@ -1,6 +1,1 @@
 id	placement_id	date	from	to	source	note
-1	1	2026-11-05T15:56:46+05:30	-	Discovered	agent	Initial placement registration
-2	2	2026-11-05T15:58:32+05:30	-	Applied	agent	Initial placement registration
-3	3	2026-11-05T15:58:42+05:30	-	OA Scheduled	agent	Initial placement registration
-4	4	2026-11-05T15:58:55+05:30	-	Interview	agent	Initial placement registration
-5	5	2026-11-05T15:58:55+05:30	-	Offer	agent	Initial placement registration

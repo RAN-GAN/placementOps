@@ -5,19 +5,31 @@ import { TableView } from './components/TableView';
 import { AnalyticsView } from './components/AnalyticsView';
 import { PlacementDetail } from './components/PlacementDetail';
 import { AddPlacementModal } from './components/AddPlacementModal';
-import { 
-  Kanban, 
-  Table, 
-  BarChart3, 
-  Plus, 
-  RefreshCw, 
-  Terminal, 
-  Database,
-  Building2
+import {
+  Kanban,
+  Table,
+  BarChart3,
+  Plus,
+  RefreshCw,
+  Target,
 } from 'lucide-react';
 
+type View = 'kanban' | 'table' | 'analytics';
+
+const VIEWS: { id: View; label: string; Icon: typeof Kanban }[] = [
+  { id: 'kanban', label: 'Pipeline', Icon: Kanban },
+  { id: 'table', label: 'Table', Icon: Table },
+  { id: 'analytics', label: 'Analytics', Icon: BarChart3 },
+];
+
 export default function App() {
-  const [activeTab, setActiveTab] = useState<'kanban' | 'table' | 'analytics'>('kanban');
+  const [activeTab, setActiveTab] = useState<View>(() => {
+    const hash = window.location.hash.toLowerCase();
+    if (hash.includes('table')) return 'table';
+    if (hash.includes('analytics')) return 'analytics';
+    return 'kanban';
+  });
+
   const [placements, setPlacements] = useState<Placement[]>([]);
   const [metrics, setMetrics] = useState<PlacementMetrics>({
     total_drives: 0,
@@ -33,8 +45,14 @@ export default function App() {
   });
   const [profile, setProfile] = useState<CandidateProfile | null>(null);
   const [selectedPlacement, setSelectedPlacement] = useState<Placement | null>(null);
-  const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+  const [isAddModalOpen, setIsAddModalOpen] = useState(() => window.location.hash.toLowerCase().includes('modal=add'));
   const [isLoading, setIsLoading] = useState(true);
+
+  // Sync tab with URL hash
+  const switchTab = (tab: View) => {
+    setActiveTab(tab);
+    window.location.hash = tab === 'kanban' ? 'pipeline' : tab;
+  };
 
   const fetchData = async () => {
     setIsLoading(true);
@@ -55,7 +73,7 @@ export default function App() {
       }
       if (profileRes.ok) {
         const data = await profileRes.json();
-        setProfile(data);
+        if (data && data.education) setProfile(data);
       }
     } catch (err) {
       console.error('Failed to fetch data from backend:', err);
@@ -66,17 +84,52 @@ export default function App() {
 
   useEffect(() => {
     fetchData();
+
+    const handleHashChange = () => {
+      const hash = window.location.hash.toLowerCase();
+      if (hash.includes('table')) setActiveTab('table');
+      else if (hash.includes('analytics')) setActiveTab('analytics');
+      else setActiveTab('kanban');
+
+      if (hash.includes('modal=add')) {
+        setIsAddModalOpen(true);
+      }
+
+      const idMatch = window.location.hash.match(/[?&]id=(\d+)/);
+      if (idMatch) {
+        const id = parseInt(idMatch[1]);
+        setPlacements((prev) => {
+          const found = prev.find(p => p.id === id);
+          if (found) setSelectedPlacement(found);
+          return prev;
+        });
+      }
+    };
+
+    window.addEventListener('hashchange', handleHashChange);
+    return () => window.removeEventListener('hashchange', handleHashChange);
   }, []);
+
+  // When placements load or change, check if an id was in the initial hash
+  useEffect(() => {
+    if (placements.length > 0) {
+      const idMatch = window.location.hash.match(/[?&]id=(\d+)/);
+      if (idMatch) {
+        const id = parseInt(idMatch[1]);
+        const found = placements.find(p => p.id === id);
+        if (found) setSelectedPlacement(found);
+      }
+    }
+  }, [placements]);
 
   const handleStatusChange = async (id: number, newStatus: PlacementStatus) => {
     try {
       const res = await fetch(`/api/placements/${id}/status`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status: newStatus, note: 'Status changed in Web Dashboard' }),
+        body: JSON.stringify({ status: newStatus, note: 'Status updated from Web Dashboard' }),
       });
       if (res.ok) {
-        // Update local state immediately
         setPlacements((prev) =>
           prev.map((p) => (p.id === id ? { ...p, status: newStatus } : p))
         );
@@ -140,86 +193,66 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-catppuccin-base text-catppuccin-text flex flex-col">
-      {/* Top Header Bar */}
-      <header className="border-b border-catppuccin-surface0 bg-catppuccin-mantle/80 backdrop-blur sticky top-0 z-40">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
-          {/* Logo & Subtitle */}
-          <div className="flex items-center gap-3">
-            <span className="text-2xl">🎯</span>
-            <div>
-              <h1 className="font-bold text-base text-catppuccin-text flex items-center gap-2">
-                Placement Tracker
-                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-catppuccin-mauve/20 text-catppuccin-mauve border border-catppuccin-mauve/30">
-                  AGENT-READY
-                </span>
-              </h1>
-              <p className="text-[11px] text-catppuccin-subtext">
-                College recruitment evaluation & pipeline manager
-              </p>
-            </div>
+    <div className="h-screen w-screen bg-canvas text-ink flex flex-col font-sans overflow-hidden">
+      {/* Header */}
+      <header className="h-[52px] flex-none flex items-center gap-2 sm:gap-5 px-3 sm:px-[18px] border-b border-hair bg-canvas">
+        <div className="flex items-center gap-2.5 shrink-0">
+          <div className="w-[22px] h-[22px] rounded-[5px] border border-hair-strong grid place-items-center text-[#dcdcdc]">
+            <Target className="w-3 h-3" />
           </div>
-
-          {/* Navigation View Tabs */}
-          <nav className="flex items-center bg-catppuccin-base p-1 rounded-xl border border-catppuccin-surface0">
-            <button
-              onClick={() => setActiveTab('kanban')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
-                activeTab === 'kanban'
-                  ? 'bg-catppuccin-surface0 text-catppuccin-mauve shadow-sm font-semibold'
-                  : 'text-catppuccin-subtext hover:text-catppuccin-text'
-              }`}
-            >
-              <Kanban className="w-3.5 h-3.5" />
-              <span>Pipeline</span>
-            </button>
-            <button
-              onClick={() => setActiveTab('table')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
-                activeTab === 'table'
-                  ? 'bg-catppuccin-surface0 text-catppuccin-mauve shadow-sm font-semibold'
-                  : 'text-catppuccin-subtext hover:text-catppuccin-text'
-              }`}
-            >
-              <Table className="w-3.5 h-3.5" />
-              <span>Table</span>
-            </button>
-            <button
-              onClick={() => setActiveTab('analytics')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
-                activeTab === 'analytics'
-                  ? 'bg-catppuccin-surface0 text-catppuccin-mauve shadow-sm font-semibold'
-                  : 'text-catppuccin-subtext hover:text-catppuccin-text'
-              }`}
-            >
-              <BarChart3 className="w-3.5 h-3.5" />
-              <span>Analytics</span>
-            </button>
-          </nav>
-
-          {/* Header Action Buttons */}
-          <div className="flex items-center gap-2">
-            <button
-              onClick={fetchData}
-              className="p-2 rounded-lg bg-catppuccin-base border border-catppuccin-surface0 hover:bg-catppuccin-surface0 text-catppuccin-subtext hover:text-catppuccin-text transition-colors"
-              title="Refresh Data"
-            >
-              <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin text-catppuccin-mauve' : ''}`} />
-            </button>
-
-            <button
-              onClick={() => setIsAddModalOpen(true)}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-catppuccin-mauve hover:bg-catppuccin-lavender text-catppuccin-base font-semibold text-xs transition-colors shadow-sm"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Add Drive</span>
-            </button>
-          </div>
+          <span className="text-[13px] font-semibold tracking-[-0.02em] text-[#f0f0f0]">CareerOps</span>
+          <span className="hidden sm:inline text-[9.5px] font-mono text-ink-4">v1.0</span>
         </div>
+
+        {/* Desktop view tabs */}
+        <nav className="hidden md:flex items-stretch self-stretch gap-0.5" aria-label="Views">
+          {VIEWS.map(({ id, label }) => (
+            <button
+              key={id}
+              onClick={() => switchTab(id)}
+              aria-current={activeTab === id ? 'page' : undefined}
+              className={`relative top-px h-full px-2.5 text-[12.5px] border-b transition-colors ${
+                activeTab === id
+                  ? 'text-white border-white'
+                  : 'text-ink-3 border-transparent hover:text-ink-2'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </nav>
+
+        <div className="flex-1" />
+
+        {profile && (
+          <div className="hidden lg:flex items-baseline gap-2 pr-4 border-r border-hair">
+            <span className="text-[12px] text-[#dcdcdc]">{profile.name}</span>
+            <span className="text-[10.5px] font-mono text-ink-3">
+              {profile.education.branch_code || 'CSE'} · {profile.education.cgpa.toFixed(2)} · {profile.education.graduation_year}
+            </span>
+          </div>
+        )}
+
+        <button
+          onClick={fetchData}
+          title="Refresh data"
+          aria-label="Refresh data"
+          className="hidden sm:grid h-7 w-7 place-items-center rounded-md border border-hair text-ink-2 transition-colors hover:border-hair-strong hover:bg-card-hover hover:text-white"
+        >
+          <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
+        </button>
+
+        <button
+          onClick={() => setIsAddModalOpen(true)}
+          aria-label="Add drive"
+          className="h-7 w-7 md:w-auto md:px-[9px] flex items-center justify-center gap-1.5 rounded-md border border-white/25 bg-[#ededed] text-[12px] font-semibold text-black transition-colors hover:bg-white"
+        >
+          <Plus className="w-3 h-3 stroke-[2.6]" />
+          <span className="hidden md:inline">Add drive</span>
+        </button>
       </header>
 
-      {/* Main Content View */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
+      <main className="flex-1 min-h-0 flex flex-col">
         {activeTab === 'kanban' && (
           <KanbanBoard
             placements={placements}
@@ -241,7 +274,7 @@ export default function App() {
         )}
       </main>
 
-      {/* Detail Modal / Drawer */}
+      {/* Detail slide-over */}
       {selectedPlacement && (
         <PlacementDetail
           placement={selectedPlacement}
@@ -252,7 +285,7 @@ export default function App() {
         />
       )}
 
-      {/* Add Placement Modal */}
+      {/* Add placement modal */}
       {isAddModalOpen && (
         <AddPlacementModal
           onClose={() => setIsAddModalOpen(false)}
@@ -260,18 +293,36 @@ export default function App() {
         />
       )}
 
-      {/* Footer Info */}
-      <footer className="border-t border-catppuccin-surface0/60 py-3 text-center text-xs text-catppuccin-overlay0 flex items-center justify-center gap-4">
-        <span className="flex items-center gap-1">
-          <Terminal className="w-3.5 h-3.5 text-catppuccin-mauve" />
-          Type <code className="text-catppuccin-text font-mono bg-catppuccin-surface0 px-1 py-0.5 rounded">/placement &lt;msg&gt;</code> in <b>agy</b> to evaluate notices
-        </span>
-        <span>•</span>
-        <span className="flex items-center gap-1">
-          <Database className="w-3.5 h-3.5 text-catppuccin-green" />
-          Canonical storage: <code className="text-catppuccin-text font-mono">data/applications.md</code> &amp; <code className="text-catppuccin-text font-mono">reports/</code>
-        </span>
+      {/* Desktop status bar */}
+      <footer className="hidden md:flex h-[26px] flex-none items-center gap-2 px-[18px] border-t border-hair text-[10.5px] text-ink-4">
+        <span>Evaluate notices with</span>
+        <code className="font-mono text-[10px] text-ink-3 bg-[#0b0b0d] border border-hair rounded px-1.5 py-px">
+          agy /placement &lt;message&gt;
+        </code>
+        <div className="ml-auto flex items-center gap-2.5">
+          <span className="w-1 h-1 rounded-full bg-ok" />
+          <span className="font-mono">data/applications.md</span>
+          <span>·</span>
+          <span>sqlite in sync</span>
+        </div>
       </footer>
+
+      {/* Mobile view tabs */}
+      <nav className="md:hidden h-[54px] flex-none flex border-t border-hair bg-canvas" aria-label="Views">
+        {VIEWS.map(({ id, label, Icon }) => (
+          <button
+            key={id}
+            onClick={() => switchTab(id)}
+            aria-current={activeTab === id ? 'page' : undefined}
+            className={`flex-1 flex flex-col items-center justify-center gap-1 text-[9.5px] tracking-[0.02em] ${
+              activeTab === id ? 'text-white' : 'text-ink-4'
+            }`}
+          >
+            <Icon className="w-4 h-4" />
+            {label}
+          </button>
+        ))}
+      </nav>
     </div>
   );
 }

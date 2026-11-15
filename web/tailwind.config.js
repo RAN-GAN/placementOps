@@ -8,29 +8,35 @@ export default {
   theme: {
     extend: {
       colors: {
-        catppuccin: {
-          base: '#1e1e2e',
-          mantle: '#181825',
-          crust: '#11111b',
-          surface0: '#313244',
-          surface1: '#45475a',
-          surface2: '#585b70',
-          overlay0: '#6c7086',
-          text: '#cdd6f4',
-          subtext: '#a6adc8',
-          mauve: '#cba6f7',
-          pink: '#f5c2e7',
-          blue: '#89b4fa',
-          sky: '#89dceb',
-          teal: '#94e2d5',
-          green: '#a6e3a1',
-          yellow: '#f9e2af',
-          peach: '#fab387',
-          red: '#f38ba8',
-          lavender: '#b4befe',
-        }
-      }
+        canvas: '#000000',
+        panel: '#0a0a0b',
+        card: {
+          DEFAULT: '#0c0c0e',
+          hover: '#111113',
+        },
+        hair: {
+          DEFAULT: '#1c1c20',
+          strong: '#2b2b31',
+        },
+        ink: {
+          DEFAULT: '#ededed',
+          2: '#9b9b9b',
+          3: '#6a6a6a',
+          4: '#4a4a4a',
+        },
+        ok: '#10b981',
+        warn: '#f59e0b',
+        bad: '#ef4444',
+      },
+      fontFamily: {
+        sans: ['"Geist"', '-apple-system', 'BlinkMacSystemFont', 'system-ui', 'sans-serif'],
+        mono: ['"Geist Mono"', 'ui-monospace', 'monospace'],
+      },
+      borderRadius: {
+        card: '7px',
+        control: '5px',
+      },
     },
   },
   plugins: [],
-}
+};

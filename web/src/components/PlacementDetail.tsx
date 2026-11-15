@@ -1,18 +1,19 @@
-import React, { useState } from 'react';
-import { Placement, PlacementStatus } from '../types';
-import { 
-  X, 
-  ExternalLink, 
-  Building2, 
-  Clock, 
-  CheckCircle2, 
-  AlertTriangle, 
-  XCircle, 
-  Sparkles, 
+import React, { useState, useEffect } from 'react';
+import { Placement, PlacementStatus, EligibilityVerdict } from '../types';
+import {
+  X,
+  ExternalLink,
+  Clock,
+  CheckCircle2,
+  AlertTriangle,
+  XCircle,
   FileText,
   Save,
-  Trash2
+  Trash2,
+  Copy,
+  Check,
 } from 'lucide-react';
+import { deadlineClass, deadlineState } from '../lib/format';
 
 interface PlacementDetailProps {
   placement: Placement;
@@ -21,6 +22,58 @@ interface PlacementDetailProps {
   onNotesUpdate: (id: number, notes: string) => void;
   onDelete: (id: number) => void;
 }
+
+const STATUSES: PlacementStatus[] = [
+  'Discovered',
+  'Applied',
+  'OA Scheduled',
+  'Interview',
+  'Offer',
+  'Rejected',
+];
+
+const VERDICT_META: Record<EligibilityVerdict, {
+  Icon: typeof CheckCircle2;
+  label: string;
+  text: string;
+  accent: string;
+  tint: string;
+}> = {
+  ELIGIBLE: {
+    Icon: CheckCircle2,
+    label: 'Eligible',
+    text: 'text-[#34d399]',
+    accent: 'border-l-[#10b981]',
+    tint: 'bg-[#0a1512]',
+  },
+  BORDERLINE: {
+    Icon: AlertTriangle,
+    label: 'Borderline',
+    text: 'text-[#fbbf24]',
+    accent: 'border-l-[#f59e0b]',
+    tint: 'bg-[#161208]',
+  },
+  INELIGIBLE: {
+    Icon: XCircle,
+    label: 'Ineligible',
+    text: 'text-[#f87171]',
+    accent: 'border-l-[#ef4444]',
+    tint: 'bg-[#170d0d]',
+  },
+};
+
+const Section: React.FC<{ title?: string; className?: string; children: React.ReactNode }> = ({
+  title,
+  className = '',
+  children,
+}) => (
+  <section className={`rounded-md border border-hair bg-panel ${className}`}>
+    {title && (
+      <h4 className="px-3 py-2 border-b border-hair text-[12px] font-semibold text-ink">{title}</h4>
+    )}
+    {children}
+  </section>
+);
 
 export const PlacementDetail: React.FC<PlacementDetailProps> = ({
   placement,
@@ -31,16 +84,16 @@ export const PlacementDetail: React.FC<PlacementDetailProps> = ({
 }) => {
   const [notes, setNotes] = useState(placement.notes || '');
   const [isSavingNotes, setIsSavingNotes] = useState(false);
+  const [copiedNotice, setCopiedNotice] = useState(false);
   const [activeTab, setActiveTab] = useState<'overview' | 'prep' | 'raw'>('overview');
 
-  const statuses: PlacementStatus[] = [
-    'Discovered',
-    'Applied',
-    'OA Scheduled',
-    'Interview',
-    'Offer',
-    'Rejected'
-  ];
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [onClose]);
 
   const handleSaveNotes = async () => {
     setIsSavingNotes(true);
@@ -48,325 +101,313 @@ export const PlacementDetail: React.FC<PlacementDetailProps> = ({
     setTimeout(() => setIsSavingNotes(false), 500);
   };
 
+  const copyNotice = () => {
+    if (placement.raw_message) {
+      navigator.clipboard.writeText(placement.raw_message);
+      setCopiedNotice(true);
+      setTimeout(() => setCopiedNotice(false), 2000);
+    }
+  };
+
+  const verdict = VERDICT_META[placement.eligibility_verdict];
+  const dlState = deadlineState(placement.deadline);
+  const fit = Math.min(100, Math.max(0, placement.match_score || 0));
+
+  const attributes = [
+    { label: 'CTC / package', value: placement.ctc || 'Not specified', tone: 'text-[#34d399]' },
+    { label: 'Intern stipend', value: placement.stipend || 'None', tone: 'text-ink' },
+    { label: 'Location', value: placement.location || 'On-campus', tone: 'text-ink-2' },
+    { label: 'Cutoff CGPA', value: placement.min_cgpa > 0 ? placement.min_cgpa.toFixed(2) : 'None', tone: 'text-ink' },
+    { label: 'Batch year', value: String(placement.graduation_year || 2028), tone: 'text-ink' },
+    { label: 'Deadline', value: placement.deadline || '—', tone: deadlineClass[dlState] },
+  ];
+
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex justify-end">
-      <div className="w-full max-w-2xl bg-catppuccin-mantle border-l border-catppuccin-surface0 h-full flex flex-col shadow-2xl animate-in slide-in-from-right duration-200">
-        {/* Header Bar */}
-        <div className="flex items-center justify-between p-5 border-b border-catppuccin-surface0 bg-catppuccin-base/50">
-          <div className="flex items-center gap-3">
-            <span className="text-xs font-mono px-2 py-0.5 rounded bg-catppuccin-surface1 text-catppuccin-subtext">
-              #{String(placement.report_number).padStart(3, '0')}
-            </span>
-            <div>
-              <h2 className="text-lg font-bold text-catppuccin-text flex items-center gap-2">
-                <Building2 className="w-5 h-5 text-catppuccin-mauve" />
-                {placement.company_name}
-              </h2>
-              <div className="text-xs text-catppuccin-subtext">
-                {placement.role} • {placement.job_type} • {placement.tier || 'Dream'}
-              </div>
+    <div
+      className="fixed inset-0 z-50 bg-black/75 anim-fade flex justify-end"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={`${placement.company_name} evaluation detail`}
+        className="w-full max-w-[560px] bg-panel border-l border-hair-strong h-full flex flex-col anim-drawer"
+      >
+        {/* Header */}
+        <div className="h-14 flex-none flex items-center gap-3 px-4 border-b border-hair">
+          <span className="shrink-0 font-mono text-[10.5px] text-ink-3 border border-hair rounded px-1.5 py-0.5">
+            #{String(placement.report_number).padStart(3, '0')}
+          </span>
+          <div className="min-w-0">
+            <h2 className="text-[13.5px] font-semibold text-ink truncate">{placement.company_name}</h2>
+            <div className="text-[11px] text-ink-3 truncate">
+              {placement.role}
+              <span className="text-ink-4"> · {placement.tier || 'Core'}</span>
+              {placement.job_type && <span className="text-ink-4"> · {placement.job_type}</span>}
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="ml-auto flex items-center gap-1 shrink-0">
             <button
               onClick={() => {
-                if (confirm(`Delete placement notice for ${placement.company_name}?`)) {
+                if (confirm(`Delete placement record for ${placement.company_name}?`)) {
                   onDelete(placement.id);
                   onClose();
                 }
               }}
-              className="p-2 text-catppuccin-overlay0 hover:text-catppuccin-red rounded-lg hover:bg-catppuccin-surface0 transition-colors"
-              title="Delete Placement"
+              title="Delete record"
+              aria-label="Delete record"
+              className="grid place-items-center h-7 w-7 rounded-md text-ink-3 hover:text-[#f87171] hover:bg-[#1a1a1d] transition-colors"
             >
               <Trash2 className="w-4 h-4" />
             </button>
             <button
               onClick={onClose}
-              className="p-2 text-catppuccin-subtext hover:text-catppuccin-text rounded-lg hover:bg-catppuccin-surface0 transition-colors"
+              title="Close"
+              aria-label="Close detail"
+              className="grid place-items-center h-7 w-7 rounded-md text-ink-2 hover:text-white hover:bg-[#1a1a1d] transition-colors"
             >
-              <X className="w-5 h-5" />
+              <X className="w-4 h-4" />
             </button>
           </div>
         </div>
 
-        {/* Action & Status Bar */}
-        <div className="flex items-center justify-between p-4 bg-catppuccin-base/80 border-b border-catppuccin-surface0 gap-4">
-          <div className="flex items-center gap-2">
-            <span className="text-xs text-catppuccin-subtext font-medium">Status:</span>
-            <select
-              value={placement.status}
-              onChange={(e) => onStatusChange(placement.id, e.target.value as PlacementStatus)}
-              className="bg-catppuccin-surface0 text-xs font-medium text-catppuccin-text border border-catppuccin-surface1 rounded-lg px-2.5 py-1.5 focus:border-catppuccin-mauve outline-none"
-            >
-              {statuses.map((st) => (
-                <option key={st} value={st}>
-                  {st}
-                </option>
-              ))}
-            </select>
-          </div>
+        {/* Stage & actions */}
+        <div className="flex-none flex items-center gap-3 px-4 py-2 bg-canvas border-b border-hair">
+          <label className="flex items-center gap-2 text-[11px] text-ink-3">
+            Stage
+            <span className="relative inline-flex">
+              <select
+                value={placement.status}
+                onChange={(e) => onStatusChange(placement.id, e.target.value as PlacementStatus)}
+                aria-label="Recruitment stage"
+                className="appearance-none h-[26px] pl-2 pr-6 rounded-control border border-hair bg-transparent text-[11.5px] text-ink outline-none cursor-pointer hover:border-hair-strong"
+              >
+                {STATUSES.map((st) => (
+                  <option key={st} value={st} className="bg-panel text-ink">{st}</option>
+                ))}
+              </select>
+              <span aria-hidden className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[9px] text-ink-3">▾</span>
+            </span>
+          </label>
 
-          <div className="flex items-center gap-3">
+          <div className="ml-auto">
             {placement.apply_url && (
               <a
                 href={placement.apply_url}
                 target="_blank"
                 rel="noreferrer"
-                className="px-3 py-1.5 rounded-lg bg-catppuccin-mauve hover:bg-catppuccin-lavender text-catppuccin-base font-semibold text-xs flex items-center gap-1.5 transition-colors shadow-sm"
+                className="inline-flex items-center gap-1.5 h-[26px] px-2.5 rounded-control border border-hair-strong bg-[#141416] text-[11.5px] text-ink hover:bg-[#1a1a1d] hover:text-white transition-colors"
               >
-                <span>Apply Now</span>
-                <ExternalLink className="w-3.5 h-3.5" />
+                Application portal
+                <ExternalLink className="w-3 h-3" />
               </a>
             )}
           </div>
         </div>
 
-        {/* Subtabs: Overview | Prep Roadmap | Raw Notice */}
-        <div className="flex border-b border-catppuccin-surface0 px-5 gap-4 bg-catppuccin-mantle">
-          <button
-            onClick={() => setActiveTab('overview')}
-            className={`py-2.5 text-xs font-semibold border-b-2 transition-colors ${
-              activeTab === 'overview'
-                ? 'border-catppuccin-mauve text-catppuccin-mauve'
-                : 'border-transparent text-catppuccin-subtext hover:text-catppuccin-text'
-            }`}
-          >
-            Overview & Eligibility
-          </button>
-          <button
-            onClick={() => setActiveTab('prep')}
-            className={`py-2.5 text-xs font-semibold border-b-2 transition-colors ${
-              activeTab === 'prep'
-                ? 'border-catppuccin-mauve text-catppuccin-mauve'
-                : 'border-transparent text-catppuccin-subtext hover:text-catppuccin-text'
-            }`}
-          >
-            Prep Roadmap ({placement.prep_insights?.length || 0})
-          </button>
-          <button
-            onClick={() => setActiveTab('raw')}
-            className={`py-2.5 text-xs font-semibold border-b-2 transition-colors ${
-              activeTab === 'raw'
-                ? 'border-catppuccin-mauve text-catppuccin-mauve'
-                : 'border-transparent text-catppuccin-subtext hover:text-catppuccin-text'
-            }`}
-          >
-            Raw Notice
-          </button>
+        {/* Tabs */}
+        <div className="flex-none flex items-stretch gap-1 px-4 border-b border-hair bg-panel">
+          {([
+            { id: 'overview', label: 'Overview & eligibility' },
+            { id: 'prep', label: `Prep insights (${placement.prep_insights?.length || 0})` },
+            { id: 'raw', label: 'Raw notice' },
+          ] as const).map((t) => (
+            <button
+              key={t.id}
+              onClick={() => setActiveTab(t.id)}
+              aria-current={activeTab === t.id ? 'page' : undefined}
+              className={`h-9 text-[11.5px] border-b transition-colors ${
+                activeTab === t.id
+                  ? 'text-white border-white'
+                  : 'text-ink-3 border-transparent hover:text-ink-2'
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
         </div>
 
-        {/* Main Content Area */}
-        <div className="flex-1 overflow-y-auto p-5 space-y-6">
+        {/* Body */}
+        <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-3">
           {activeTab === 'overview' && (
             <>
-              {/* Key Metrics Grid */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                <div className="bg-catppuccin-base p-3 rounded-xl border border-catppuccin-surface0">
-                  <div className="text-[11px] text-catppuccin-subtext">Package (CTC)</div>
-                  <div className="font-bold text-catppuccin-green text-sm sm:text-base mt-0.5">
-                    {placement.ctc || 'Not specified'}
-                  </div>
+              {/* Verdict */}
+              <div className={`rounded-md border border-hair border-l-2 ${verdict.accent} ${verdict.tint} p-3`}>
+                <div className={`flex items-center gap-2 text-[11px] font-semibold tracking-[0.04em] ${verdict.text}`}>
+                  <verdict.Icon className="w-3.5 h-3.5" />
+                  {verdict.label.toUpperCase()}
                 </div>
-
-                <div className="bg-catppuccin-base p-3 rounded-xl border border-catppuccin-surface0">
-                  <div className="text-[11px] text-catppuccin-subtext">Profile Match</div>
-                  <div className="font-bold text-catppuccin-peach text-sm sm:text-base mt-0.5">
-                    {placement.match_score}%
-                  </div>
-                </div>
-
-                <div className="bg-catppuccin-base p-3 rounded-xl border border-catppuccin-surface0">
-                  <div className="text-[11px] text-catppuccin-subtext">Min CGPA</div>
-                  <div className="font-bold text-catppuccin-sky text-sm sm:text-base mt-0.5">
-                    {placement.min_cgpa > 0 ? placement.min_cgpa.toFixed(2) : 'No min'}
-                  </div>
-                </div>
-
-                <div className="bg-catppuccin-base p-3 rounded-xl border border-catppuccin-surface0">
-                  <div className="text-[11px] text-catppuccin-subtext">Eligibility</div>
-                  <div className="mt-0.5 font-bold text-sm">
-                    {placement.eligibility_verdict === 'ELIGIBLE' && (
-                      <span className="text-catppuccin-green flex items-center gap-1">
-                        <CheckCircle2 className="w-3.5 h-3.5" /> Eligible
-                      </span>
-                    )}
-                    {placement.eligibility_verdict === 'BORDERLINE' && (
-                      <span className="text-catppuccin-yellow flex items-center gap-1">
-                        <AlertTriangle className="w-3.5 h-3.5" /> Borderline
-                      </span>
-                    )}
-                    {placement.eligibility_verdict === 'INELIGIBLE' && (
-                      <span className="text-catppuccin-red flex items-center gap-1">
-                        <XCircle className="w-3.5 h-3.5" /> Ineligible
-                      </span>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              {/* Eligibility Reasons Breakdown */}
-              <div className="bg-catppuccin-base p-4 rounded-xl border border-catppuccin-surface0">
-                <h4 className="text-xs font-semibold text-catppuccin-text uppercase tracking-wider mb-2">
-                  Eligibility Evaluation
-                </h4>
-                {placement.eligibility_reasons && placement.eligibility_reasons.length > 0 ? (
-                  <ul className="space-y-1.5 text-xs text-catppuccin-subtext">
+                {placement.eligibility_reasons && placement.eligibility_reasons.length > 0 && (
+                  <ul className="mt-2 space-y-1 text-[11px] leading-relaxed text-ink-2">
                     {placement.eligibility_reasons.map((r, i) => (
-                      <li key={i} className="flex items-start gap-2">
-                        <span className="text-catppuccin-mauve">•</span>
+                      <li key={i} className="flex gap-2">
+                        <span aria-hidden className="mt-[7px] w-1 h-px bg-ink-4 shrink-0" />
                         <span>{r}</span>
                       </li>
                     ))}
                   </ul>
-                ) : (
-                  <div className="text-xs text-catppuccin-subtext">Standard eligibility criteria applies.</div>
-                )}
-                {placement.allowed_branches && placement.allowed_branches.length > 0 && (
-                  <div className="mt-3 text-xs">
-                    <span className="text-catppuccin-overlay0">Allowed branches:</span>{' '}
-                    <span className="text-catppuccin-text">{placement.allowed_branches.join(', ')}</span>
-                  </div>
                 )}
               </div>
 
-              {/* Skill Match Breakdown */}
-              <div className="bg-catppuccin-base p-4 rounded-xl border border-catppuccin-surface0 space-y-3">
-                <h4 className="text-xs font-semibold text-catppuccin-text uppercase tracking-wider">
-                  Skills Assessment
-                </h4>
-
-                <div>
-                  <div className="text-[11px] text-catppuccin-green font-medium mb-1.5 flex items-center gap-1">
-                    <CheckCircle2 className="w-3 h-3" /> Matching Profile Skills
+              {/* Attributes */}
+              <div className="rounded-md border border-hair overflow-hidden grid grid-cols-2 sm:grid-cols-3 gap-px bg-hair">
+                {attributes.map((a) => (
+                  <div key={a.label} className="bg-panel px-2.5 py-2">
+                    <div className="text-[9.5px] uppercase tracking-[0.08em] text-ink-4">{a.label}</div>
+                    <div className={`mt-1 font-mono text-[11.5px] truncate ${a.tone}`}>{a.value}</div>
                   </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {placement.matching_skills && placement.matching_skills.length > 0 ? (
-                      placement.matching_skills.map((s) => (
-                        <span
-                          key={s}
-                          className="px-2 py-0.5 rounded bg-catppuccin-green/15 text-catppuccin-green text-xs"
-                        >
-                          {s}
-                        </span>
-                      ))
-                    ) : (
-                      <span className="text-xs text-catppuccin-overlay0">No direct skills matched</span>
-                    )}
-                  </div>
-                </div>
-
-                <div>
-                  <div className="text-[11px] text-catppuccin-red font-medium mb-1.5 flex items-center gap-1">
-                    <AlertTriangle className="w-3 h-3" /> Missing / Target Focus
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {placement.missing_skills && placement.missing_skills.length > 0 ? (
-                      placement.missing_skills.map((s) => (
-                        <span
-                          key={s}
-                          className="px-2 py-0.5 rounded bg-catppuccin-red/15 text-catppuccin-red text-xs"
-                        >
-                          {s}
-                        </span>
-                      ))
-                    ) : (
-                      <span className="text-xs text-catppuccin-green">All key requested skills present!</span>
-                    )}
-                  </div>
-                </div>
+                ))}
               </div>
 
-              {/* Deadlines & Dates */}
-              {(placement.deadline || placement.oa_date || placement.interview_date) && (
-                <div className="bg-catppuccin-base p-4 rounded-xl border border-catppuccin-surface0 space-y-2 text-xs">
-                  <h4 className="font-semibold text-catppuccin-text uppercase tracking-wider text-[11px] mb-1">
-                    Schedule & Deadlines
-                  </h4>
-                  {placement.deadline && (
-                    <div className="flex items-center gap-2 text-catppuccin-peach">
-                      <Clock className="w-4 h-4" />
-                      <span><b>Deadline:</b> {placement.deadline}</span>
+              {/* Skill fit */}
+              <Section>
+                <div className="p-3 space-y-2.5">
+                  <div className="flex items-baseline justify-between">
+                    <span className="text-[12px] font-medium text-ink">Candidate skill match</span>
+                    <span className="font-mono text-[12px] font-medium text-ink">{fit}%</span>
+                  </div>
+
+                  <div className="w-full h-[3px] bg-[#1a1a1d] rounded-full overflow-hidden">
+                    <div className="h-[3px] bg-[#d4d4d4] rounded-full" style={{ width: `${fit}%` }} />
+                  </div>
+
+                  {placement.matching_skills && placement.matching_skills.length > 0 && (
+                    <div className="pt-1">
+                      <div className="flex items-center gap-1.5 mb-1.5 text-[10.5px] text-[#34d399]">
+                        <CheckCircle2 className="w-3 h-3" />
+                        Matching profile skills
+                      </div>
+                      <div className="flex flex-wrap gap-1">
+                        {placement.matching_skills.map((s) => (
+                          <span
+                            key={s}
+                            className="px-1.5 py-0.5 rounded border border-[#1e3b32] bg-[#0a1512] text-[10.5px] text-[#6ee7b7]"
+                          >
+                            {s}
+                          </span>
+                        ))}
+                      </div>
                     </div>
                   )}
-                  {placement.oa_date && (
-                    <div className="flex items-center gap-2 text-catppuccin-yellow">
-                      <Sparkles className="w-4 h-4" />
-                      <span><b>OA Scheduled:</b> {placement.oa_date}</span>
-                    </div>
-                  )}
-                  {placement.interview_date && (
-                    <div className="flex items-center gap-2 text-catppuccin-mauve">
-                      <Building2 className="w-4 h-4" />
-                      <span><b>Interview Date:</b> {placement.interview_date}</span>
+
+                  {placement.missing_skills && placement.missing_skills.length > 0 && (
+                    <div className="pt-1">
+                      <div className="flex items-center gap-1.5 mb-1.5 text-[10.5px] text-[#fbbf24]">
+                        <AlertTriangle className="w-3 h-3" />
+                        Focus preparation topics
+                      </div>
+                      <div className="flex flex-wrap gap-1">
+                        {placement.missing_skills.map((s) => (
+                          <span
+                            key={s}
+                            className="px-1.5 py-0.5 rounded border border-[#3b3015] bg-[#161208] text-[10.5px] text-[#fcd34d]"
+                          >
+                            {s}
+                          </span>
+                        ))}
+                      </div>
                     </div>
                   )}
                 </div>
+              </Section>
+
+              {/* Selection rounds */}
+              {placement.selection_rounds && placement.selection_rounds.length > 0 && (
+                <Section title="Hiring process">
+                  <ol>
+                    {placement.selection_rounds.map((round, idx) => (
+                      <li
+                        key={idx}
+                        className="flex items-start gap-2.5 px-3 py-2 border-b border-[#141417] last:border-b-0 text-[11px] text-ink-2"
+                      >
+                        <span className="font-mono text-[10px] text-ink-4 mt-px">{String(idx + 1).padStart(2, '0')}</span>
+                        <span className="leading-relaxed">{round}</span>
+                      </li>
+                    ))}
+                  </ol>
+                </Section>
               )}
             </>
           )}
 
           {activeTab === 'prep' && (
-            <div className="bg-catppuccin-base p-4 rounded-xl border border-catppuccin-surface0 space-y-4">
-              <h4 className="text-xs font-semibold text-catppuccin-text uppercase tracking-wider flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-catppuccin-yellow" />
-                Tailored Campus Preparation Strategy
-              </h4>
-
+            <Section title={`Preparation roadmap · ${placement.company_name}`}>
               {placement.prep_insights && placement.prep_insights.length > 0 ? (
-                <div className="space-y-3">
+                <ul>
                   {placement.prep_insights.map((insight, idx) => (
-                    <div
+                    <li
                       key={idx}
-                      className="p-3 rounded-lg bg-catppuccin-surface0/60 border border-catppuccin-surface1 text-xs text-catppuccin-text leading-relaxed flex items-start gap-2.5"
+                      className="flex items-start gap-2.5 px-3 py-2.5 border-b border-[#141417] last:border-b-0 text-[11px] text-ink-2 leading-relaxed"
                     >
-                      <span className="text-catppuccin-mauve font-bold">#{idx + 1}</span>
+                      <span className="font-mono text-[10px] text-ink-4 mt-px">{String(idx + 1).padStart(2, '0')}</span>
                       <span>{insight}</span>
-                    </div>
+                    </li>
                   ))}
-                </div>
+                </ul>
               ) : (
-                <div className="text-xs text-catppuccin-overlay0 py-4">
-                  No specific prep insights generated for this role.
+                <div className="px-3 py-8 text-center text-[11.5px] text-ink-4">
+                  No preparation insights recorded for this drive.
                 </div>
               )}
-            </div>
+            </Section>
           )}
 
           {activeTab === 'raw' && (
-            <div className="bg-catppuccin-base p-4 rounded-xl border border-catppuccin-surface0">
-              <h4 className="text-xs font-semibold text-catppuccin-text uppercase tracking-wider mb-2 flex items-center gap-1.5">
-                <FileText className="w-4 h-4 text-catppuccin-subtext" />
-                Archived Message Text
-              </h4>
-              <pre className="text-xs font-mono text-catppuccin-subtext whitespace-pre-wrap p-3 bg-catppuccin-mantle rounded-lg overflow-x-auto border border-catppuccin-surface1">
-                {placement.raw_message || 'No raw message text stored.'}
-              </pre>
-            </div>
+            <Section
+              title="Original broadcast notice"
+            >
+              <div className="p-3">
+                <div className="flex items-center justify-between gap-3 mb-2">
+                  <span className="text-[10.5px] text-ink-4">Stored verbatim from the source announcement.</span>
+                  <button
+                    onClick={copyNotice}
+                    className="inline-flex items-center gap-1.5 h-[24px] px-2 rounded-control border border-hair text-[10.5px] text-ink-2 hover:text-white hover:border-hair-strong transition-colors"
+                  >
+                    {copiedNotice ? <Check className="w-3 h-3 text-ok" /> : <Copy className="w-3 h-3" />}
+                    {copiedNotice ? 'Copied' : 'Copy'}
+                  </button>
+                </div>
+                <pre className="p-3 rounded border border-hair bg-[#070709] text-[10.5px] leading-relaxed font-mono text-ink-2 whitespace-pre-wrap overflow-x-auto">
+                  {placement.raw_message || 'No raw broadcast message stored.'}
+                </pre>
+              </div>
+            </Section>
           )}
 
-          {/* Personal Notes Section */}
-          <div className="bg-catppuccin-base p-4 rounded-xl border border-catppuccin-surface0 space-y-2">
-            <div className="flex items-center justify-between">
-              <h4 className="text-xs font-semibold text-catppuccin-text uppercase tracking-wider">
-                Personal Application Notes
-              </h4>
+          {/* Notes */}
+          <Section>
+            <div className="flex items-center justify-between px-3 py-2 border-b border-hair">
+              <span className="flex items-center gap-1.5 text-[11.5px] font-medium text-ink-2">
+                <FileText className="w-3.5 h-3.5 text-ink-3" />
+                Personal notes &amp; follow-up journal
+              </span>
               <button
                 onClick={handleSaveNotes}
                 disabled={isSavingNotes}
-                className="px-2.5 py-1 rounded bg-catppuccin-surface0 hover:bg-catppuccin-surface1 text-catppuccin-mauve text-xs flex items-center gap-1 transition-colors"
+                className="inline-flex items-center gap-1.5 h-[24px] px-2 rounded-control bg-[#ededed] text-[10.5px] font-semibold text-black hover:bg-white disabled:opacity-50 transition-colors"
               >
-                <Save className="w-3.5 h-3.5" />
-                <span>{isSavingNotes ? 'Saving...' : 'Save Notes'}</span>
+                <Save className="w-3 h-3" />
+                {isSavingNotes ? 'Saving…' : 'Save notes'}
               </button>
             </div>
             <textarea
               rows={3}
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
-              placeholder="Add your interview rounds notes, test questions asked, or follow-up reminders..."
-              className="w-full bg-catppuccin-mantle border border-catppuccin-surface1 rounded-lg p-3 text-xs text-catppuccin-text focus:border-catppuccin-mauve outline-none resize-none"
+              placeholder="Record test scores, interview questions, or next action items…"
+              aria-label="Personal notes"
+              className="w-full bg-transparent p-3 text-[11.5px] text-ink placeholder:text-ink-4 outline-none resize-none"
             />
+          </Section>
+
+          <div className="flex items-center gap-1.5 pt-1 pb-4 text-[10px] text-[#3f3f46]">
+            <Clock className="w-3 h-3" />
+            <span className="font-mono">created {placement.created_at?.slice(0, 16) || '—'}</span>
+            <span>·</span>
+            <span className="font-mono">updated {placement.updated_at?.slice(0, 16) || '—'}</span>
           </div>
         </div>
       </div>

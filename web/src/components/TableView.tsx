@@ -1,14 +1,15 @@
 import React, { useState } from 'react';
-import { Placement, PlacementStatus } from '../types';
-import { 
-  Building2, 
-  ExternalLink, 
-  Eye, 
-  ArrowUpDown, 
-  CheckCircle2, 
-  AlertTriangle, 
-  XCircle,
-  Search
+import { Placement, PlacementStatus, EligibilityVerdict } from '../types';
+import { deadlineClass, deadlineState } from '../lib/format';
+import {
+  ExternalLink,
+  Eye,
+  ArrowUpDown,
+  ArrowUp,
+  ArrowDown,
+  Search,
+  X,
+  Clock,
 } from 'lucide-react';
 
 interface TableViewProps {
@@ -17,41 +18,68 @@ interface TableViewProps {
   onStatusChange: (id: number, status: PlacementStatus) => void;
 }
 
+type SortField = 'report_number' | 'company_name' | 'ctc_numeric' | 'match_score';
+
+const STATUSES: PlacementStatus[] = [
+  'Discovered',
+  'Applied',
+  'OA Scheduled',
+  'Interview',
+  'Offer',
+  'Rejected',
+];
+
+const VERDICT_STYLE: Record<EligibilityVerdict, { label: string; className: string; dot: string }> = {
+  ELIGIBLE: { label: 'Eligible', className: 'text-[#34d399]', dot: 'bg-ok' },
+  BORDERLINE: { label: 'Borderline', className: 'text-[#fbbf24]', dot: 'bg-warn' },
+  INELIGIBLE: { label: 'Ineligible', className: 'text-[#f87171]', dot: 'bg-bad' },
+};
+
+const COLUMNS: { width?: number }[] = [
+  { width: 52 },
+  {},
+  { width: 104 },
+  { width: 68 },
+  { width: 128 },
+  { width: 104 },
+  { width: 94 },
+  { width: 116 },
+  { width: 136 },
+  { width: 56 },
+];
+
 export const TableView: React.FC<TableViewProps> = ({ placements, onSelect, onStatusChange }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('All');
-  const [sortBy, setSortBy] = useState<'report_number' | 'ctc_numeric' | 'match_score'>('report_number');
+  const [verdictFilter, setVerdictFilter] = useState('All');
+  const [sortBy, setSortBy] = useState<SortField>('report_number');
   const [sortAsc, setSortAsc] = useState(false);
-
-  const statuses: PlacementStatus[] = [
-    'Discovered',
-    'Applied',
-    'OA Scheduled',
-    'Interview',
-    'Offer',
-    'Rejected'
-  ];
 
   const filtered = placements
     .filter((p) => {
+      const q = searchTerm.toLowerCase();
       const matchSearch =
-        p.company_name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        p.role.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        p.ctc.toLowerCase().includes(searchTerm.toLowerCase());
+        p.company_name.toLowerCase().includes(q) ||
+        p.role.toLowerCase().includes(q) ||
+        p.ctc.toLowerCase().includes(q);
 
       const matchStatus = statusFilter === 'All' ? true : p.status === statusFilter;
-      return matchSearch && matchStatus;
+      const matchVerdict = verdictFilter === 'All' ? true : p.eligibility_verdict === verdictFilter;
+      return matchSearch && matchStatus && matchVerdict;
     })
     .sort((a, b) => {
-      let valA = a[sortBy] || 0;
-      let valB = b[sortBy] || 0;
-      if (typeof valA === 'number' && typeof valB === 'number') {
-        return sortAsc ? valA - valB : valB - valA;
+      if (sortBy === 'company_name') {
+        const valA = (a.company_name || '').toLowerCase();
+        const valB = (b.company_name || '').toLowerCase();
+        return sortAsc ? valA.localeCompare(valB) : valB.localeCompare(valA);
       }
-      return 0;
+
+      const valA = (a[sortBy] as number) ?? 0;
+      const valB = (b[sortBy] as number) ?? 0;
+      return sortAsc ? valA - valB : valB - valA;
     });
 
-  const toggleSort = (field: 'report_number' | 'ctc_numeric' | 'match_score') => {
+  const toggleSort = (field: SortField) => {
     if (sortBy === field) {
       setSortAsc(!sortAsc);
     } else {
@@ -60,187 +88,267 @@ export const TableView: React.FC<TableViewProps> = ({ placements, onSelect, onSt
     }
   };
 
+  const renderSortIndicator = (field: SortField) => {
+    if (sortBy !== field) {
+      return <ArrowUpDown className="w-2.5 h-2.5 text-ink-4 group-hover:text-ink-2" />;
+    }
+    return sortAsc
+      ? <ArrowUp className="w-2.5 h-2.5 text-ink" />
+      : <ArrowDown className="w-2.5 h-2.5 text-ink" />;
+  };
+
   return (
-    <div className="bg-catppuccin-mantle border border-catppuccin-surface0 rounded-xl p-4 shadow-sm">
-      {/* Table Controls */}
-      <div className="flex flex-col sm:flex-row items-center justify-between gap-4 mb-4 pb-4 border-b border-catppuccin-surface0">
-        <div className="relative w-full sm:w-80">
-          <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-catppuccin-overlay0" />
+    <div className="flex-1 min-h-0 flex flex-col w-full">
+      {/* Toolbar */}
+      <div className="flex-none flex flex-wrap sm:flex-nowrap items-center gap-2 px-3 sm:px-[18px] py-2 sm:py-0 h-auto sm:h-11 border-b border-hair">
+        <div className="relative w-full sm:w-[210px] shrink-0">
+          <Search className="w-[11px] h-[11px] text-ink-4 absolute left-2 top-1/2 -translate-y-1/2" />
           <input
             type="text"
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
-            placeholder="Search company, role, or CTC..."
-            className="w-full pl-9 pr-3 py-1.5 bg-catppuccin-base border border-catppuccin-surface1 focus:border-catppuccin-mauve rounded-lg text-sm text-catppuccin-text placeholder:text-catppuccin-overlay0 outline-none"
+            placeholder="Search company, role, CTC"
+            aria-label="Search placements"
+            className="w-full h-[26px] pl-[26px] pr-7 bg-[#08080a] border border-hair rounded-[6px] text-[11.5px] text-ink placeholder:text-ink-4 outline-none transition-colors focus:border-hair-strong focus:bg-[#0b0b0d]"
           />
+          {searchTerm && (
+            <button
+              onClick={() => setSearchTerm('')}
+              aria-label="Clear search"
+              className="absolute right-1.5 top-1/2 -translate-y-1/2 grid place-items-center h-4 w-4 text-ink-4 hover:text-ink-2"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          )}
         </div>
 
-        <div className="flex items-center gap-2 overflow-x-auto w-full sm:w-auto pb-1 sm:pb-0">
-          {['All', ...statuses].map((st) => (
-            <button
-              key={st}
-              onClick={() => setStatusFilter(st)}
-              className={`px-3 py-1 rounded-lg text-xs font-medium whitespace-nowrap transition-colors ${
-                statusFilter === st
-                  ? 'bg-catppuccin-mauve text-catppuccin-base'
-                  : 'bg-catppuccin-surface0 hover:bg-catppuccin-surface1 text-catppuccin-subtext'
-              }`}
-            >
-              {st}
-            </button>
-          ))}
-        </div>
+        <div className="flex-1" />
+
+        <label className="relative flex items-center gap-1 h-[26px] pl-2 pr-1.5 rounded-[6px] border border-hair text-[11.5px]">
+          <span className="text-ink-4">Verdict</span>
+          <select
+            value={verdictFilter}
+            onChange={(e) => setVerdictFilter(e.target.value)}
+            aria-label="Filter by verdict"
+            className="appearance-none bg-transparent pr-3.5 text-[11.5px] text-ink-2 outline-none cursor-pointer"
+          >
+            <option value="All" className="bg-panel text-ink">All</option>
+            <option value="ELIGIBLE" className="bg-panel text-ink">Eligible</option>
+            <option value="BORDERLINE" className="bg-panel text-ink">Borderline</option>
+            <option value="INELIGIBLE" className="bg-panel text-ink">Ineligible</option>
+          </select>
+          <span aria-hidden className="pointer-events-none absolute right-1.5 text-[9px] text-ink-3">▾</span>
+        </label>
+
+        <label className="relative flex items-center gap-1 h-[26px] pl-2 pr-1.5 rounded-[6px] border border-hair text-[11.5px]">
+          <span className="text-ink-4">Stage</span>
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+            aria-label="Filter by stage"
+            className="appearance-none bg-transparent pr-3.5 text-[11.5px] text-ink-2 outline-none cursor-pointer"
+          >
+            <option value="All" className="bg-panel text-ink">All</option>
+            {STATUSES.map((st) => (
+              <option key={st} value={st} className="bg-panel text-ink">{st}</option>
+            ))}
+          </select>
+          <span aria-hidden className="pointer-events-none absolute right-1.5 text-[9px] text-ink-3">▾</span>
+        </label>
+
+        <span className="font-mono text-[10.5px] text-ink-4 shrink-0">{filtered.length} results</span>
       </div>
 
-      {/* Table Element */}
-      <div className="overflow-x-auto">
-        <table className="w-full text-left text-sm">
-          <thead className="bg-catppuccin-base text-catppuccin-subtext uppercase text-[11px] font-semibold border-b border-catppuccin-surface0">
-            <tr>
+      {/* Table */}
+      <div className="flex-1 min-h-0 overflow-auto">
+        <table className="w-full min-w-[1024px] table-fixed text-[12px]">
+          <colgroup>
+            {COLUMNS.map((c, i) => (
+              <col key={i} style={c.width ? { width: c.width } : undefined} />
+            ))}
+          </colgroup>
+
+          <thead className="sticky top-0 z-10 bg-canvas">
+            <tr className="text-[9.5px] font-medium uppercase tracking-[0.08em] text-ink-4">
               <th
                 onClick={() => toggleSort('report_number')}
-                className="py-3 px-3 cursor-pointer hover:text-catppuccin-mauve select-none"
+                className="group h-[34px] text-left font-medium px-2.5 first:pl-3 sm:first:pl-[18px] border-b border-hair cursor-pointer select-none hover:text-ink-2"
               >
-                <div className="flex items-center gap-1">
-                  <span>#</span>
-                  <ArrowUpDown className="w-3 h-3" />
-                </div>
+                <span className="inline-flex items-center gap-1">
+                  #
+                  {renderSortIndicator('report_number')}
+                </span>
               </th>
-              <th className="py-3 px-3">Company & Role</th>
-              <th className="py-3 px-3">Tier</th>
+              <th
+                onClick={() => toggleSort('company_name')}
+                className="group h-[34px] text-left font-medium px-2.5 border-b border-hair cursor-pointer select-none hover:text-ink-2"
+              >
+                <span className="inline-flex items-center gap-1">
+                  Company &amp; role
+                  {renderSortIndicator('company_name')}
+                </span>
+              </th>
+              <th className="h-[34px] text-left font-medium px-2.5 border-b border-hair">Location</th>
+              <th className="h-[34px] text-left font-medium px-2.5 border-b border-hair">Tier</th>
               <th
                 onClick={() => toggleSort('ctc_numeric')}
-                className="py-3 px-3 cursor-pointer hover:text-catppuccin-mauve select-none"
+                className="group h-[34px] text-right font-medium px-2.5 border-b border-hair cursor-pointer select-none hover:text-ink-2"
               >
-                <div className="flex items-center gap-1">
-                  <span>CTC</span>
-                  <ArrowUpDown className="w-3 h-3" />
-                </div>
+                <span className="inline-flex items-center justify-end gap-1">
+                  Package
+                  {renderSortIndicator('ctc_numeric')}
+                </span>
               </th>
-              <th className="py-3 px-3">Eligibility</th>
+              <th className="h-[34px] text-left font-medium px-2.5 border-b border-hair">Eligibility</th>
               <th
                 onClick={() => toggleSort('match_score')}
-                className="py-3 px-3 cursor-pointer hover:text-catppuccin-mauve select-none"
+                className="group h-[34px] text-left font-medium px-2.5 border-b border-hair cursor-pointer select-none hover:text-ink-2"
               >
-                <div className="flex items-center gap-1">
-                  <span>Fit %</span>
-                  <ArrowUpDown className="w-3 h-3" />
-                </div>
+                <span className="inline-flex items-center gap-1">
+                  Fit
+                  {renderSortIndicator('match_score')}
+                </span>
               </th>
-              <th className="py-3 px-3">Status</th>
-              <th className="py-3 px-3">Deadline</th>
-              <th className="py-3 px-3 text-right">Actions</th>
+              <th className="h-[34px] text-left font-medium px-2.5 border-b border-hair">Stage</th>
+              <th className="h-[34px] text-left font-medium px-2.5 border-b border-hair">Deadline</th>
+              <th className="h-[34px] border-b border-hair last:pr-3 sm:last:pr-[18px]" />
             </tr>
           </thead>
-          <tbody className="divide-y divide-catppuccin-surface0">
+
+          <tbody>
             {filtered.length === 0 ? (
               <tr>
-                <td colSpan={9} className="text-center py-8 text-catppuccin-overlay0 text-sm">
-                  No placement notices match your criteria.
+                <td colSpan={10} className="h-[220px] text-center text-[11.5px] text-ink-4">
+                  No drives match these filters.
                 </td>
               </tr>
             ) : (
-              filtered.map((p) => (
-                <tr
-                  key={p.id}
-                  onClick={() => onSelect(p)}
-                  className="hover:bg-catppuccin-surface0/60 transition-colors cursor-pointer group"
-                >
-                  <td className="py-3.5 px-3 font-mono text-xs text-catppuccin-overlay0">
-                    #{String(p.report_number).padStart(3, '0')}
-                  </td>
-                  <td className="py-3.5 px-3">
-                    <div className="flex items-center gap-2">
-                      <Building2 className="w-4 h-4 text-catppuccin-mauve" />
-                      <div>
-                        <div className="font-semibold text-catppuccin-text group-hover:text-catppuccin-mauve">
-                          {p.company_name}
-                        </div>
-                        <div className="text-xs text-catppuccin-subtext">{p.role}</div>
+              filtered.map((p) => {
+                const verdict = VERDICT_STYLE[p.eligibility_verdict] ?? {
+    label: p.eligibility_verdict ? String(p.eligibility_verdict) : 'Unknown',
+    className: 'text-ink-2',
+    dot: 'bg-ink-3',
+  };
+                const dlState = deadlineState(p.deadline);
+                const fit = Math.min(100, Math.max(0, p.match_score || 0));
+
+                return (
+                  <tr
+                    key={p.id}
+                    onClick={() => onSelect(p)}
+                    className="group cursor-pointer border-b border-[#141417] hover:bg-[#0b0b0d]"
+                  >
+                    <td className="h-[46px] px-2.5 first:pl-3 sm:first:pl-[18px] font-mono text-[10.5px] text-ink-4">
+                      #{String(p.report_number).padStart(3, '0')}
+                    </td>
+
+                    <td className="h-[46px] px-2.5 overflow-hidden">
+                      <div className="text-[12.5px] font-medium text-ink truncate">{p.company_name}</div>
+                      <div className="text-[10.5px] text-ink-3 truncate mt-px">
+                        {p.role}
+                        {p.job_type && <span className="text-ink-4"> · {p.job_type}</span>}
                       </div>
-                    </div>
-                  </td>
-                  <td className="py-3.5 px-3">
-                    <span className="text-xs px-2 py-0.5 rounded bg-catppuccin-surface0 text-catppuccin-text border border-catppuccin-surface1">
-                      {p.tier || 'Dream'}
-                    </span>
-                  </td>
-                  <td className="py-3.5 px-3 font-semibold text-catppuccin-green">
-                    {p.ctc || '-'}
-                  </td>
-                  <td className="py-3.5 px-3">
-                    {p.eligibility_verdict === 'ELIGIBLE' && (
-                      <span className="inline-flex items-center gap-1 text-xs text-catppuccin-green font-medium">
-                        <CheckCircle2 className="w-3.5 h-3.5" /> Eligible
+                    </td>
+
+                    <td className="h-[46px] px-2.5 text-[11px] text-ink-3 truncate">
+                      {p.location || '—'}
+                    </td>
+
+                    <td className="h-[46px] px-2.5">
+                      <span className="text-[9px] uppercase tracking-[0.1em] text-ink-3">
+                        {p.tier || 'Core'}
                       </span>
-                    )}
-                    {p.eligibility_verdict === 'BORDERLINE' && (
-                      <span className="inline-flex items-center gap-1 text-xs text-catppuccin-yellow font-medium">
-                        <AlertTriangle className="w-3.5 h-3.5" /> Borderline
-                      </span>
-                    )}
-                    {p.eligibility_verdict === 'INELIGIBLE' && (
-                      <span className="inline-flex items-center gap-1 text-xs text-catppuccin-red font-medium">
-                        <XCircle className="w-3.5 h-3.5" /> Ineligible
-                      </span>
-                    )}
-                  </td>
-                  <td className="py-3.5 px-3">
-                    <div className="flex items-center gap-2">
-                      <div className="w-16 bg-catppuccin-surface0 h-2 rounded-full overflow-hidden">
-                        <div
-                          className="bg-catppuccin-green h-full rounded-full"
-                          style={{ width: `${p.match_score}%` }}
-                        />
+                    </td>
+
+                    <td className="h-[46px] px-2.5 text-right">
+                      <div className="font-mono text-[12px] font-medium text-[#e8e8e8] truncate">
+                        {p.ctc || 'TBA'}
                       </div>
-                      <span className="text-xs font-mono font-medium text-catppuccin-text">
-                        {p.match_score}%
+                      <div className="font-mono text-[10px] text-[#57575e] truncate">
+                        {p.stipend || '—'}
+                      </div>
+                    </td>
+
+                    <td className="h-[46px] px-2.5">
+                      <span className={`inline-flex items-center gap-1.5 text-[10.5px] ${verdict.className}`}>
+                        <span className={`w-1 h-1 rounded-full ${verdict.dot}`} />
+                        {verdict.label}
                       </span>
-                    </div>
-                  </td>
-                  <td className="py-3.5 px-3" onClick={(e) => e.stopPropagation()}>
-                    <select
-                      value={p.status}
-                      onChange={(e) => onStatusChange(p.id, e.target.value as PlacementStatus)}
-                      className="bg-catppuccin-base text-xs border border-catppuccin-surface1 rounded px-2 py-1 text-catppuccin-text focus:border-catppuccin-mauve outline-none"
-                    >
-                      {statuses.map((st) => (
-                        <option key={st} value={st}>
-                          {st}
-                        </option>
-                      ))}
-                    </select>
-                  </td>
-                  <td className="py-3.5 px-3 text-xs text-catppuccin-peach whitespace-nowrap">
-                    {p.deadline || '-'}
-                  </td>
-                  <td className="py-3.5 px-3 text-right" onClick={(e) => e.stopPropagation()}>
-                    <div className="flex items-center justify-end gap-2">
-                      {p.apply_url && (
-                        <a
-                          href={p.apply_url}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="p-1.5 rounded hover:bg-catppuccin-surface1 text-catppuccin-sky hover:text-catppuccin-blue"
-                          title="Open Application Link"
+                    </td>
+
+                    <td className="h-[46px] px-2.5">
+                      <div className="flex items-center gap-1.5">
+                        <span className="flex-1 h-[3px] bg-[#26262a] rounded-full overflow-hidden">
+                          <span className="block h-[3px] bg-[#c9c9c9] rounded-full" style={{ width: `${fit}%` }} />
+                        </span>
+                        <span className="w-6 text-right font-mono text-[10px] text-ink-2">{fit}%</span>
+                      </div>
+                    </td>
+
+                    <td className="h-[46px] px-2.5" onClick={(e) => e.stopPropagation()}>
+                      <div className="relative inline-flex">
+                        <select
+                          value={p.status}
+                          onChange={(e) => onStatusChange(p.id, e.target.value as PlacementStatus)}
+                          aria-label={`Stage for ${p.company_name}`}
+                          className="appearance-none h-[23px] pl-2 pr-5 rounded-control border border-hair bg-transparent text-[11px] text-ink-2 outline-none cursor-pointer transition-colors hover:border-hair-strong hover:text-white"
                         >
-                          <ExternalLink className="w-4 h-4" />
-                        </a>
+                          {STATUSES.map((st) => (
+                            <option key={st} value={st} className="bg-panel text-ink">{st}</option>
+                          ))}
+                        </select>
+                        <span aria-hidden className="pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 text-[9px] text-ink-3">▾</span>
+                      </div>
+                    </td>
+
+                    <td className="h-[46px] px-2.5">
+                      {p.deadline ? (
+                        <span className={`inline-flex items-center gap-1 whitespace-nowrap font-mono text-[10.5px] ${deadlineClass[dlState]}`}>
+                          <Clock className="w-2.5 h-2.5" />
+                          {p.deadline}
+                        </span>
+                      ) : (
+                        <span className="text-[10.5px] text-ink-4">—</span>
                       )}
-                      <button
-                        onClick={() => onSelect(p)}
-                        className="p-1.5 rounded hover:bg-catppuccin-surface1 text-catppuccin-mauve"
-                        title="View Full Evaluation"
-                      >
-                        <Eye className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              ))
+                    </td>
+
+                    <td
+                      className="h-[46px] px-2.5 last:pr-3 sm:last:pr-[18px]"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <div className="flex items-center justify-end gap-1 opacity-100 transition-opacity sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100">
+                        <button
+                          onClick={() => onSelect(p)}
+                          title="View evaluation details"
+                          aria-label={`View details for ${p.company_name}`}
+                          className="grid place-items-center h-[22px] w-[22px] rounded-control text-ink-3 hover:text-white hover:bg-[#17171a]"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                        </button>
+                        {p.apply_url && (
+                          <a
+                            href={p.apply_url}
+                            target="_blank"
+                            rel="noreferrer"
+                            title="Open application portal"
+                            aria-label={`Open application portal for ${p.company_name}`}
+                            className="grid place-items-center h-[22px] w-[22px] rounded-control text-ink-3 hover:text-white hover:bg-[#17171a]"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                          </a>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })
             )}
           </tbody>
         </table>
+
+        <div className="h-11 flex items-center px-3 sm:px-[18px] text-[10.5px] text-[#3f3f46] border-b border-[#141417]">
+          End of index · {filtered.length} {filtered.length === 1 ? 'record' : 'records'} · append-only ledger at data/status-log.tsv
+        </div>
       </div>
     </div>
   );

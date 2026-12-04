@@ -13,11 +13,13 @@ When the user invokes `/placement <message>` or pastes a placement notice:
 
 ### Step 1: Read Candidate Profile
 Inspect the candidate's profile in `profile.json` (at the root of the workspace). Read the student's:
-- CGPA, 10th %, 12th %
-- Branch, Branch Code, Graduation Year
-- Active Backlogs and Backlog History
-- Tech Skills (Languages, Frontend, Backend, Databases, Tools)
-- Target Roles and Preferences
+- Degree, branch, branch code, graduation year
+- CGPA, 10th/12th (or equivalent) marks
+- Active backlogs and backlog history
+- Tech skills (languages, frameworks, databases, tools, core CS)
+- Target roles and preferences
+
+Use the profile as the source of truth for eligibility. Do not assume a specific degree; always compare the notice requirements against the actual profile.
 
 ### Step 2: Parse the Placement Notice
 Extract structured attributes from the raw message:
@@ -42,7 +44,8 @@ Extract structured attributes from the raw message:
 
 ### Step 3: Candidate Evaluation & Scoring
 1. **Hard Eligibility Verdict**:
-   - Compare student's CGPA, branch, grad year, and backlogs against the criteria.
+   - Compare the candidate's degree, branch, CGPA, grad year, and backlogs from `profile.json` against the notice criteria.
+   - If the notice restricts eligibility to degrees/programs that do not include the candidate's actual degree, verdict is `INELIGIBLE`.
    - Set `eligibility_verdict` to `ELIGIBLE`, `BORDERLINE`, or `INELIGIBLE`.
    - Provide explicit bullet points in `eligibility_reasons` explaining the verdict.
 2. **Profile Fit & Skill Match (0–100%)**:
@@ -82,4 +85,4 @@ Output a crisp, human-friendly Markdown evaluation card in the chat:
 - **Fit Meter**: Match percentage score + Matching & Missing skill tags.
 - **Key Dates**: Application deadline countdown + OA dates.
 - **Prep Insights**: High-yield study topics for this specific drive.
-- **Action Links**: Direct application link and command to open TUI (`./placement tui`) or Web Dashboard (`./placement web`).
+- **Action Links**: Direct application link and command to open the web dashboard (`./placement web`).

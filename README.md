@@ -1,34 +1,35 @@
 # 🎯 Agent-Enabled Placement Tracker
 
-> A local-first, agent-powered campus placement intelligence system. Built with Go, Bubble Tea TUI, embedded React Web Dashboard, and Antigravity (`agy`) CLI integration.
+> A local-first campus placement command center. Built with Go, an embedded React dashboard, SQLite, and the Antigravity (`agy`) CLI.
 > Inspired by the architectural principles and rigor of [career-ops](https://github.com/santifer/career-ops).
 
 ---
 
 ## ✨ Features
 
-- **🤖 Agentic Ingestion (`agy /placement <message>`)**:
-  - Open terminal, type `agy`, and run `/placement <broadcast message from WhatsApp or Telegram>`.
-  - Automatically parses messy announcements, extracts criteria, checks your eligibility against `profile.json` (CGPA, branch, active backlogs, graduation batch), calculates profile fit %, and creates tailored interview preparation roadmaps.
+- **🤖 AI ingestion from the dashboard**:
+  - Pick **Add drive → AI ingestion**, then paste a notice or drop a PDF/DOCX/screenshot.
+  - The server spawns `agy --output-format stream-json`, streams the agent's text and tool calls into a live drawer, and records the drive through `./placement record`.
+  - Conversations and messages persist in SQLite, so follow-up questions resume the same `agy` session with `--conversation <id>`.
 - **📄 Canonical Git-Diffable Files**:
   - `data/applications.md`: Human-readable summary table of all drives.
   - `reports/NNN-{company}-{date}.md`: Deep A–F evaluation report with test patterns, prep topics, and archived notice text.
   - `data/status-log.tsv`: Append-only transition ledger tracking funnel velocity.
-  - `placements.db`: Derived fast SQLite index queryable by both interfaces.
-- **💻 Dual Visual Interfaces**:
-  - **Bubble Tea TUI (`./placement tui`)**:
-    - Catppuccin Mocha theme with status tabs (`All`, `Eligible`, `Applied`, `OA`, `Interview`, `Offer`, `Rejected`).
-    - Dual-pane layout, fast keyboard navigation (`j`/`k`, `Tab`, `1-7`), status changer (`s`), notes editor (`n`), and link opener (`o`).
-  - **Embedded React Web Dashboard (`./placement web`)**:
-    - Zero npm/node dependencies needed at runtime; entire SPA is embedded into the single Go binary via `embed.FS`.
-    - Interactive **Kanban Pipeline Board**, sortable **Data Table**, **Funnel Velocity Analytics**, and company detail inspection drawer.
+  - `data/uploads/`: Recruitment documents attached to a chat or drive.
+  - `placements.db`: Derived fast SQLite index for the dashboard and CLI.
+- **💻 Embedded React Web Dashboard (`./placement web`)**:
+  - Zero npm/node dependencies needed at runtime; the SPA is embedded into the single Go binary via `embed.FS`.
+  - Interactive **Kanban Pipeline Board**, sortable **Data Table**, **Funnel Velocity Analytics**, and company detail drawer.
+  - **agy assistant**: markdown replies, tool badges, attachment pills, prompt chips, stop generation, and a persistent conversation history switcher (load or delete past sessions).
+- **⌨️ Direct CLI**: `list`, `get`, `record`, `status`, `notes`, `sync`, and `profile` remain available for scripts and terminal work.
 
 ---
 
 ## 🚀 Quick Start
 
 ### 1. Configure Your Academic Profile
-Edit `profile.json` in the root folder with your details:
+Edit `profile.json` in the root folder with your details (or copy from `profile.example.json`):
+
 ```json
 {
   "name": "Your Name",
@@ -37,8 +38,8 @@ Edit `profile.json` in the root folder with your details:
     "degree": "B.Tech",
     "branch": "Computer Science and Engineering",
     "branch_code": "CSE",
-    "graduation_year": 2026,
-    "cgpa": 8.5,
+    "graduation_year": 2027,
+    "cgpa": 8.0,
     "active_backlogs": 0
   },
   "skills": {
@@ -50,17 +51,40 @@ Edit `profile.json` in the root folder with your details:
 ```
 
 Verify your profile anytime:
+
 ```bash
 ./placement profile
 ```
 
-### 2. Evaluating Placement Notices with Antigravity (`agy`)
-Open your terminal in the `placement-tracker` folder and launch `agy`:
+### 2. Launch the Web Dashboard
+
+```bash
+./placement web --port 8080
+# or
+make web
+```
+
+Open `http://localhost:8080`. The server finds `agy` in `$PATH` or `~/.local/bin/agy`; set `AGY_BIN` (or `AGY_PATH`) to override the location.
+
+### 3. Evaluate a Notice
+
+1. Click **Add drive**.
+2. Stay on **AI ingestion**.
+3. Paste a WhatsApp/Telegram/email notice, or drop a recruitment document.
+4. Click **Evaluate with agy**.
+
+The assistant drawer opens and streams the evaluation. `agy` reads `profile.json`, applies the placement skill, and runs `./placement record --json '<payload>'`. The dashboard refreshes the pipeline as soon as the record is written.
+
+You can also ask follow-up questions in the same drawer ("build a 7-day prep plan", "which drives should I prioritize?"). The server resumes the persisted conversation.
+
+### 4. Optional: terminal workflow
+
 ```bash
 agy
 ```
 
-Inside `agy`, type `/placement` followed by any broadcast message from your college group:
+Inside `agy`, type `/placement` followed by a broadcast message:
+
 ```text
 /placement
 🚨 Campus Recruitment Alert 2026 Batch
@@ -72,49 +96,13 @@ Deadline: Nov 14, 2026 5:00 PM
 Apply Link: https://amazon.jobs/university/sde1-2026
 ```
 
-The agent will evaluate your eligibility, match score, generate high-yield preparation tips, record it into the tracker, and print an evaluation receipt!
-
-### 3. Launching the Bubble Tea TUI
-Run:
-```bash
-./placement tui
-# or
-make tui
-```
-
-**Keybindings:**
-- `↑` / `↓` or `k` / `j`: Navigate through placement drives
-- `Tab` / `1-7`: Switch between status tabs
-- `s`: Open status transition popup (`Applied`, `OA Scheduled`, `Interview`, `Offer`, `Rejected`)
-- `o`: Open application link directly in your browser
-- `n`: Add or edit personal notes
-- `/`: Search by company, role, or skill
-- `d`: Delete drive entry
-- `q`: Quit
-
-### 4. Launching the Web Dashboard
-Run:
-```bash
-./placement web --port 8080
-# or
-make web
-```
-
-Open your browser at `http://localhost:8080`.
-Features:
-- **Kanban Board**: Drag/advance cards across stages.
-- **Table View**: Full-text search, CTC sorting, and eligibility filters.
-- **Analytics View**: Funnel conversion rates, compensation distribution, and top requested tech skills.
-- **Detail Drawer**: Slide-out panel with company insights, prep roadmap, and notes.
-
 ---
 
 ## 🛠️ CLI Subcommands Reference
 
 | Command | Description | Example |
 | :--- | :--- | :--- |
-| `placement tui` | Start interactive Bubble Tea TUI | `./placement tui` |
-| `placement web` | Start embedded web dashboard | `./placement web --port 8080` |
+| `placement web` | Start the embedded dashboard and agent server | `./placement web --port 8080` |
 | `placement list` | Print clean terminal table | `./placement list --status Applied` |
 | `placement status` | Update drive status | `./placement status 1 "OA Scheduled"` |
 | `placement notes` | Update interview notes | `./placement notes 1 "Cleared technical round 1"` |
@@ -122,6 +110,20 @@ Features:
 | `placement record` | Record placement from JSON | `./placement record --json '{...}'` |
 | `placement sync` | Rebuild markdown & SQLite index | `./placement sync` |
 | `placement profile`| Inspect candidate profile | `./placement profile` |
+
+### HTTP API
+
+| Method | Path | Purpose |
+| :--- | :--- | :--- |
+| `GET` | `/api/placements` | List/filter drives |
+| `POST` | `/api/placements` | Record a manual drive |
+| `PATCH` | `/api/placements/{id}/status` | Update status |
+| `POST` | `/api/upload` | Save documents under `data/uploads/` |
+| `POST` | `/api/agent/stream` | Run an `agy` turn and stream SSE events |
+| `GET` | `/api/agent/conversations` | List persisted conversations |
+| `GET` | `/api/agent/conversations/{id}` | Load a conversation and its messages |
+| `DELETE` | `/api/agent/conversations/{id}` | Delete a conversation and its messages |
+| `GET` | `/api/agent/status` | Check whether `agy` is available |
 
 ---
 
@@ -132,4 +134,30 @@ Prerequisites: Go 1.24+ and Node.js (only needed to build web assets).
 ```bash
 make build
 ```
+
 This compiles the React SPA into Go's embedded filesystem and produces the standalone `placement` binary.
+
+Useful targets:
+
+```bash
+make build-web   # rebuild internal/server/dist
+make build-cli   # rebuild ./placement
+make test        # run Go tests
+```
+
+---
+
+## 📂 Repository Layout
+
+```
+cmd/placement/          CLI entrypoint and subcommands
+internal/agent/         agy process runner and stream-json parser
+internal/db/            SQLite schema, repository, markdown sync
+internal/models/        Placement, profile, and conversation types
+internal/server/        HTTP API, SSE streaming, embedded SPA
+web/                    React + Vite dashboard source
+data/                   applications.md, status-log.tsv, uploads/
+reports/                Permanent per-drive evaluation reports
+profile.json            Candidate profile
+placements.db           Derived SQLite index
+```

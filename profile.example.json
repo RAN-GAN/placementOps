@@ -1,0 +1,49 @@
+{
+  "name": "Your Name",
+  "email": "you@example.com",
+  "phone": "",
+  "location": "City, Country",
+  "linkedin": "https://linkedin.com/in/your-handle",
+  "github": "https://github.com/your-handle",
+  "education": {
+    "college": "Your College",
+    "degree": "B.Tech in Computer Science and Engineering",
+    "branch": "Computer Science and Engineering",
+    "branch_code": "CSE",
+    "graduation_year": 2027,
+    "current_semester": 6,
+    "cgpa": 0.0,
+    "tenth_percentage": 0.0,
+    "twelfth_percentage": 0.0,
+    "active_backlogs": 0,
+    "history_of_backlogs": 0
+  },
+  "preferences": {
+    "target_roles": [
+      "Software Engineer Intern",
+      "Software Development Engineer (SDE)",
+      "Backend Engineer",
+      "Full Stack Engineer"
+    ],
+    "min_ctc_lpa": 6.0,
+    "preferred_locations": ["Bengaluru", "Hyderabad", "Chennai", "Remote"],
+    "job_types": ["Internship", "Full-time", "Internship + FTE"]
+  },
+  "skills": {
+    "languages": ["C++", "Python", "Java", "SQL"],
+    "frontend": ["React", "HTML", "CSS"],
+    "backend": ["Node.js", "REST APIs"],
+    "databases": ["PostgreSQL", "MongoDB"],
+    "tools_and_devops": ["Git", "Docker", "Linux"],
+    "core_cs": [
+      "Data Structures and Algorithms",
+      "Object Oriented Programming (OOP)",
+      "Database Management Systems (DBMS)",
+      "Operating Systems (OS)",
+      "Computer Networks (CN)"
+    ]
+  },
+  "projects": [],
+  "experience": [],
+  "certifications": []
+}

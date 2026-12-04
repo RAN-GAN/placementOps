@@ -18,6 +18,12 @@ placements.db-wal
 web/node_modules/
 web/dist/
 
+# Local personal data (keep your real data out of git)
+profile.local.json
+data/applications.local.md
+data/status-log.local.tsv
+scratch/
+
 # System files
 .DS_Store
 Thumbs.db

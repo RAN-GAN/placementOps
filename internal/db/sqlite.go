@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	_ "modernc.org/sqlite"
 )
@@ -72,6 +73,7 @@ func (d *DB) migrate() error {
 		status TEXT NOT NULL DEFAULT 'Discovered',
 		notes TEXT DEFAULT '',
 		report_path TEXT DEFAULT '',
+		uploaded_files_path TEXT DEFAULT '',
 		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 		updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
 	);
@@ -91,7 +93,40 @@ func (d *DB) migrate() error {
 	);
 
 	CREATE INDEX IF NOT EXISTS idx_status_history_placement ON status_history(placement_id);
+
+	CREATE TABLE IF NOT EXISTS agent_conversations (
+		id TEXT PRIMARY KEY,
+		title TEXT NOT NULL DEFAULT '',
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+		updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+	);
+
+	CREATE TABLE IF NOT EXISTS agent_messages (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		conversation_id TEXT NOT NULL REFERENCES agent_conversations(id) ON DELETE CASCADE,
+		role TEXT NOT NULL,
+		content TEXT NOT NULL DEFAULT '',
+		tool_name TEXT NOT NULL DEFAULT '',
+		tool_input TEXT NOT NULL DEFAULT '',
+		tool_output TEXT NOT NULL DEFAULT '',
+		attachments TEXT NOT NULL DEFAULT '[]',
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+	);
+
+	CREATE INDEX IF NOT EXISTS idx_agent_messages_conversation ON agent_messages(conversation_id);
+	CREATE INDEX IF NOT EXISTS idx_agent_conversations_updated ON agent_conversations(updated_at);
 	`
-	_, err := d.Exec(schema)
-	return err
+	if _, err := d.Exec(schema); err != nil {
+		return err
+	}
+
+	// Existing databases predate uploaded_files_path; add it in place. SQLite
+	// reports a duplicate column error on the second startup, which is safe to
+	// ignore.
+	if _, err := d.Exec("ALTER TABLE placements ADD COLUMN uploaded_files_path TEXT DEFAULT ''"); err != nil &&
+		!strings.Contains(strings.ToLower(err.Error()), "duplicate column name") {
+		return err
+	}
+
+	return nil
 }

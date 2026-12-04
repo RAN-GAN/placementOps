@@ -1,0 +1,515 @@
+// Package agent runs the Antigravity (`agy`) CLI in headless streaming mode and
+// normalizes its NDJSON event stream for the web dashboard.
+package agent
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"placement-tracker/internal/models"
+)
+
+const systemPreamble = `You are the CareerOps placement copilot running inside the local placement-tracker repository.
+Follow AGENTS.md and .agents/skills/placement/SKILL.md. Read the candidate profile in profile.json before judging eligibility.
+When the user shares a recruitment notice, evaluate it and persist it with:
+  ./placement record --json '<payload>'
+Include uploaded_files_path when documents are attached. When the user asks a follow-up, answer directly using the tracker as context.
+Use concise markdown. Mention the resulting report number whenever you record a drive.`
+
+// Result is the terminal payload emitted by agy.
+type Result struct {
+	ConversationID  string         `json:"conversation_id"`
+	Status          string         `json:"status"`
+	Response        string         `json:"response"`
+	Error           string         `json:"error"`
+	DurationSeconds float64        `json:"duration_seconds"`
+	NumTurns        int            `json:"num_turns"`
+	Usage           map[string]any `json:"usage,omitempty"`
+	FinishedReason  string         `json:"finished_reason,omitempty"`
+}
+
+// Event is a normalized stream event consumed by the HTTP layer.
+type Event struct {
+	Kind           string
+	ConversationID string
+	StepIndex      int
+	StepType       string
+	State          string
+	Text           string
+	ToolName       string
+	ToolInput      string
+	ToolOutput     string
+	Message        string
+	Result         *Result
+}
+
+// Options controls a single agy turn.
+type Options struct {
+	Prompt         string
+	ConversationID string
+	Cwd            string
+	Attachments    []models.UploadedFile
+}
+
+// FindBinary locates the agy executable on the host.
+func FindBinary() (string, error) {
+	if configured := strings.TrimSpace(os.Getenv("AGY_BIN")); configured != "" {
+		if info, err := os.Stat(configured); err == nil && !info.IsDir() {
+			return configured, nil
+		}
+		return "", fmt.Errorf("AGY_BIN points to %q but it is not executable", configured)
+	}
+
+	if configured := strings.TrimSpace(os.Getenv("AGY_PATH")); configured != "" {
+		if info, err := os.Stat(configured); err == nil && !info.IsDir() {
+			return configured, nil
+		}
+		return "", fmt.Errorf("AGY_PATH points to %q but it is not executable", configured)
+	}
+
+	if found, err := exec.LookPath("agy"); err == nil {
+		return found, nil
+	}
+
+	home, err := os.UserHomeDir()
+	if err == nil {
+		candidates := []string{
+			filepath.Join(home, ".local", "bin", "agy"),
+			filepath.Join(home, "bin", "agy"),
+		}
+		for _, candidate := range candidates {
+			if info, statErr := os.Stat(candidate); statErr == nil && !info.IsDir() {
+				return candidate, nil
+			}
+		}
+	}
+
+	return "", fmt.Errorf("agy CLI not found in PATH or ~/.local/bin")
+}
+
+// Available reports whether the agy CLI can be executed.
+func Available() bool {
+	_, err := FindBinary()
+	return err == nil
+}
+
+// BuildPrompt wraps the user's message with repository context and attachment
+// references.
+func BuildPrompt(prompt string, attachments []models.UploadedFile) string {
+	var b strings.Builder
+	b.WriteString(systemPreamble)
+	b.WriteString("\n\n---\n\n")
+	b.WriteString(strings.TrimSpace(prompt))
+
+	if len(attachments) > 0 {
+		b.WriteString("\n\nAttached files (saved locally; read them before answering):\n")
+		for _, a := range attachments {
+			fmt.Fprintf(&b, "- %s: %s", a.Name, a.Path)
+			if a.Type != "" {
+				fmt.Fprintf(&b, " (%s)", a.Type)
+			}
+			if a.Size > 0 {
+				fmt.Fprintf(&b, " [%d bytes]", a.Size)
+			}
+			b.WriteString("\n")
+		}
+	}
+	return b.String()
+}
+
+// Run executes agy and invokes emit for every normalized event. It returns the
+// terminal result, if the CLI produced one.
+func Run(ctx context.Context, opts Options, emit func(Event)) (*Result, error) {
+	binary, err := FindBinary()
+	if err != nil {
+		return nil, err
+	}
+
+	cwd := opts.Cwd
+	if cwd == "" {
+		cwd, _ = os.Getwd()
+	}
+
+	args := buildArgs(opts, cwd)
+
+	cmd := exec.CommandContext(ctx, binary, args...)
+	cmd.Dir = cwd
+
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, fmt.Errorf("failed to open agy stdout: %w", err)
+	}
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		return nil, fmt.Errorf("failed to open agy stderr: %w", err)
+	}
+
+	if err := cmd.Start(); err != nil {
+		return nil, fmt.Errorf("failed to start agy: %w", err)
+	}
+
+	var stderrText strings.Builder
+	stderrDone := make(chan struct{})
+	go func() {
+		defer close(stderrDone)
+		scanner := bufio.NewScanner(stderr)
+		scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+		for scanner.Scan() {
+			if stderrText.Len() < 32*1024 {
+				stderrText.WriteString(scanner.Text())
+				stderrText.WriteByte('\n')
+			}
+		}
+	}()
+
+	parser := newStreamParser(emit)
+	scanner := bufio.NewScanner(stdout)
+	scanner.Buffer(make([]byte, 0, 256*1024), 16*1024*1024)
+	for scanner.Scan() {
+		parser.handleLine(scanner.Text())
+	}
+	scanErr := scanner.Err()
+
+	<-stderrDone
+	waitErr := cmd.Wait()
+
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return parser.result, ctxErr
+	}
+
+	if scanErr != nil {
+		return parser.result, fmt.Errorf("failed to read agy stream: %w", scanErr)
+	}
+
+	if waitErr != nil {
+		detail := strings.TrimSpace(stderrText.String())
+		if parser.result != nil && parser.result.Error != "" {
+			detail = parser.result.Error
+		}
+		if detail == "" {
+			detail = waitErr.Error()
+		}
+		emit(Event{Kind: "error", Message: detail})
+		return parser.result, fmt.Errorf("agy exited with an error: %s", detail)
+	}
+
+	if parser.result == nil {
+		return nil, fmt.Errorf("agy finished without a result event")
+	}
+	return parser.result, nil
+}
+
+// IsLocalConversationID reports whether the ID was minted by the tracker (for
+// example after a run failed before agy announced a session) instead of by agy.
+// Passing such an ID back with --conversation would fail, so it is omitted.
+func IsLocalConversationID(id string) bool {
+	return strings.HasPrefix(strings.TrimSpace(id), "local-")
+}
+
+func buildArgs(opts Options, cwd string) []string {
+	args := []string{
+		"--output-format", "stream-json",
+		"--dangerously-skip-permissions",
+	}
+	if opts.ConversationID != "" && !IsLocalConversationID(opts.ConversationID) {
+		args = append(args, "--conversation", opts.ConversationID)
+	}
+
+	seenDirs := map[string]bool{}
+	for _, a := range opts.Attachments {
+		dir := filepath.Dir(a.Path)
+		if !filepath.IsAbs(dir) {
+			dir = filepath.Join(cwd, dir)
+		}
+		dir = filepath.Clean(dir)
+		if !seenDirs[dir] {
+			seenDirs[dir] = true
+			args = append(args, "--add-dir", dir)
+		}
+	}
+
+	return append(args, "--print", BuildPrompt(opts.Prompt, opts.Attachments))
+}
+
+type streamParser struct {
+	emit   func(Event)
+	steps  map[int]string
+	result *Result
+}
+
+func newStreamParser(emit func(Event)) *streamParser {
+	return &streamParser{emit: emit, steps: map[int]string{}}
+}
+
+func (p *streamParser) handleLine(line string) {
+	line = strings.TrimSpace(line)
+	if line == "" {
+		return
+	}
+	if strings.HasPrefix(line, "AGY_ERROR:") || strings.HasPrefix(line, "AGY_ERROR ") {
+		p.emit(Event{Kind: "error", Message: strings.TrimSpace(strings.TrimPrefix(line, "AGY_ERROR:"))})
+		return
+	}
+	if !strings.HasPrefix(line, "{") {
+		// Non-JSON diagnostics are not part of the stable stream contract.
+		return
+	}
+
+	var envelope map[string]any
+	if err := json.Unmarshal([]byte(line), &envelope); err != nil {
+		p.emit(Event{Kind: "error", Message: "could not parse agy event: " + err.Error()})
+		return
+	}
+
+	eventName := firstString(envelope, "event", "type")
+	switch eventName {
+	case "init":
+		id := firstString(envelope, "conversation_id")
+		if init, ok := envelope["init"].(map[string]any); ok {
+			if id == "" {
+				id = firstString(init, "conversation_id")
+			}
+		}
+		p.emit(Event{Kind: "init", ConversationID: id})
+
+	case "step_update":
+		step, _ := envelope["step_update"].(map[string]any)
+		if step == nil {
+			step = envelope
+		}
+		p.handleStep(step)
+
+	case "result":
+		resultPayload, _ := envelope["result"].(map[string]any)
+		if resultPayload == nil {
+			resultPayload = envelope
+		}
+		p.result = parseResult(resultPayload)
+		p.emit(Event{Kind: "result", ConversationID: p.result.ConversationID, Result: p.result})
+
+	case "error", "error_message":
+		message := firstString(envelope, "message", "error", "detail")
+		p.emit(Event{Kind: "error", Message: message})
+
+	case "text_delta", "assistant_delta", "message_delta", "delta":
+		text := firstString(envelope, "text", "delta", "content", "message")
+		if text != "" {
+			p.handleText(0, "", "", text)
+		}
+
+	default:
+		// Some agy builds emit assistant text without a wrapping event key.
+		if text := firstString(envelope, "step_text", "text", "content"); text != "" {
+			idx := intValue(envelope["step_index"])
+			p.handleText(idx, eventName, firstString(envelope, "state"), text)
+		}
+	}
+}
+
+func (p *streamParser) handleStep(step map[string]any) {
+	conversationID := firstString(step, "conversation_id")
+	stepIndex := intValue(step["step_index"])
+	state := firstString(step, "state", "status")
+	stepType := firstString(step, "step_type")
+	typeName := firstString(step, "type_name")
+	stateType := firstString(step, "type")
+
+	toolName := firstString(step, "tool_name")
+	toolInput := ""
+	toolOutput := ""
+
+	if info, ok := step["tool_info"].(map[string]any); ok {
+		if toolName == "" {
+			toolName = firstString(info, "tool_name", "name")
+		}
+		toolInput = stringify(firstPresent(info, "parameters", "input", "arguments", "args"))
+		toolOutput = stringify(firstPresent(info, "output", "result", "output_text", "response"))
+	}
+
+	if toolName == "" && typeName != "" && !isAssistantType(strings.ToLower(typeName)) {
+		toolName = typeName
+	}
+
+	text := firstString(step, "step_text", "text", "delta", "content", "message", "response")
+	if text == "" {
+		if data, ok := step["data"].(map[string]any); ok {
+			text = firstString(data, "step_text", "text", "delta", "content", "message", "response")
+		}
+	}
+
+	classification := strings.ToLower(strings.Join([]string{stepType, typeName, stateType}, " "))
+
+	// The prompt and internal reasoning are not assistant output.
+	if strings.Contains(classification, "user_input") || strings.Contains(classification, "user_message") ||
+		strings.Contains(classification, "thinking") {
+		return
+	}
+
+	if strings.Contains(classification, "error") {
+		if text != "" {
+			p.emit(Event{Kind: "error", Message: text})
+		}
+		return
+	}
+
+	isTool := strings.Contains(classification, "tool") || strings.Contains(classification, "command") ||
+		strings.Contains(classification, "function_call") || (toolName != "" && text == "")
+
+	if isTool {
+		if toolOutput == "" {
+			toolOutput = text
+		}
+		p.emit(Event{
+			Kind:           "tool",
+			ConversationID: conversationID,
+			StepIndex:      stepIndex,
+			StepType:       stepType,
+			State:          state,
+			ToolName:       toolName,
+			ToolInput:      toolInput,
+			ToolOutput:     toolOutput,
+		})
+		return
+	}
+
+	if text != "" {
+		p.handleText(stepIndex, stepType, state, text)
+	}
+}
+
+func (p *streamParser) handleText(stepIndex int, stepType, state, text string) {
+	if text == "" {
+		return
+	}
+
+	previous := p.steps[stepIndex]
+	switch {
+	case previous == "":
+		p.steps[stepIndex] = text
+	case strings.HasPrefix(text, previous):
+		// The stream re-sent the full accumulated step text.
+		p.steps[stepIndex] = text
+	case strings.HasPrefix(previous, text):
+		// A stale/duplicate prefix; keep the richer text.
+	default:
+		// The stream sent a delta.
+		p.steps[stepIndex] = previous + text
+	}
+
+	p.emit(Event{
+		Kind:      "text",
+		StepIndex: stepIndex,
+		StepType:  stepType,
+		State:     state,
+		Text:      p.steps[stepIndex],
+	})
+}
+
+func parseResult(payload map[string]any) *Result {
+	return &Result{
+		ConversationID:  firstString(payload, "conversation_id"),
+		Status:          firstString(payload, "status"),
+		Response:        firstString(payload, "response"),
+		Error:           firstString(payload, "error"),
+		DurationSeconds: floatValue(payload["duration_seconds"]),
+		NumTurns:        intValue(payload["num_turns"]),
+		Usage:           mapValue(payload["usage"]),
+		FinishedReason:  firstString(payload, "finished_reason"),
+	}
+}
+
+func isAssistantType(value string) bool {
+	return strings.Contains(value, "assistant") || strings.Contains(value, "response") ||
+		strings.Contains(value, "message") || strings.Contains(value, "text")
+}
+
+func firstString(obj map[string]any, keys ...string) string {
+	for _, key := range keys {
+		if value, ok := obj[key]; ok {
+			if text, ok := value.(string); ok && text != "" {
+				return text
+			}
+		}
+	}
+	return ""
+}
+
+func firstPresent(obj map[string]any, keys ...string) any {
+	for _, key := range keys {
+		if value, ok := obj[key]; ok && value != nil {
+			return value
+		}
+	}
+	return nil
+}
+
+func stringify(value any) string {
+	switch typed := value.(type) {
+	case nil:
+		return ""
+	case string:
+		return typed
+	case json.Number:
+		return typed.String()
+	case float64:
+		return strconv.FormatFloat(typed, 'f', -1, 64)
+	case bool:
+		return strconv.FormatBool(typed)
+	default:
+		encoded, err := json.Marshal(typed)
+		if err != nil {
+			return fmt.Sprint(typed)
+		}
+		return string(encoded)
+	}
+}
+
+func intValue(value any) int {
+	switch typed := value.(type) {
+	case int:
+		return typed
+	case int64:
+		return int(typed)
+	case float64:
+		return int(typed)
+	case json.Number:
+		n, _ := typed.Int64()
+		return int(n)
+	case string:
+		n, _ := strconv.Atoi(typed)
+		return n
+	default:
+		return 0
+	}
+}
+
+func floatValue(value any) float64 {
+	switch typed := value.(type) {
+	case float64:
+		return typed
+	case int:
+		return float64(typed)
+	case json.Number:
+		f, _ := typed.Float64()
+		return f
+	case string:
+		f, _ := strconv.ParseFloat(typed, 64)
+		return f
+	default:
+		return 0
+	}
+}
+
+func mapValue(value any) map[string]any {
+	if mapped, ok := value.(map[string]any); ok {
+		return mapped
+	}
+	return nil
+}

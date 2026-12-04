@@ -1,4 +1,4 @@
-.PHONY: all build build-web build-cli tui web clean test sync
+.PHONY: all build build-web build-cli web clean test sync
 
 # Custom GOPATH to avoid permission conflicts
 export GOPATH := $(HOME)/.go
@@ -18,10 +18,6 @@ build-cli:
 # Complete build: web assets + single Go binary
 build: build-web build-cli
 	@echo "✓ Single-binary placement built successfully!"
-
-# Launch the Bubble Tea TUI
-tui: build-cli
-	@./placement tui
 
 # Launch the Web Dashboard on port 8080
 web: build-cli

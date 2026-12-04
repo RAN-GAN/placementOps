@@ -10,12 +10,9 @@ import (
 	"strconv"
 	"strings"
 
-	tea "github.com/charmbracelet/bubbletea"
-
 	"placement-tracker/internal/db"
 	"placement-tracker/internal/models"
 	"placement-tracker/internal/server"
-	"placement-tracker/internal/tui"
 )
 
 func findProjectRoot() string {
@@ -45,7 +42,6 @@ Usage:
   placement <command> [arguments]
 
 Commands:
-  tui                  Launch interactive Bubble Tea terminal user interface
   web                  Launch embedded React web dashboard server
   record               Record a placement notice (JSON from flag, file, or stdin)
   list                 Print placement drives table in terminal
@@ -93,13 +89,6 @@ func main() {
 	repo := db.NewRepository(database, rootDir)
 
 	switch command {
-	case "tui":
-		m := tui.NewModel(repo)
-		p := tea.NewProgram(m, tea.WithAltScreen())
-		if _, err := p.Run(); err != nil {
-			fmt.Fprintf(os.Stderr, "Error running TUI: %v\n", err)
-			os.Exit(1)
-		}
 
 	case "web":
 		fs := flag.NewFlagSet("web", flag.ExitOnError)

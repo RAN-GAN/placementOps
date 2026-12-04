@@ -9,8 +9,10 @@ import (
 	"net/http"
 	"os"
 	"path"
+	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"placement-tracker/internal/db"
 	"placement-tracker/internal/models"
@@ -50,6 +52,12 @@ func (s *Server) Start() error {
 	mux.HandleFunc("/api/metrics", s.handleMetrics)
 	mux.HandleFunc("/api/profile", s.handleProfile)
 	mux.HandleFunc("/api/reports/", s.handleReportContent)
+	mux.HandleFunc("/api/upload", s.handleUpload)
+	mux.HandleFunc("/api/agent/status", s.handleAgentStatus)
+	mux.HandleFunc("/api/agent/stream", s.handleAgentStream)
+	mux.HandleFunc("/api/agent/chat", s.handleAgentStream)
+	mux.HandleFunc("/api/agent/conversations", s.handleAgentConversations)
+	mux.HandleFunc("/api/agent/conversations/", s.handleAgentConversationByID)
 
 	// Embedded SPA Static Files
 	embeddedSub, err := fs.Sub(distFS, "dist")
@@ -283,6 +291,80 @@ func (s *Server) handleReportContent(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write([]byte(md))
 }
 
+func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "http method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 25<<20)
+
+	if err := r.ParseMultipartForm(10 << 20); err != nil {
+		http.Error(w, "failed to parse upload: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	defer r.MultipartForm.RemoveAll()
+
+	files := r.MultipartForm.File["files"]
+	if len(files) == 0 {
+		http.Error(w, "no files uploaded", http.StatusBadRequest)
+		return
+	}
+
+	rootDir := filepath.Dir(s.profilePath)
+	uploadDir := filepath.Join(rootDir, "data", "uploads")
+	if err := os.MkdirAll(uploadDir, 0755); err != nil {
+		http.Error(w, "failed to prepare upload directory: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	var uploaded []models.UploadedFile
+	for _, fh := range files {
+		src, err := fh.Open()
+		if err != nil {
+			http.Error(w, "failed to open uploaded file: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+
+		baseName := strings.TrimSpace(filepath.Base(fh.Filename))
+		baseName = strings.ReplaceAll(baseName, " ", "_")
+		if baseName == "" || baseName == "." || baseName == string(filepath.Separator) {
+			baseName = "upload"
+		}
+		safeName := fmt.Sprintf("%d_%s", time.Now().UnixNano(), baseName)
+		destPath := filepath.Join(uploadDir, safeName)
+		for suffix := 1; ; suffix++ {
+			if _, statErr := os.Stat(destPath); os.IsNotExist(statErr) {
+				break
+			}
+			safeName = fmt.Sprintf("%d_%d_%s", time.Now().UnixNano(), suffix, baseName)
+			destPath = filepath.Join(uploadDir, safeName)
+		}
+
+		dst, err := os.Create(destPath)
+		if err != nil {
+			_ = src.Close()
+			http.Error(w, "failed to create destination file: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+
+		written, err := io.Copy(dst, src)
+		_ = dst.Close()
+		_ = src.Close()
+		if err != nil {
+			http.Error(w, "failed to save uploaded file: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+
+		uploaded = append(uploaded, models.UploadedFile{
+			Name: fh.Filename,
+			Path: filepath.ToSlash(filepath.Join("data", "uploads", safeName)),
+			Size: written,
+			Type: fh.Header.Get("Content-Type"),
+		})
+	}
+
+	writeJSON(w, http.StatusOK, uploaded)
+}
 func writeJSON(w http.ResponseWriter, status int, data interface{}) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)

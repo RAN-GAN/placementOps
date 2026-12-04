@@ -1,0 +1,128 @@
+import { AgentConversation, AgentMessage, AgentStatus, UploadedFile } from '../types';
+
+export class ApiError extends Error {
+  status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+}
+
+async function errorFromResponse(res: Response): Promise<ApiError> {
+  let message = res.statusText || 'Request failed';
+  try {
+    const text = (await res.text()).trim();
+    if (text) message = text;
+  } catch {
+    // Keep the status text.
+  }
+  return new ApiError(message, res.status);
+}
+
+export async function uploadFiles(files: File[] | FileList): Promise<UploadedFile[]> {
+  const form = new FormData();
+  Array.from(files).forEach((file) => form.append('files', file));
+
+  const res = await fetch('/api/upload', { method: 'POST', body: form });
+  if (!res.ok) throw await errorFromResponse(res);
+  return (await res.json()) as UploadedFile[];
+}
+
+export async function fetchAgentStatus(): Promise<AgentStatus> {
+  const res = await fetch('/api/agent/status');
+  if (!res.ok) throw await errorFromResponse(res);
+  return (await res.json()) as AgentStatus;
+}
+
+export async function fetchAgentConversations(limit = 10): Promise<AgentConversation[]> {
+  const res = await fetch(`/api/agent/conversations?limit=${limit}`);
+  if (!res.ok) throw await errorFromResponse(res);
+  return (await res.json()) as AgentConversation[];
+}
+
+export async function fetchAgentConversation(id: string): Promise<{
+  conversation: AgentConversation;
+  messages: AgentMessage[];
+}> {
+  const res = await fetch(`/api/agent/conversations/${encodeURIComponent(id)}`);
+  if (!res.ok) throw await errorFromResponse(res);
+  return (await res.json()) as { conversation: AgentConversation; messages: AgentMessage[] };
+}
+
+export async function deleteAgentConversation(id: string): Promise<void> {
+  const res = await fetch(`/api/agent/conversations/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  if (!res.ok) throw await errorFromResponse(res);
+}
+
+export interface AgentStreamPayload {
+  prompt: string;
+  conversation_id?: string;
+  attachments?: UploadedFile[];
+}
+
+export interface AgentStreamHandlers {
+  onEvent: (event: string, data: any) => void;
+  signal?: AbortSignal;
+}
+
+/**
+ * POSTs a turn to the agent and consumes the server-sent event response with a
+ * streaming fetch so the caller can send a JSON body and cancel the run.
+ */
+export async function streamAgent(payload: AgentStreamPayload, handlers: AgentStreamHandlers): Promise<void> {
+  const res = await fetch('/api/agent/stream', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+    signal: handlers.signal,
+  });
+
+  if (!res.ok) throw await errorFromResponse(res);
+  if (!res.body) throw new ApiError('Streaming is not supported by this browser', 0);
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+
+  const dispatch = (block: string) => {
+    if (!block.trim()) return;
+    let event = 'message';
+    const dataLines: string[] = [];
+
+    for (const line of block.split('\n')) {
+      if (line.startsWith('event:')) {
+        event = line.slice(6).trim();
+      } else if (line.startsWith('data:')) {
+        dataLines.push(line.slice(5).replace(/^ /, ''));
+      }
+    }
+
+    if (dataLines.length === 0) return;
+    const raw = dataLines.join('\n');
+    let data: any = raw;
+    try {
+      data = JSON.parse(raw);
+    } catch {
+      // Keep the raw string for non-JSON payloads.
+    }
+    handlers.onEvent(event, data);
+  };
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
+
+    let index = buffer.indexOf('\n\n');
+    while (index >= 0) {
+      dispatch(buffer.slice(0, index));
+      buffer = buffer.slice(index + 2);
+      index = buffer.indexOf('\n\n');
+    }
+  }
+
+  buffer += decoder.decode();
+  if (buffer.trim()) dispatch(buffer);
+}

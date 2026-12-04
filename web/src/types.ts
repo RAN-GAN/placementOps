@@ -59,6 +59,41 @@ export interface PlacementMetrics {
   top_skills: SkillFrequency[];
 }
 
+export interface UploadedFile {
+  name: string;
+  path: string;
+  size: number;
+  type: string;
+}
+
+export type AgentRole = 'user' | 'assistant' | 'tool' | 'system';
+
+export interface AgentConversation {
+  id: string;
+  title: string;
+  message_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AgentMessage {
+  id: number;
+  conversation_id: string;
+  role: AgentRole | string;
+  content: string;
+  tool_name?: string;
+  tool_input?: string;
+  tool_output?: string;
+  attachments?: UploadedFile[];
+  created_at: string;
+}
+
+export interface AgentStatus {
+  available: boolean;
+  path?: string;
+  error?: string;
+}
+
 export interface CandidateProfile {
   name: string;
   email: string;

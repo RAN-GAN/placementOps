@@ -1,16 +1,24 @@
-import React, { useState, useEffect } from 'react';
-import { Placement, PlacementMetrics, CandidateProfile, PlacementStatus } from './types';
+import React, { useState, useEffect, useCallback } from 'react';
+import {
+  Placement,
+  PlacementMetrics,
+  CandidateProfile,
+  PlacementStatus,
+  UploadedFile,
+} from './types';
 import { KanbanBoard } from './components/KanbanBoard';
 import { TableView } from './components/TableView';
 import { AnalyticsView } from './components/AnalyticsView';
 import { PlacementDetail } from './components/PlacementDetail';
 import { AddPlacementModal } from './components/AddPlacementModal';
+import { AgentDrawer, AgentRequest } from './components/AgentDrawer';
 import {
   Kanban,
   Table,
   BarChart3,
   Plus,
   RefreshCw,
+  Sparkles,
   Target,
 } from 'lucide-react';
 
@@ -47,6 +55,8 @@ export default function App() {
   const [selectedPlacement, setSelectedPlacement] = useState<Placement | null>(null);
   const [isAddModalOpen, setIsAddModalOpen] = useState(() => window.location.hash.toLowerCase().includes('modal=add'));
   const [isLoading, setIsLoading] = useState(true);
+  const [assistantOpen, setAssistantOpen] = useState(false);
+  const [agentRequest, setAgentRequest] = useState<AgentRequest | null>(null);
 
   // Sync tab with URL hash
   const switchTab = (tab: View) => {
@@ -54,7 +64,7 @@ export default function App() {
     window.location.hash = tab === 'kanban' ? 'pipeline' : tab;
   };
 
-  const fetchData = async () => {
+  const fetchData = useCallback(async () => {
     setIsLoading(true);
     try {
       const [placementsRes, metricsRes, profileRes] = await Promise.all([
@@ -80,7 +90,7 @@ export default function App() {
     } finally {
       setIsLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     fetchData();
@@ -108,7 +118,7 @@ export default function App() {
 
     window.addEventListener('hashchange', handleHashChange);
     return () => window.removeEventListener('hashchange', handleHashChange);
-  }, []);
+  }, [fetchData]);
 
   // When placements load or change, check if an id was in the initial hash
   useEffect(() => {
@@ -184,12 +194,19 @@ export default function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(placementData),
       });
-      if (res.ok) {
-        fetchData();
+      if (!res.ok) {
+        throw new Error((await res.text()).trim() || 'Failed to record placement drive.');
       }
+      fetchData();
     } catch (err) {
       console.error('Failed to add placement:', err);
+      throw err;
     }
+  };
+
+  const handleRunAgent = (prompt: string, attachments: UploadedFile[]) => {
+    setAgentRequest({ id: Date.now(), prompt, attachments });
+    setAssistantOpen(true);
   };
 
   return (
@@ -232,6 +249,16 @@ export default function App() {
             </span>
           </div>
         )}
+
+        <button
+          onClick={() => setAssistantOpen(true)}
+          title="Ask agy"
+          aria-label="Ask agy"
+          className="flex h-7 items-center justify-center gap-1.5 rounded-md border border-hair px-2 text-[11.5px] text-ink-2 transition-colors hover:border-hair-strong hover:bg-card-hover hover:text-white"
+        >
+          <Sparkles className="w-3.5 h-3.5" />
+          <span className="hidden lg:inline">Ask agy</span>
+        </button>
 
         <button
           onClick={fetchData}
@@ -290,8 +317,16 @@ export default function App() {
         <AddPlacementModal
           onClose={() => setIsAddModalOpen(false)}
           onAdd={handleAddPlacement}
+          onRunAgent={handleRunAgent}
         />
       )}
+
+      <AgentDrawer
+        open={assistantOpen}
+        request={agentRequest}
+        onClose={() => setAssistantOpen(false)}
+        onPipelineRefresh={fetchData}
+      />
 
       {/* Desktop status bar */}
       <footer className="hidden md:flex h-[26px] flex-none items-center gap-2 px-[18px] border-t border-hair text-[10.5px] text-ink-4">

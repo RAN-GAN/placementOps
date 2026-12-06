@@ -2,6 +2,7 @@ package db
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -31,6 +32,10 @@ func (r *Repository) GetNextReportNumber() (int, error) {
 }
 
 func (r *Repository) AddPlacement(p *models.Placement, source string) (*models.Placement, error) {
+	// Basic duplicate detection: same company+role (case-insensitive) with same deadline or URL.
+	if existingID, dup := r.findPossibleDuplicate(p); dup {
+		return nil, fmt.Errorf("possible duplicate: similar placement already exists (id=%d, company=%s, role=%s). Use a different role/deadline or delete the existing entry first", existingID, p.CompanyName, p.Role)
+	}
 	if p.ReportNumber <= 0 {
 		nextNum, err := r.GetNextReportNumber()
 		if err != nil {
@@ -366,4 +371,64 @@ func (r *Repository) SyncAllToMarkdown() error {
 	}
 	tablePath := filepath.Join(r.baseDir, "data", "applications.md")
 	return UpdateApplicationsMarkdown(tablePath, placements)
+}
+
+func (r *Repository) findPossibleDuplicate(p *models.Placement) (int64, bool) {
+	company := strings.TrimSpace(strings.ToLower(p.CompanyName))
+	role := strings.TrimSpace(strings.ToLower(p.Role))
+	if company == "" || role == "" {
+		return 0, false
+	}
+	rows, err := r.db.Query(`SELECT id, company_name, role, deadline, apply_url FROM placements`)
+	if err != nil {
+		return 0, false
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var c, role2, deadline, url string
+		if err := rows.Scan(&id, &c, &role2, &deadline, &url); err != nil {
+			continue
+		}
+		if strings.TrimSpace(strings.ToLower(c)) != company || strings.TrimSpace(strings.ToLower(role2)) != role {
+			continue
+		}
+		// same company+role: flag if URL matches, or deadline matches, or both empty
+		urlMatch := strings.TrimSpace(p.ApplyURL) != "" && strings.EqualFold(strings.TrimSpace(p.ApplyURL), strings.TrimSpace(url))
+		deadlineMatch := strings.TrimSpace(p.Deadline) != "" && strings.EqualFold(strings.TrimSpace(p.Deadline), strings.TrimSpace(deadline))
+		bothNoKey := strings.TrimSpace(p.ApplyURL) == "" && strings.TrimSpace(p.Deadline) == "" && strings.TrimSpace(url) == "" && strings.TrimSpace(deadline) == ""
+		if urlMatch || deadlineMatch || bothNoKey {
+			return id, true
+		}
+	}
+	return 0, false
+}
+
+func (r *Repository) SyncCheck() error {
+	placements, err := r.ListPlacements("All", "")
+	if err != nil {
+		return err
+	}
+	tablePath := filepath.Join(r.baseDir, "data", "applications.md")
+	actual, err := os.ReadFile(tablePath)
+	if err != nil {
+		return fmt.Errorf("cannot read %s: %w", tablePath, err)
+	}
+	// Compare ignoring the Last Updated timestamp line.
+	normalize := func(s string) string {
+		lines := strings.Split(s, "\n")
+		out := make([]string, 0, len(lines))
+		for _, line := range lines {
+			if strings.HasPrefix(line, "> Total Drives:") {
+				continue
+			}
+			out = append(out, strings.TrimRight(line, " "))
+		}
+		return strings.TrimSpace(strings.Join(out, "\n"))
+	}
+	expected := RenderApplicationsMarkdown(tablePath, placements, time.Unix(0, 0))
+	if normalize(string(actual)) != normalize(expected) {
+		return fmt.Errorf("applications.md is out of sync with database; run: placement sync")
+	}
+	return nil
 }

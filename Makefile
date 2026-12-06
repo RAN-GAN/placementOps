@@ -1,19 +1,24 @@
-.PHONY: all build build-web build-cli web clean test sync
+.PHONY: all build build-web build-cli web clean test sync release release-linux release-darwin release-windows doctor
 
 # Custom GOPATH to avoid permission conflicts
 export GOPATH := $(HOME)/.go
 
+BINARY := placement
+CMD := ./cmd/placement
+DIST := dist
+
 all: build
 
 # Build the embedded React frontend into internal/server/dist
+# Requires Node.js/npm. The committed dist/ is used for normal Go-only builds.
 build-web:
-	@echo "📦 Building React Web Dashboard..."
+	@echo "📦 Building React Web Dashboard (requires Node.js/npm)..."
 	@cd web && npm install && npm run build
 
 # Build the unified Go binary
 build-cli:
 	@echo "🔨 Compiling placement binary..."
-	@go build -o placement cmd/placement/main.go
+	@go build -o $(BINARY) $(CMD)
 
 # Complete build: web assets + single Go binary
 build: build-web build-cli
@@ -21,16 +26,39 @@ build: build-web build-cli
 
 # Launch the Web Dashboard on port 8080
 web: build-cli
-	@./placement web --port 8080
+	@./$(BINARY) web --port 8080
 
 # Run all Go tests
 test:
-	@go test ./internal/... -v
+	@GOPATH=$(GOPATH) go test ./...
 
 # Rebuild markdown files and sync SQLite index
 sync: build-cli
-	@./placement sync
+	@./$(BINARY) sync
+
+# Cross-platform release binaries (Go only; uses embedded web dist)
+release: release-linux release-darwin release-windows
+
+release-linux:
+	@mkdir -p $(DIST)
+	@echo "📦 Building linux/amd64..."
+	@GOOS=linux GOARCH=amd64 go build -o $(DIST)/$(BINARY)-linux-amd64 $(CMD)
+	@echo "📦 Building linux/arm64..."
+	@GOOS=linux GOARCH=arm64 go build -o $(DIST)/$(BINARY)-linux-arm64 $(CMD)
+
+release-darwin:
+	@mkdir -p $(DIST)
+	@echo "📦 Building darwin/amd64..."
+	@GOOS=darwin GOARCH=amd64 go build -o $(DIST)/$(BINARY)-darwin-amd64 $(CMD)
+	@echo "📦 Building darwin/arm64..."
+	@GOOS=darwin GOARCH=arm64 go build -o $(DIST)/$(BINARY)-darwin-arm64 $(CMD)
+
+release-windows:
+	@mkdir -p $(DIST)
+	@echo "📦 Building windows/amd64..."
+	@GOOS=windows GOARCH=amd64 go build -o $(DIST)/$(BINARY)-windows-amd64.exe $(CMD)
 
 clean:
-	@rm -f placement
+	@rm -f $(BINARY)
 	@rm -rf internal/server/dist
+	@rm -rf $(DIST)

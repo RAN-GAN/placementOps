@@ -1,6 +1,7 @@
 package main
 
 import (
+	"archive/zip"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -9,20 +10,62 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"placement-tracker/internal/db"
 	"placement-tracker/internal/models"
 	"placement-tracker/internal/server"
 )
 
+func defaultDataDir() string {
+	if v := strings.TrimSpace(os.Getenv("PLACEMENT_DATA_DIR")); v != "" {
+		return expandHome(v)
+	}
+	if xdg := strings.TrimSpace(os.Getenv("XDG_DATA_HOME")); xdg != "" {
+		// not the default, but respect if user explicitly wants? keep simple: only use when no project found
+		_ = xdg
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ".placement-tracker"
+	}
+	return filepath.Join(home, ".placement-tracker")
+}
+
+func expandHome(p string) string {
+	if p == "~" {
+		home, _ := os.UserHomeDir()
+		return home
+	}
+	if strings.HasPrefix(p, "~/") {
+		home, _ := os.UserHomeDir()
+		return filepath.Join(home, p[2:])
+	}
+	return p
+}
+
 func findProjectRoot() string {
-	// Look from current working directory upwards for profile.json or go.mod
+	// Prefer explicit env
+	if v := strings.TrimSpace(os.Getenv("PLACEMENT_DATA_DIR")); v != "" {
+		return expandHome(v)
+	}
+	// Look from cwd upwards for known markers (backward compat for repo/local setup)
 	dir, err := os.Getwd()
 	if err != nil {
-		return "."
+		return defaultDataDir()
 	}
 	for {
+		if _, err := os.Stat(filepath.Join(dir, "placements.db")); err == nil {
+			return dir
+		}
 		if _, err := os.Stat(filepath.Join(dir, "profile.json")); err == nil {
+			return dir
+		}
+		if _, err := os.Stat(filepath.Join(dir, "data", "applications.md")); err == nil {
+			return dir
+		}
+		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
+			// repo root - use it as data dir for dev convenience
 			return dir
 		}
 		parent := filepath.Dir(dir)
@@ -31,8 +74,31 @@ func findProjectRoot() string {
 		}
 		dir = parent
 	}
-	cwd, _ := os.Getwd()
-	return cwd
+	return defaultDataDir()
+}
+
+func ensureDataLayout(root string) error {
+	dirs := []string{
+		root,
+		filepath.Join(root, "data"),
+		filepath.Join(root, "data", "uploads"),
+		filepath.Join(root, "reports"),
+	}
+	for _, d := range dirs {
+		if err := os.MkdirAll(d, 0755); err != nil {
+			return err
+		}
+	}
+	// bootstrap canonical files if missing
+	appPath := filepath.Join(root, "data", "applications.md")
+	if _, err := os.Stat(appPath); os.IsNotExist(err) {
+		_ = os.WriteFile(appPath, []byte("# Campus Placement Applications Tracker\n\n> Canonical human-readable table of all evaluated campus recruitment drives.\n> Total Drives: **0** | Last Updated: `-`\n\n| # | Company | Role | Tier | CTC | Verdict | Match | Status | Deadline | Apply Link | Report |\n| :---: | :--- | :--- | :---: | :--- | :---: | :---: | :---: | :--- | :---: | :---: |\n"), 0644)
+	}
+	logPath := filepath.Join(root, "data", "status-log.tsv")
+	if _, err := os.Stat(logPath); os.IsNotExist(err) {
+		_ = os.WriteFile(logPath, []byte("id\tplacement_id\tdate\tfrom\tto\tsource\tnote\n"), 0644)
+	}
+	return nil
 }
 
 func printUsage() {
@@ -50,6 +116,9 @@ Commands:
   get                  View full details of a placement (e.g., get 1)
   sync                 Re-sync applications.md and reports from SQLite database
   profile              Display candidate profile summary
+  doctor               Check local setup (profile, db, data files, agy)
+  export               Export data bundle (profile+db+data+reports+uploads) as zip
+  import               Import data bundle zip into data dir
   help                 Show help information
 
 Flags for 'web':
@@ -62,8 +131,12 @@ Flags for 'record':
   --source <source>    Source identifier (default: "agent")
 
 Flags for 'list':
-  --status <status>    Filter by status (Eligible, Applied, OA Scheduled, Interview, Offer, Rejected)
-  --search <query>     Search by company, role, or skill`)
+  --status <status>    Filter by status (Discovered, Applied, OA Scheduled, Interview, Offer, Rejected)
+  --search <query>     Search by company, role, or skill
+
+Environment:
+  PLACEMENT_DATA_DIR   Override data directory (default: project root or ~/.placement-tracker)
+  AGY_BIN / AGY_PATH    Override path to agy CLI`)
 }
 
 func main() {
@@ -72,12 +145,40 @@ func main() {
 		os.Exit(0)
 	}
 
-	command := os.Args[1]
-	args := os.Args[2:]
+	// support: placement --data-dir <dir> <command> ...
+	args := os.Args[1:]
+	if len(args) >= 2 && args[0] == "--data-dir" {
+		os.Setenv("PLACEMENT_DATA_DIR", args[1])
+		args = args[2:]
+	}
+	if len(args) == 0 {
+		printUsage()
+		os.Exit(0)
+	}
+	command := args[0]
+	cmdArgs := args[1:]
 
 	rootDir := findProjectRoot()
+	if err := ensureDataLayout(rootDir); err != nil {
+		fmt.Fprintf(os.Stderr, "Error preparing data directory (%s): %v\n", rootDir, err)
+		os.Exit(1)
+	}
 	dbPath := filepath.Join(rootDir, "placements.db")
 	profilePath := filepath.Join(rootDir, "profile.json")
+
+	// doctor should work even without DB/profile being fully ready
+	if command == "doctor" {
+		runDoctor(rootDir, dbPath, profilePath)
+		return
+	}
+	if command == "export" {
+		runExport(rootDir, cmdArgs)
+		return
+	}
+	if command == "import" {
+		runImport(rootDir, cmdArgs)
+		return
+	}
 
 	database, err := db.Open(dbPath)
 	if err != nil {
@@ -94,7 +195,7 @@ func main() {
 		fs := flag.NewFlagSet("web", flag.ExitOnError)
 		port := fs.Int("port", 8080, "Port to serve on")
 		host := fs.String("host", "127.0.0.1", "Host to bind on")
-		_ = fs.Parse(args)
+		_ = fs.Parse(cmdArgs)
 
 		srv := server.NewServer(repo, profilePath, *host, *port)
 		if err := srv.Start(); err != nil {
@@ -107,11 +208,10 @@ func main() {
 		jsonStr := fs.String("json", "", "JSON string payload")
 		jsonFile := fs.String("json-file", "", "JSON file path")
 		source := fs.String("source", "agent", "Source identifier")
-		_ = fs.Parse(args)
+		_ = fs.Parse(cmdArgs)
 
 		var payloadBytes []byte
 		if *jsonStr == "-" {
-			// Read from stdin
 			data, err := io.ReadAll(os.Stdin)
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "Error reading stdin: %v\n", err)
@@ -138,8 +238,8 @@ func main() {
 			os.Exit(1)
 		}
 
-		if p.CompanyName == "" || p.Role == "" {
-			fmt.Fprintf(os.Stderr, "Error: company_name and role are required\n")
+		if err := validatePlacement(&p); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 			os.Exit(1)
 		}
 
@@ -167,7 +267,7 @@ func main() {
 		fs := flag.NewFlagSet("list", flag.ExitOnError)
 		statusFilter := fs.String("status", "All", "Filter by status")
 		searchFilter := fs.String("search", "", "Search company/role")
-		_ = fs.Parse(args)
+		_ = fs.Parse(cmdArgs)
 
 		placements, err := repo.ListPlacements(*statusFilter, *searchFilter)
 		if err != nil {
@@ -209,19 +309,23 @@ func main() {
 		fmt.Printf("\nTotal: %d drives listed.\n\n", len(placements))
 
 	case "status":
-		if len(args) < 2 {
+		if len(cmdArgs) < 2 {
 			fmt.Fprintf(os.Stderr, "Usage: placement status <id> <new_status> [note]\n")
 			os.Exit(1)
 		}
-		id, err := strconv.ParseInt(args[0], 10, 64)
+		id, err := strconv.ParseInt(cmdArgs[0], 10, 64)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "Invalid id: %s\n", args[0])
+			fmt.Fprintf(os.Stderr, "Invalid id: %s\n", cmdArgs[0])
 			os.Exit(1)
 		}
-		newStatus := models.PlacementStatus(args[1])
+		newStatus := models.PlacementStatus(cmdArgs[1])
+		if err := validateStatus(newStatus); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			os.Exit(1)
+		}
 		note := "Status updated via CLI"
-		if len(args) >= 3 {
-			note = strings.Join(args[2:], " ")
+		if len(cmdArgs) >= 3 {
+			note = strings.Join(cmdArgs[2:], " ")
 		}
 
 		err = repo.UpdateStatus(id, newStatus, note, "cli")
@@ -232,16 +336,16 @@ func main() {
 		fmt.Printf("✓ Placement #%d status updated to '%s'\n", id, newStatus)
 
 	case "notes":
-		if len(args) < 2 {
+		if len(cmdArgs) < 2 {
 			fmt.Fprintf(os.Stderr, "Usage: placement notes <id> <note_text>\n")
 			os.Exit(1)
 		}
-		id, err := strconv.ParseInt(args[0], 10, 64)
+		id, err := strconv.ParseInt(cmdArgs[0], 10, 64)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "Invalid id: %s\n", args[0])
+			fmt.Fprintf(os.Stderr, "Invalid id: %s\n", cmdArgs[0])
 			os.Exit(1)
 		}
-		notesText := strings.Join(args[1:], " ")
+		notesText := strings.Join(cmdArgs[1:], " ")
 		err = repo.UpdateNotes(id, notesText)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "Error updating notes: %v\n", err)
@@ -250,13 +354,13 @@ func main() {
 		fmt.Printf("✓ Placement #%d notes updated\n", id)
 
 	case "get":
-		if len(args) < 1 {
+		if len(cmdArgs) < 1 {
 			fmt.Fprintf(os.Stderr, "Usage: placement get <id>\n")
 			os.Exit(1)
 		}
-		id, err := strconv.ParseInt(args[0], 10, 64)
+		id, err := strconv.ParseInt(cmdArgs[0], 10, 64)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "Invalid id: %s\n", args[0])
+			fmt.Fprintf(os.Stderr, "Invalid id: %s\n", cmdArgs[0])
 			os.Exit(1)
 		}
 		p, err := repo.GetPlacement(id)
@@ -268,6 +372,17 @@ func main() {
 		fmt.Println(string(b))
 
 	case "sync":
+		fs := flag.NewFlagSet("sync", flag.ExitOnError)
+		check := fs.Bool("check", false, "Check if markdown is in sync (no writes)")
+		_ = fs.Parse(cmdArgs)
+		if *check {
+			if err := repo.SyncCheck(); err != nil {
+				fmt.Fprintln(os.Stderr, err.Error())
+				os.Exit(1)
+			}
+			fmt.Println("✓ applications.md is in sync with database")
+			return
+		}
 		err := repo.SyncAllToMarkdown()
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "Error syncing markdown files: %v\n", err)
@@ -278,7 +393,8 @@ func main() {
 	case "profile":
 		prof, err := models.LoadProfile(profilePath)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "Error loading profile: %v\n", err)
+			fmt.Fprintf(os.Stderr, "Error loading profile (%s): %v\n", profilePath, err)
+			fmt.Fprintf(os.Stderr, "Tip: copy profile.example.json to profile.json and fill your details.\n")
 			os.Exit(1)
 		}
 		fmt.Printf("\n🎓 Candidate Profile: %s (%s)\n", prof.Name, prof.Email)
@@ -300,6 +416,243 @@ func main() {
 		fmt.Fprintf(os.Stderr, "Unknown command '%s'. Run 'placement help' for usage.\n", command)
 		os.Exit(1)
 	}
+}
+
+func validatePlacement(p *models.Placement) error {
+	if strings.TrimSpace(p.CompanyName) == "" || strings.TrimSpace(p.Role) == "" {
+		return fmt.Errorf("company_name and role are required")
+	}
+	if p.MatchScore < 0 || p.MatchScore > 100 {
+		return fmt.Errorf("match_score must be between 0 and 100")
+	}
+	if p.MinCGPA < 0 || p.MinCGPA > 10 {
+		return fmt.Errorf("min_cgpa must be between 0 and 10")
+	}
+	if p.Status != "" {
+		if err := validateStatus(p.Status); err != nil {
+			return err
+		}
+	}
+	if p.EligibilityVerdict != "" {
+		switch p.EligibilityVerdict {
+		case models.VerdictEligible, models.VerdictBorderline, models.VerdictIneligible:
+		default:
+			return fmt.Errorf("invalid eligibility_verdict %q (use ELIGIBLE, BORDERLINE, INELIGIBLE)", p.EligibilityVerdict)
+		}
+	}
+	return nil
+}
+
+func validateStatus(s models.PlacementStatus) error {
+	for _, v := range models.ValidStatuses {
+		if v == s {
+			return nil
+		}
+	}
+	return fmt.Errorf("invalid status %q (use: Discovered, Applied, OA Scheduled, Interview, Offer, Rejected)", s)
+}
+
+func runDoctor(rootDir, dbPath, profilePath string) {
+	fmt.Println("Placement Tracker doctor")
+	fmt.Println("========================")
+	fmt.Printf("Data dir: %s\n", rootDir)
+
+	check := func(name string, ok bool, detail string) {
+		mark := "✓"
+		if !ok {
+			mark = "✗"
+		}
+		fmt.Printf("[%s] %s: %s\n", mark, name, detail)
+	}
+
+	_, err := os.Stat(profilePath)
+	check("profile.json", err == nil, profilePath)
+	_, err = os.Stat(dbPath)
+	check("placements.db", err == nil, dbPath)
+	_, err = os.Stat(filepath.Join(rootDir, "data", "applications.md"))
+	check("data/applications.md", err == nil, filepath.Join(rootDir, "data", "applications.md"))
+	_, err = os.Stat(filepath.Join(rootDir, "data", "status-log.tsv"))
+	check("data/status-log.tsv", err == nil, filepath.Join(rootDir, "data", "status-log.tsv"))
+	_, err = os.Stat(filepath.Join(rootDir, "reports"))
+	check("reports/", err == nil, filepath.Join(rootDir, "reports"))
+	_, err = os.Stat(filepath.Join(rootDir, "data", "uploads"))
+	check("data/uploads/", err == nil, filepath.Join(rootDir, "data", "uploads"))
+
+	// agy check
+	agy := strings.TrimSpace(os.Getenv("AGY_BIN"))
+	if agy == "" {
+		agy = strings.TrimSpace(os.Getenv("AGY_PATH"))
+	}
+	if agy != "" {
+		if _, err := os.Stat(agy); err == nil {
+			check("agy", true, agy)
+		} else {
+			check("agy", false, fmt.Sprintf("%s (not found)", agy))
+		}
+	} else {
+		// PATH lookup
+		path, err := findInPath("agy")
+		if err == nil {
+			check("agy", true, path)
+		} else {
+			check("agy", false, "not found in PATH (optional; set AGY_BIN/AGY_PATH)")
+		}
+	}
+
+	fmt.Println()
+	fmt.Println("If profile.json is missing: cp profile.example.json profile.json")
+}
+
+func findInPath(name string) (string, error) {
+	pathEnv := os.Getenv("PATH")
+	for _, dir := range filepath.SplitList(pathEnv) {
+		cand := filepath.Join(dir, name)
+		if info, err := os.Stat(cand); err == nil && !info.IsDir() {
+			return cand, nil
+		}
+	}
+	return "", fmt.Errorf("not found")
+}
+
+func runExport(rootDir string, args []string) {
+	fs := flag.NewFlagSet("export", flag.ExitOnError)
+	out := fs.String("out", "", "Output zip path (default: ./placement-export-<timestamp>.zip)")
+	_ = fs.Parse(args)
+
+	outPath := *out
+	if outPath == "" {
+		outPath = fmt.Sprintf("placement-export-%s.zip", time.Now().Format("20060102-150405"))
+	}
+	if err := exportBundle(rootDir, outPath); err != nil {
+		fmt.Fprintf(os.Stderr, "Export failed: %v\n", err)
+		os.Exit(1)
+	}
+	fmt.Printf("✓ Exported to %s\n", outPath)
+}
+
+func exportBundle(rootDir, outPath string) error {
+	f, err := os.Create(outPath)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	zw := zip.NewWriter(f)
+	defer zw.Close()
+
+	// include these paths if they exist
+	paths := []string{
+		"profile.json",
+		"placements.db",
+		"placements.db-shm",
+		"placements.db-wal",
+		"data/applications.md",
+		"data/status-log.tsv",
+	}
+	// include reports and uploads
+	_ = filepath.Walk(filepath.Join(rootDir, "reports"), func(path string, info os.FileInfo, err error) error {
+		if err != nil || info == nil || info.IsDir() {
+			return nil
+		}
+		rel, _ := filepath.Rel(rootDir, path)
+		paths = append(paths, rel)
+		return nil
+	})
+	_ = filepath.Walk(filepath.Join(rootDir, "data", "uploads"), func(path string, info os.FileInfo, err error) error {
+		if err != nil || info == nil || info.IsDir() {
+			return nil
+		}
+		rel, _ := filepath.Rel(rootDir, path)
+		paths = append(paths, rel)
+		return nil
+	})
+
+	seen := map[string]bool{}
+	for _, rel := range paths {
+		rel = filepath.ToSlash(rel)
+		if seen[rel] {
+			continue
+		}
+		seen[rel] = true
+		abs := filepath.Join(rootDir, filepath.FromSlash(rel))
+		info, err := os.Stat(abs)
+		if err != nil || info.IsDir() {
+			continue
+		}
+		if err := addFileToZip(zw, abs, rel); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func addFileToZip(zw *zip.Writer, absPath, rel string) error {
+	in, err := os.Open(absPath)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	w, err := zw.Create(rel)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(w, in)
+	return err
+}
+
+func runImport(rootDir string, args []string) {
+	fs := flag.NewFlagSet("import", flag.ExitOnError)
+	in := fs.String("in", "", "Input zip path")
+	_ = fs.Parse(args)
+	if *in == "" {
+		fmt.Fprintln(os.Stderr, "Usage: placement import --in <bundle.zip>")
+		os.Exit(1)
+	}
+	if err := importBundle(rootDir, *in); err != nil {
+		fmt.Fprintf(os.Stderr, "Import failed: %v\n", err)
+		os.Exit(1)
+	}
+	fmt.Printf("✓ Imported into %s\n", rootDir)
+}
+
+func importBundle(rootDir, inPath string) error {
+	zr, err := zip.OpenReader(inPath)
+	if err != nil {
+		return err
+	}
+	defer zr.Close()
+	for _, f := range zr.File {
+		clean := filepath.Clean(filepath.FromSlash(f.Name))
+		if strings.HasPrefix(clean, "..") || filepath.IsAbs(clean) {
+			return fmt.Errorf("unsafe path in archive: %s", f.Name)
+		}
+		dest := filepath.Join(rootDir, clean)
+		if f.FileInfo().IsDir() {
+			if err := os.MkdirAll(dest, 0755); err != nil {
+				return err
+			}
+			continue
+		}
+		if err := os.MkdirAll(filepath.Dir(dest), 0755); err != nil {
+			return err
+		}
+		rc, err := f.Open()
+		if err != nil {
+			return err
+		}
+		out, err := os.Create(dest)
+		if err != nil {
+			rc.Close()
+			return err
+		}
+		if _, err := io.Copy(out, rc); err != nil {
+			out.Close()
+			rc.Close()
+			return err
+		}
+		out.Close()
+		rc.Close()
+	}
+	return nil
 }
 
 func truncate(s string, maxLen int) string {

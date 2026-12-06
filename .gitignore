@@ -18,10 +18,21 @@ placements.db-wal
 web/node_modules/
 web/dist/
 
+# Release artifacts
+/dist/
+
+
 # Local personal data (keep your real data out of git)
+profile.json
 profile.local.json
+data/applications.md
 data/applications.local.md
+data/status-log.tsv
 data/status-log.local.tsv
+data/uploads/*
+!data/uploads/.gitkeep
+reports/*
+!reports/.gitkeep
 scratch/
 
 # System files

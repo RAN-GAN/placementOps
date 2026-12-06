@@ -141,8 +141,20 @@ func (s *Server) handlePlacements(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "invalid request body: "+err.Error(), http.StatusBadRequest)
 			return
 		}
-		if p.CompanyName == "" || p.Role == "" {
+		if strings.TrimSpace(p.CompanyName) == "" || strings.TrimSpace(p.Role) == "" {
 			http.Error(w, "company_name and role are required", http.StatusBadRequest)
+			return
+		}
+		if p.MatchScore < 0 || p.MatchScore > 100 {
+			http.Error(w, "match_score must be between 0 and 100", http.StatusBadRequest)
+			return
+		}
+		if p.Status != "" && !isValidStatus(p.Status) {
+			http.Error(w, "invalid status", http.StatusBadRequest)
+			return
+		}
+		if p.EligibilityVerdict != "" && !isValidVerdict(p.EligibilityVerdict) {
+			http.Error(w, "invalid eligibility_verdict", http.StatusBadRequest)
 			return
 		}
 		saved, err := s.repo.AddPlacement(&p, "web")
@@ -212,7 +224,12 @@ func (s *Server) handlePlacementByID(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "invalid request body", http.StatusBadRequest)
 			return
 		}
-		err := s.repo.UpdateStatus(id, models.PlacementStatus(payload.Status), payload.Note, "web")
+		newStatus := models.PlacementStatus(payload.Status)
+		if !isValidStatus(newStatus) {
+			http.Error(w, "invalid status", http.StatusBadRequest)
+			return
+		}
+		err := s.repo.UpdateStatus(id, newStatus, payload.Note, "web")
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -369,4 +386,22 @@ func writeJSON(w http.ResponseWriter, status int, data interface{}) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(data)
+}
+
+func isValidStatus(s models.PlacementStatus) bool {
+	for _, v := range models.ValidStatuses {
+		if v == s {
+			return true
+		}
+	}
+	return false
+}
+
+func isValidVerdict(v models.EligibilityVerdict) bool {
+	switch v {
+	case models.VerdictEligible, models.VerdictBorderline, models.VerdictIneligible:
+		return true
+	default:
+		return false
+	}
 }

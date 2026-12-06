@@ -25,10 +25,48 @@
 
 ---
 
+## 🚀 Self-Hosted (localhost)
+
+### Prerequisites
+- **Go** (for building from source)
+- **Node.js/npm** only if you want to rebuild the web UI (`web/`) — the embedded dashboard is already shipped in `internal/server/dist`
+- **`agy` CLI** (optional) for AI ingestion/chat; set `AGY_BIN` or `AGY_PATH` if it is not on `PATH`
+
+### Build & Run
+```bash
+# build
+go build -o placement ./cmd/placement
+
+# or
+make build
+
+# run the local dashboard (binds to localhost by default)
+./placement web --port 8080
+```
+
+Open `http://127.0.0.1:8080`.
+
+### Data location
+By default the tracker stores data next to the project/profile it finds:
+- `profile.json` — your local candidate profile (gitignored)
+- `placements.db` — derived SQLite index (gitignored)
+- `data/applications.md` — canonical summary table (gitignored local data)
+- `data/status-log.tsv` — append-only status ledger (gitignored local data)
+- `reports/` — generated drive reports (gitignored local content)
+- `data/uploads/` — uploaded notice documents (gitignored local content)
+
+Templates are provided as `profile.example.json`, `data/applications.example.md`, and `data/status-log.example.tsv`.
+
 ## 🚀 Quick Start
 
 ### 1. Configure Your Academic Profile
-Edit `profile.json` in the root folder with your details (or copy from `profile.example.json`):
+Copy the example and edit it locally (`profile.json` is personal and gitignored):
+
+```bash
+cp profile.example.json profile.json
+```
+
+Fill in your details:
 
 ```json
 {
@@ -108,8 +146,11 @@ Apply Link: https://amazon.jobs/university/sde1-2026
 | `placement notes` | Update interview notes | `./placement notes 1 "Cleared technical round 1"` |
 | `placement get` | View full details as JSON | `./placement get 1` |
 | `placement record` | Record placement from JSON | `./placement record --json '{...}'` |
-| `placement sync` | Rebuild markdown & SQLite index | `./placement sync` |
+| `placement sync` | Rebuild markdown & SQLite index | `./placement sync` / `./placement sync --check` |
 | `placement profile`| Inspect candidate profile | `./placement profile` |
+| `placement doctor`| Check local setup and agy availability | `./placement doctor` |
+| `placement export`| Export profile/db/data/reports/uploads zip | `./placement export --out backup.zip` |
+| `placement import`| Import a backup zip into data dir | `./placement import --in backup.zip` |
 
 ### HTTP API
 

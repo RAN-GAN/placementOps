@@ -133,7 +133,7 @@ func GenerateReportMarkdown(p *models.Placement) string {
 	if strings.TrimSpace(p.Notes) != "" {
 		b.WriteString(p.Notes + "\n\n")
 	} else {
-		b.WriteString("_No personal notes recorded yet. Use `placement notes` or the TUI/Web UI to add comments._\n\n")
+		b.WriteString("_No personal notes recorded yet. Use `placement notes` or the web dashboard to add comments._\n\n")
 	}
 
 	// Original Message Archive
@@ -169,12 +169,7 @@ func WriteReportFile(p *models.Placement, reportsDir string) (string, error) {
 }
 
 // UpdateApplicationsMarkdown rewrites data/applications.md as the canonical tracker table
-func UpdateApplicationsMarkdown(tablePath string, placements []models.Placement) error {
-	dir := filepath.Dir(tablePath)
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return fmt.Errorf("failed to create directory: %w", err)
-	}
-
+func RenderApplicationsMarkdown(tablePath string, placements []models.Placement, updatedAt time.Time) string {
 	// Sort placements by ReportNumber descending (newest first)
 	sort.Slice(placements, func(i, j int) bool {
 		return placements[i].ReportNumber > placements[j].ReportNumber
@@ -184,7 +179,7 @@ func UpdateApplicationsMarkdown(tablePath string, placements []models.Placement)
 	b.WriteString("# Campus Placement Applications Tracker\n\n")
 	b.WriteString("> Canonical human-readable table of all evaluated campus recruitment drives.\n")
 	b.WriteString(fmt.Sprintf("> Total Drives: **%d** | Last Updated: `%s`\n\n",
-		len(placements), time.Now().Format("2006-01-02 15:04:05")))
+		len(placements), updatedAt.Format("2006-01-02 15:04:05")))
 
 	b.WriteString("| # | Company | Role | Tier | CTC | Verdict | Match | Status | Deadline | Apply Link | Report |\n")
 	b.WriteString("| :---: | :--- | :--- | :---: | :--- | :---: | :---: | :---: | :--- | :---: | :---: |\n")
@@ -203,8 +198,6 @@ func UpdateApplicationsMarkdown(tablePath string, placements []models.Placement)
 			}
 		}
 
-		verdictBadge := string(p.EligibilityVerdict)
-		matchStr := fmt.Sprintf("%d%%", p.MatchScore)
 		deadlineStr := p.Deadline
 		if deadlineStr == "" {
 			deadlineStr = "-"
@@ -216,16 +209,24 @@ func UpdateApplicationsMarkdown(tablePath string, placements []models.Placement)
 			strings.ReplaceAll(p.Role, "|", "-"),
 			p.Tier,
 			p.CTC,
-			verdictBadge,
-			matchStr,
+			string(p.EligibilityVerdict),
+			fmt.Sprintf("%d%%", p.MatchScore),
 			p.Status,
 			deadlineStr,
 			applyLink,
 			reportLink,
 		))
 	}
+	return b.String()
+}
 
-	return os.WriteFile(tablePath, []byte(b.String()), 0644)
+func UpdateApplicationsMarkdown(tablePath string, placements []models.Placement) error {
+	dir := filepath.Dir(tablePath)
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return fmt.Errorf("failed to create directory: %w", err)
+	}
+	content := RenderApplicationsMarkdown(tablePath, placements, time.Now())
+	return os.WriteFile(tablePath, []byte(content), 0644)
 }
 
 // AppendStatusLog writes an append-only entry to data/status-log.tsv

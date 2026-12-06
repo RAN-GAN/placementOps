@@ -15,17 +15,23 @@ This repository is an **Agent-Enabled Placement Tracker** designed for college p
 
 When the user runs `agy` in this directory and types `/placement <message>`:
 1. Read `profile.json` for student credentials.
-2. Parse the notice (Company, Role, Tier, CTC, Min CGPA, Allowed Branches, Batch, Deadlines, Links, Skills).
-3. Evaluate eligibility (`ELIGIBLE`, `BORDERLINE`, `INELIGIBLE`), match score (0–100%), and formulate high-yield prep topics.
-4. Record into the tracker by running:
+2. Parse the notice (company, role, tier, CTC, eligibility, batch/year, deadlines, links, rounds, source/contact, attachments).
+3. Evaluate eligibility (`ELIGIBLE`, `BORDERLINE`, `INELIGIBLE`) against the actual profile (degree/branch/CGPA/year/backlogs), compute match score (0–100), and identify matching/missing skills.
+4. Research company + role and previously asked questions/patterns (use web tools when available). Cite sources; label unverified/common patterns; do not invent facts.
+5. Produce a prep strategy: company snapshot, asked-question patterns (OA/tech/HR), high-yield 7-day plan, project pitch, quick revision sheet.
+6. Show the JSON payload, then record (when asked/confirmed):
    ```bash
    ./placement record --json '<json_payload>'
    ```
-5. Present the user with a formatted evaluation receipt and action checklist.
+   Include new tracking fields when known: `source`, `contact_person`, `contact_email`, `follow_up_date`, `rejection_reason`, `round_notes`, `uploaded_files_path`.
+7. Present a markdown evaluation receipt + prep strategy + action checklist. If record fails (validation/duplicate), explain and fix.
 
 ## Quick Commands
 - Launch Web Dashboard + agent server: `./placement web --port 8080`
+- Check setup: `./placement doctor`
 - List Placements: `./placement list`
 - View a Placement: `./placement get <id>`
 - Update Status: `./placement status <id> <new_status>`
 - Record from JSON: `./placement record --json '<payload>'`
+- Sync/check canonical markdown: `./placement sync` / `./placement sync --check`
+- Backup/restore: `./placement export --out backup.zip` / `./placement import --in backup.zip`

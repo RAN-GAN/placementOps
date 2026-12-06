@@ -1,88 +1,126 @@
 ---
 name: placement
-description: Evaluate and track college placement and campus recruitment notices. Parses unstructured broadcast announcements (WhatsApp, Telegram, emails, portals), checks eligibility against profile.json, computes match score, generates high-yield prep roadmaps, and persists entries via the placement CLI.
+description: Evaluate and track college placement and campus recruitment notices. Parses unstructured broadcast announcements (WhatsApp, Telegram, emails, portals), checks eligibility against profile.json, computes match score, generates a company-specific prep strategy (company intel, previously asked questions, high-yield plan), and persists entries via the placement CLI.
 ---
 
 # Campus Placement Evaluator & Tracker
 
-This skill evaluates unstructured campus recruitment notices (WhatsApp, Telegram, email broadcasts) and registers them into the placement tracker.
+This skill evaluates unstructured campus recruitment notices and registers them into the local placement tracker.
 
-## Operational Workflow
+## Ground rules
+- Use `profile.json` as the source of truth for candidate eligibility.
+- Never invent facts. If something is missing/unclear (CTC breakup, deadline timezone, eligibility clause, question patterns), mark it as `Unknown`.
+- Separate **extracted from notice** vs **inferred/researched**.
+- For company research / previously asked questions, prefer verifiable sources (official careers pages, reputable interview reports). If web tools are unavailable, say so and give best-effort prep based on role/company type.
+- Before recording, show the JSON payload you intend to save.
 
-When the user invokes `/placement <message>` or pastes a placement notice:
+## Workflow
 
-### Step 1: Read Candidate Profile
-Inspect the candidate's profile in `profile.json` (at the root of the workspace). Read the student's:
-- Degree, branch, branch code, graduation year
-- CGPA, 10th/12th (or equivalent) marks
-- Active backlogs and backlog history
-- Tech skills (languages, frameworks, databases, tools, core CS)
-- Target roles and preferences
+### Step 1: Read candidate profile
+Read `profile.json` (workspace root). Capture:
+- Degree/program, branch, branch code, graduation year
+- CGPA, 10th/12th (or equivalent), active/history backlogs
+- Skills (languages, frontend/backend, databases, tools/devops, core CS)
+- Projects and preferences
 
-Use the profile as the source of truth for eligibility. Do not assume a specific degree; always compare the notice requirements against the actual profile.
+If profile is missing, tell the user to copy `profile.example.json` to `profile.json`.
 
-### Step 2: Parse the Placement Notice
-Extract structured attributes from the raw message:
-- **Company Name**: Normal case name (e.g., "Google", "Amazon", "JPMorgan Chase").
-- **Role / Designation**: (e.g., "Software Development Engineer (SDE-1)", "Graduate Trainee").
-- **Job Type**: `Full-time`, `Internship + FTE`, `6-Month Internship`, or `Summer Internship`.
-- **Tier**: `Super Dream` (>20 LPA), `Dream` (10-20 LPA), `Core` (6-10 LPA), or `Mass` (<6 LPA).
-- **Location**: Cities mentioned or "Remote" / "Hybrid".
-- **CTC / Package**: Complete string (e.g. "18 LPA (14 Base + 4 Bonus)") and extracted numerical float value (`ctc_numeric`).
-- **Stipend**: Monthly stipend if mentioned (e.g. "₹80,000 / month").
-- **Eligibility Criteria**:
-  - Minimum CGPA required (e.g., `7.5`). If none stated, set to `0.0`.
-  - Allowed branches (e.g., `["CSE", "IT", "ECE"]`).
-  - Graduating batch / year (e.g., `2026`).
-  - Backlog policy (e.g., "0 active backlogs allowed").
-- **Deadlines & Schedules**:
-  - Application deadline timestamp / date.
-  - Online Assessment (OA) date & time.
-  - Interview schedule.
-- **Application Link**: Registration URL, Google Form, Superset link, or portal link.
-- **Selection Process**: Ordered list of rounds (OA, Tech 1, Tech 2, HR).
+### Step 2: Parse the notice
+Extract (when present):
+- Company, role, job type, tier, location
+- CTC string + `ctc_numeric` (LPA number if clear), stipend
+- Eligibility: min CGPA, allowed branches/degrees, batch/year, backlog policy
+- Dates: application deadline, OA date, interview date/follow-up cues
+- Apply URL, source (WhatsApp/Telegram/email/portal), contact person/email
+- Selection rounds, raw notice text
 
-### Step 3: Candidate Evaluation & Scoring
-1. **Hard Eligibility Verdict**:
-   - Compare the candidate's degree, branch, CGPA, grad year, and backlogs from `profile.json` against the notice criteria.
-   - If the notice restricts eligibility to degrees/programs that do not include the candidate's actual degree, verdict is `INELIGIBLE`.
-   - Set `eligibility_verdict` to `ELIGIBLE`, `BORDERLINE`, or `INELIGIBLE`.
-   - Provide explicit bullet points in `eligibility_reasons` explaining the verdict.
-2. **Profile Fit & Skill Match (0–100%)**:
-   - Compare required skills with `profile.json` skills.
-   - List `matching_skills` (skills in profile that company demands).
-   - List `missing_skills` (skills demanded that candidate should prepare or review).
-   - Assign a realistic `match_score` (percentage between 0 and 100).
-3. **High-Yield Prep Roadmap (`prep_insights`)**:
-   - Formulate 3–5 targeted, high-yield preparation tips tailored to the company and role:
-     * Specific DSA focus areas (e.g., "Company heavily tests Graph Algorithms and DP on Strings").
-     * Core CS topics (e.g., "Review DBMS Indexing, ACID guarantees, and OS Thread synchronization").
-     * Project talking points (e.g., "Highlight the distributed cache project from your profile").
+Normalization rules: see `references/evaluation_rules.md`.
 
-### Step 4: Persist via Placement CLI
-Construct the JSON payload and execute the CLI command:
+### Step 3: Eligibility + fit
+- `eligibility_verdict`: `ELIGIBLE`, `BORDERLINE`, or `INELIGIBLE`.
+- Always compare notice degree/branch/year/backlog/CGPA requirements against the actual profile.
+- Give explicit `eligibility_reasons` bullets.
+- Compute `match_score` (0-100), `matching_skills`, `missing_skills`.
+
+### Step 4: Company research + prep strategy (required)
+Build a practical prep strategy with these sections:
+
+1. **Company snapshot** (researched): what the company does, product/domain, tech stack signals (if known), role expectations. Cite source links.
+2. **Previously asked questions / patterns** (researched): common OA/coding/interview questions or patterns for this company+role. Include source links. If not verifiable, label as "unverified/common pattern".
+3. **High-yield prep plan (7-day / 2-week adjustable)**:
+   - DSA topics (company/role-specific)
+   - Core CS (OS/DBMS/CN/OOP) focus
+   - Project/story prep (map candidate projects to role)
+   - Role-specific prep (backend/frontend/data/SDET etc.)
+   - Day-by-day checklist with priorities
+4. **30/60/90-min quick revision sheet**: top topics/questions to revise just before OA/interview.
+
+Use web search/fetch tools when available. If unavailable, state limitation and still provide a role/company-type based plan.
+
+### Step 5: Build record payload
+Use this JSON shape (omit unknowns or use empty values):
+
+```json
+{
+  "company_name": "Acme",
+  "role": "SDE Intern",
+  "job_type": "Internship + FTE",
+  "tier": "Dream",
+  "location": "Bengaluru",
+  "ctc": "12 LPA",
+  "ctc_numeric": 12,
+  "stipend": "30000/month",
+  "eligibility_verdict": "ELIGIBLE",
+  "eligibility_reasons": ["CSE eligible", "CGPA 8.5 >= 7.0"],
+  "min_cgpa": 7.0,
+  "allowed_branches": ["CSE", "IT"],
+  "graduation_year": 2027,
+  "match_score": 82,
+  "matching_skills": ["Go", "SQL"],
+  "missing_skills": ["System Design basics"],
+  "prep_insights": ["...high-yield actions..."],
+  "selection_rounds": ["OA", "Technical", "HR"],
+  "deadline": "2026-12-10 17:00",
+  "oa_date": "",
+  "interview_date": "",
+  "apply_url": "https://...",
+  "source": "WhatsApp",
+  "contact_person": "",
+  "contact_email": "",
+  "follow_up_date": "2026-12-08",
+  "rejection_reason": "",
+  "round_notes": "",
+  "notes": "Short note",
+  "raw_message": "<original notice>",
+  "status": "Discovered",
+  "uploaded_files_path": "data/uploads/<file>"
+}
+```
+
+### Step 6: Confirm, then persist
+- Show the payload summary/JSON to the user.
+- If the user asked to record/evaluate and persist (or confirms), run:
 
 ```bash
 ./placement record --json '<serialized_json>'
 ```
 
-If the binary `./placement` is not yet compiled, run:
+If `./placement` is missing, use:
+
 ```bash
-go run cmd/placement/main.go record --json '<serialized_json>'
+go run ./cmd/placement record --json '<serialized_json>'
 ```
 
-The CLI will:
-- Claim the next report number (`NNN`).
-- Write `reports/NNN-{company}-{date}.md`.
-- Insert into `placements.db`.
-- Append to `data/status-log.tsv`.
-- Update the canonical table `data/applications.md`.
+- If record fails due to validation/duplicate, explain the error and propose a fix (correct field, adjust deadline/URL, or delete existing entry).
+- On success, report the saved ID/report number.
 
-### Step 5: Deliver Evaluation Receipt to the User
-Output a crisp, human-friendly Markdown evaluation card in the chat:
-- **Header Card**: Company, Role, Tier, CTC, Status (`Discovered`).
-- **Verdict Badge**: `✅ ELIGIBLE` / `⚠️ BORDERLINE` / `❌ INELIGIBLE` with reason bullets.
-- **Fit Meter**: Match percentage score + Matching & Missing skill tags.
-- **Key Dates**: Application deadline countdown + OA dates.
-- **Prep Insights**: High-yield study topics for this specific drive.
-- **Action Links**: Direct application link and command to open the web dashboard (`./placement web`).
+### Step 7: Return evaluation receipt
+Return concise markdown with:
+- Company/role/tier/CTC/deadline
+- Verdict + reasons
+- Match score + matching/missing skills
+- Company snapshot (with sources)
+- Previously asked questions/patterns (with sources/labels)
+- High-yield prep plan + quick revision sheet
+- Action checklist (apply, follow-up, prep today)
+- Record result (report number/path) if saved

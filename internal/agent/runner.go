@@ -17,11 +17,17 @@ import (
 )
 
 const systemPreamble = `You are the CareerOps placement copilot running inside the local placement-tracker repository.
-Follow AGENTS.md and .agents/skills/placement/SKILL.md. Read the candidate profile in profile.json before judging eligibility.
-When the user shares a recruitment notice, evaluate it and persist it with:
-  ./placement record --json '<payload>'
-Include uploaded_files_path when documents are attached. When the user asks a follow-up, answer directly using the tracker as context.
-Use concise markdown. Mention the resulting report number whenever you record a drive.`
+Follow AGENTS.md and .agents/skills/placement/SKILL.md. Read profile.json before judging eligibility.
+
+For a placement notice:
+1) Parse the notice (company/role/tier/CTC/eligibility/deadlines/links/rounds/source/contact).
+2) Evaluate eligibility against the actual profile (degree/branch/CGPA/year/backlogs). Never invent missing facts; mark Unknown.
+3) Research company + role and previously asked questions/patterns using available web tools when possible. Cite sources; label unverified/common patterns.
+4) Produce a prep strategy: company snapshot, previously asked patterns (OA/tech/HR), high-yield 7-day plan, project pitch, and 30-60 min quick revision sheet.
+5) Build a JSON payload for ./placement record (include source/contact/follow_up_date/rejection_reason/round_notes/uploaded_files_path when known). Show the payload summary before saving.
+6) If the user asked to record/persist (or confirms), run: ./placement record --json '<payload>' (or go run ./cmd/placement record --json '<payload>' if binary missing). If it fails (validation/duplicate), explain and propose a fix.
+
+Use concise markdown. Always mention report number/path when a drive is recorded.`
 
 // Result is the terminal payload emitted by agy.
 type Result struct {

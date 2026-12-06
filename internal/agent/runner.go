@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"runtime"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -274,14 +275,30 @@ func makeRecordShim(cwd string) (string, func(), error) {
 	self, _ := os.Executable()
 	// find real placement binary
 	real := filepath.Join(cwd, "placement")
+	if runtime.GOOS == "windows" {
+		if _, err := os.Stat(real + ".exe"); err == nil { real = real + ".exe" }
+	}
 	if _, err := os.Stat(real); err != nil {
 		if self != "" { real = self } else { real = "placement" }
 	}
+	cleanup := func() { _ = os.RemoveAll(dir) }
+
+	if runtime.GOOS == "windows" {
+		// Windows: .cmd shim (works via PATHEXT/cmd.exe resolution)
+		cmdScript := fmt.Sprintf("@echo off\r\nif /I \"%%1\"==\"record\" (\r\n  echo ERROR: direct recording is disabled during agent runs. Return a JSON record_payload draft for user confirmation in the UI. 1>&2\r\n  exit /b 2\r\n)\r\n\"%s\" %%*\r\n", real)
+		if err := os.WriteFile(filepath.Join(dir, "placement.cmd"), []byte(cmdScript), 0644); err != nil {
+			os.RemoveAll(dir); return "", func(){}, err
+		}
+		// also a no-ext copy for callers that resolve without extension
+		psScript := fmt.Sprintf("#!/bin/sh\nif [ \"$1\" = \"record\" ]; then echo 'ERROR: direct recording is disabled during agent runs. Return a JSON record_payload draft for user confirmation in the UI.' >&2; exit 2; fi; exec '%s' \"$@\"\n", real)
+		_ = os.WriteFile(filepath.Join(dir, "placement"), []byte(psScript), 0644)
+		return dir, cleanup, nil
+	}
+
 	script := fmt.Sprintf("#!/bin/sh\nif [ \"$1\" = \"record\" ]; then\n  echo 'ERROR: direct recording is disabled during agent runs. Return a JSON record_payload draft for user confirmation in the UI.' >&2\n  exit 2\nfi\nexec %q \"$@\"\n", real)
 	if err := os.WriteFile(filepath.Join(dir, "placement"), []byte(script), 0755); err != nil {
 		os.RemoveAll(dir); return "", func(){}, err
 	}
-	cleanup := func() { _ = os.RemoveAll(dir) }
 	return dir, cleanup, nil
 }
 

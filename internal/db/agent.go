@@ -200,3 +200,25 @@ func (r *Repository) MarkAgentDraftRecorded(id int64, placementID int64) error {
 	_, err := r.db.Exec(`UPDATE agent_drafts SET status='recorded', placement_id=?, updated_at=CURRENT_TIMESTAMP WHERE id=?`, placementID, id)
 	return err
 }
+
+func (r *Repository) ListAgentDrafts(conversationID string) ([]map[string]any, error) {
+	q := `SELECT id, conversation_id, run_id, payload_json, status, placement_id, created_at FROM agent_drafts`
+	args := []any{}
+	if strings.TrimSpace(conversationID) != "" { q += ` WHERE conversation_id = ?`; args = append(args, conversationID) }
+	q += ` ORDER BY id DESC LIMIT 50`
+	rows, err := r.db.Query(q, args...)
+	if err != nil { return nil, err }
+	defer rows.Close()
+	out := []map[string]any{}
+	for rows.Next() {
+		var id, runID int64
+		var convID, payload, status string
+		var placementID sql.NullInt64
+		var createdAt time.Time
+		if err := rows.Scan(&id, &convID, &runID, &payload, &status, &placementID, &createdAt); err != nil { return nil, err }
+		item := map[string]any{"id":id,"conversation_id":convID,"run_id":runID,"payload_json":payload,"status":status,"created_at":createdAt}
+		if placementID.Valid { item["placement_id"] = placementID.Int64 }
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}

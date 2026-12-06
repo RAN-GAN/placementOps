@@ -66,6 +66,7 @@ func (s *Server) Start() error {
 	mux.HandleFunc("/api/agent/stream", s.handleAgentStream)
 	mux.HandleFunc("/api/agent/chat", s.handleAgentStream)
 	mux.HandleFunc("/api/agent/cancel", s.handleAgentCancel)
+	mux.HandleFunc("/api/agent/drafts", s.handleAgentDrafts)
 	mux.HandleFunc("/api/agent/drafts/", s.handleAgentDraftByID)
 	mux.HandleFunc("/api/agent/conversations", s.handleAgentConversations)
 	mux.HandleFunc("/api/agent/conversations/", s.handleAgentConversationByID)
@@ -168,7 +169,8 @@ func (s *Server) handlePlacements(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "invalid eligibility_verdict", http.StatusBadRequest)
 			return
 		}
-		saved, err := s.repo.AddPlacement(&p, "web")
+		if strings.TrimSpace(p.Source) == "" { p.Source = "web_manual" }
+		saved, err := s.repo.AddPlacement(&p, "web_manual")
 		if err != nil {
 			http.Error(w, "failed to add placement: "+err.Error(), http.StatusInternalServerError)
 			return
@@ -481,13 +483,30 @@ func (s *Server) handleAgentCancel(w http.ResponseWriter, r *http.Request) {
 }
 
 
+func (s *Server) handleAgentDrafts(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet { http.Error(w, "method not allowed", http.StatusMethodNotAllowed); return }
+	conversationID := strings.TrimSpace(r.URL.Query().Get("conversation_id"))
+	drafts, err := s.repo.ListAgentDrafts(conversationID)
+	if err != nil { http.Error(w, err.Error(), http.StatusInternalServerError); return }
+	writeJSON(w, http.StatusOK, drafts)
+}
+
 func (s *Server) handleAgentDraftByID(w http.ResponseWriter, r *http.Request) {
-	// /api/agent/drafts/{id}/approve
+	// /api/agent/drafts/{id} or /api/agent/drafts/{id}/approve
 	rel := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/agent/drafts/"), "/")
 	parts := strings.Split(rel, "/")
-	if len(parts) < 2 || parts[1] != "approve" { http.NotFound(w, r); return }
+	if len(parts) == 0 || parts[0] == "" { http.NotFound(w, r); return }
 	id, err := strconv.ParseInt(parts[0], 10, 64)
 	if err != nil { http.Error(w, "invalid draft id", http.StatusBadRequest); return }
+	if len(parts) == 1 {
+		// GET /api/agent/drafts/{id}
+		if r.Method != http.MethodGet { http.Error(w, "method not allowed", http.StatusMethodNotAllowed); return }
+		draft, err := s.repo.GetAgentDraft(id)
+		if err != nil { http.Error(w, "draft not found", http.StatusNotFound); return }
+		writeJSON(w, http.StatusOK, draft)
+		return
+	}
+	if parts[1] != "approve" { http.NotFound(w, r); return }
 	if r.Method != http.MethodPost { http.Error(w, "method not allowed", http.StatusMethodNotAllowed); return }
 	var body struct { Payload json.RawMessage `json:"payload"` }
 	_ = json.NewDecoder(r.Body).Decode(&body)

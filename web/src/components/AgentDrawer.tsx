@@ -183,6 +183,8 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, request, onClose
   const [payloadDraft, setPayloadDraft] = useState('');
   const [payloadStatus, setPayloadStatus] = useState('');
   const [draftId, setDraftId] = useState<number | null>(null);
+  const [drafts, setDrafts] = useState<any[]>([]);
+  const [showDrafts, setShowDrafts] = useState(false);
   const [loadingHistory, setLoadingHistory] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [conversations, setConversations] = useState<AgentConversation[]>([]);
@@ -193,6 +195,7 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, request, onClose
   const abortRef = useRef<AbortController | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const stepTextsRef = useRef<Record<number, string>>({});
+  const activeConversationIdRef = useRef<string | null>(null);
   const lastRequestRef = useRef(0);
   const loadedRef = useRef(false);
   const stickToBottomRef = useRef(true);
@@ -202,6 +205,7 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, request, onClose
     try {
       const data = await fetchAgentConversation(id);
       setConversationId(id);
+      activeConversationIdRef.current = id;
       setItems(conversationItems(data.messages));
       setHistoryOpen(false);
       stickToBottomRef.current = true;
@@ -213,6 +217,16 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, request, onClose
     }
   }, []);
 
+
+  const loadDrafts = useCallback(async (convId?: string | null) => {
+    const id = convId ?? activeConversationIdRef.current ?? conversationId;
+    try {
+      const r = await fetch(`/api/agent/drafts${id ? `?conversation_id=${encodeURIComponent(id)}` : ''}`);
+      if (!r.ok) return;
+      const d = await r.json();
+      setDrafts(Array.isArray(d) ? d : []);
+    } catch {}
+  }, [conversationId]);
   const refreshConversations = useCallback(async () => {
     setHistoryLoading(true);
     try {
@@ -249,6 +263,8 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, request, onClose
           abortRef.current?.abort();
           localStorage.removeItem(STORAGE_KEY);
           setConversationId(null);
+    activeConversationIdRef.current = null;
+          activeConversationIdRef.current = null;
           setItems([]);
           setInput('');
           setPending([]);
@@ -303,6 +319,11 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, request, onClose
     const container = scrollRef.current;
     if (container && stickToBottomRef.current) container.scrollTop = container.scrollHeight;
   }, [items, isStreaming]);
+
+  useEffect(() => {
+    if (!open) return;
+    void loadDrafts(conversationId);
+  }, [open, conversationId, loadDrafts]);
 
   useEffect(() => {
     if (!open) return;
@@ -370,6 +391,7 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, request, onClose
                   const id = typeof data?.id === 'string' ? data.id : '';
                   if (id) {
                     setConversationId(id);
+                    activeConversationIdRef.current = id;
                     localStorage.setItem(STORAGE_KEY, id);
                   }
                   break;
@@ -416,6 +438,7 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, request, onClose
                     try { setPayloadDraft(JSON.stringify(data.payload, null, 2)); setPayloadStatus('Draft payload detected. Review/edit, then click Record.'); }
                     catch { setPayloadDraft(String(data.payload)); }
                   }
+                  void loadDrafts(activeConversationIdRef.current);
                   break;
                 }
                 case 'error': {
@@ -511,6 +534,7 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, request, onClose
       const saved = data.placement || data;
       setPayloadStatus(`Recorded #${saved.report_number ?? saved.id}: ${saved.company_name || obj.company_name}`);
       if (draftId) setDraftId(null);
+      void loadDrafts(conversationId);
       onPipelineUpdate?.();
     } catch (e: any) {
       setPayloadStatus(`Error: ${e.message || String(e)}`);
@@ -793,12 +817,26 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, request, onClose
 
         <div className="mx-3 mb-2 rounded-control border border-hair bg-[#0a0a0c] p-2">
           <div className="mb-1 flex items-center justify-between gap-2">
-            <span className="text-[10px] uppercase tracking-[0.06em] text-ink-4">Review & record payload</span>
-            <button type="button" onClick={() => { const p = extractPayload(); if (p) { setPayloadDraft(p); setDraftId(null); setPayloadStatus('Payload loaded from chat. Review/edit then record.'); } else setPayloadStatus('No JSON placement payload found in assistant messages.'); }} className="text-[10px] text-ink-2 hover:text-white">Load from chat</button>
+            <span className="text-[10px] uppercase tracking-[0.06em] text-ink-4">Review & record payload {draftId ? <span className="text-ink-3">(draft #{draftId})</span> : null}</span>
+            <div className="flex items-center gap-2">
+              <button type="button" onClick={() => { void loadDrafts(conversationId); setShowDrafts(v=>!v); }} className="text-[10px] text-ink-3 hover:text-white">{showDrafts ? 'Hide drafts' : `Drafts (${drafts.length})`}</button>
+              <button type="button" onClick={() => { const p = extractPayload(); if (p) { setPayloadDraft(p); setDraftId(null); setPayloadStatus('Payload loaded from chat. Review/edit then record.'); } else setPayloadStatus('No JSON placement payload found in assistant messages.'); }} className="text-[10px] text-ink-2 hover:text-white">Load from chat</button>
+            </div>
           </div>
+          {showDrafts && drafts.length > 0 && (
+            <div className="mb-2 max-h-24 overflow-auto rounded-md border border-hair bg-[#08080a]">
+              {drafts.map((d:any) => (
+                <button key={d.id} type="button" onClick={() => { setDraftId(Number(d.id)); try { setPayloadDraft(JSON.stringify(JSON.parse(d.payload_json || '{}'), null, 2)); } catch { setPayloadDraft(d.payload_json || ''); } setPayloadStatus(`Loaded draft #${d.id} (${d.status}).`); }} className="flex w-full items-center justify-between gap-2 px-2 py-1 text-left text-[10px] hover:bg-[#141416]">
+                  <span className="truncate text-ink-2">#{d.id} {d.status}{d.placement_id ? ` → placement #${d.placement_id}` : ''}</span>
+                  <span className="shrink-0 text-ink-4">{String(d.created_at || '').slice(0,16).replace('T',' ')}</span>
+                </button>
+              ))}
+            </div>
+          )}
           <textarea value={payloadDraft} onChange={(e)=>setPayloadDraft(e.target.value)} placeholder='Paste or load JSON payload (company_name, role, ...)' className="h-24 w-full rounded-md border border-hair bg-[#08080a] p-2 font-mono text-[10px] text-ink outline-none" />
           <div className="mt-1 flex items-center gap-2">
             <button type="button" onClick={recordPayload} disabled={!payloadDraft.trim()} className="rounded-md border border-white/25 bg-[#ededed] px-2 py-1 text-[10px] font-semibold text-black disabled:opacity-40">Record payload</button>
+            {draftId && <button type="button" onClick={() => { setDraftId(null); setPayloadStatus('Draft detached. Recording will create a new entry.'); }} className="text-[10px] text-ink-3 hover:text-white">Detach draft</button>}
             {payloadStatus && <span className="text-[10px] text-ink-2 break-words">{payloadStatus}</span>}
           </div>
         </div>

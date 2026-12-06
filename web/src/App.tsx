@@ -217,7 +217,7 @@ export default function App() {
           <div className="w-[22px] h-[22px] rounded-[5px] border border-hair-strong grid place-items-center text-[#dcdcdc]">
             <Target className="w-3 h-3" />
           </div>
-          <span className="text-[13px] font-semibold tracking-[-0.02em] text-[#f0f0f0]">CareerOps</span>
+          <span className="text-[13px] font-semibold tracking-[-0.02em] text-[#f0f0f0]">PlacementOps</span>
           <span className="hidden sm:inline text-[9.5px] font-mono text-ink-4">v1.0</span>
         </div>
 
@@ -228,11 +228,10 @@ export default function App() {
               key={id}
               onClick={() => switchTab(id)}
               aria-current={activeTab === id ? 'page' : undefined}
-              className={`relative top-px h-full px-2.5 text-[12.5px] border-b transition-colors ${
-                activeTab === id
+              className={`relative top-px h-full px-2.5 text-[12.5px] border-b transition-colors ${activeTab === id
                   ? 'text-white border-white'
                   : 'text-ink-3 border-transparent hover:text-ink-2'
-              }`}
+                }`}
             >
               {label}
             </button>
@@ -338,7 +337,7 @@ export default function App() {
       />
 
       {/* Desktop status bar */}
-      <footer className="hidden md:flex h-[26px] flex-none items-center gap-2 px-[18px] border-t border-hair text-[10.5px] text-ink-4">
+      {/* <footer className="hidden md:flex h-[26px] flex-none items-center gap-2 px-[18px] border-t border-hair text-[10.5px] text-ink-4">
         <span>Evaluate notices with</span>
         <code className="font-mono text-[10px] text-ink-3 bg-[#0b0b0d] border border-hair rounded px-1.5 py-px">
           agy /placement &lt;message&gt;
@@ -349,7 +348,7 @@ export default function App() {
           <span>·</span>
           <span>sqlite in sync</span>
         </div>
-      </footer>
+      </footer> */}
 
       {/* Mobile view tabs */}
       <nav className="md:hidden h-[54px] flex-none flex border-t border-hair bg-canvas" aria-label="Views">
@@ -358,9 +357,8 @@ export default function App() {
             key={id}
             onClick={() => switchTab(id)}
             aria-current={activeTab === id ? 'page' : undefined}
-            className={`flex-1 flex flex-col items-center justify-center gap-1 text-[9.5px] tracking-[0.02em] ${
-              activeTab === id ? 'text-white' : 'text-ink-4'
-            }`}
+            className={`flex-1 flex flex-col items-center justify-center gap-1 text-[9.5px] tracking-[0.02em] ${activeTab === id ? 'text-white' : 'text-ink-4'
+              }`}
           >
             <Icon className="w-4 h-4" />
             {label}

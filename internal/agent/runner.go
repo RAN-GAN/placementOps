@@ -9,15 +9,15 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"runtime"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 
 	"placement-tracker/internal/models"
 )
 
-const systemPreamble = `You are the CareerOps placement copilot running inside the local placement-tracker repository.
+const systemPreamble = `You are the PlacementOps placement copilot running inside the local placement-tracker repository.
 Follow AGENTS.md and .agents/skills/placement/SKILL.md. Read profile.json before judging eligibility.
 
 IMPORTANT: Draft-only mode. NEVER run ./placement record or any command that persists placements. The user must confirm recording in the UI.
@@ -149,7 +149,9 @@ func Run(ctx context.Context, opts Options, emit func(Event)) (*Result, error) {
 	args := buildArgs(opts, cwd)
 
 	shimDir, cleanupShim, shimErr := makeRecordShim(cwd)
-	if shimErr == nil { defer cleanupShim() }
+	if shimErr == nil {
+		defer cleanupShim()
+	}
 
 	cmd := exec.CommandContext(ctx, binary, args...)
 	cmd.Dir = cwd
@@ -158,8 +160,16 @@ func Run(ctx context.Context, opts Options, emit func(Event)) (*Result, error) {
 	if shimErr == nil {
 		pathEnv := "PATH=" + shimDir + string(os.PathListSeparator) + os.Getenv("PATH")
 		replaced := false
-		for i, e := range env { if strings.HasPrefix(e, "PATH=") { env[i] = pathEnv; replaced = true; break } }
-		if !replaced { env = append(env, pathEnv) }
+		for i, e := range env {
+			if strings.HasPrefix(e, "PATH=") {
+				env[i] = pathEnv
+				replaced = true
+				break
+			}
+		}
+		if !replaced {
+			env = append(env, pathEnv)
+		}
 	}
 	cmd.Env = env
 
@@ -271,15 +281,23 @@ func newStreamParser(emit func(Event)) *streamParser {
 
 func makeRecordShim(cwd string) (string, func(), error) {
 	dir, err := os.MkdirTemp("", "placement-shim-*")
-	if err != nil { return "", func(){}, err }
+	if err != nil {
+		return "", func() {}, err
+	}
 	self, _ := os.Executable()
 	// find real placement binary
 	real := filepath.Join(cwd, "placement")
 	if runtime.GOOS == "windows" {
-		if _, err := os.Stat(real + ".exe"); err == nil { real = real + ".exe" }
+		if _, err := os.Stat(real + ".exe"); err == nil {
+			real = real + ".exe"
+		}
 	}
 	if _, err := os.Stat(real); err != nil {
-		if self != "" { real = self } else { real = "placement" }
+		if self != "" {
+			real = self
+		} else {
+			real = "placement"
+		}
 	}
 	cleanup := func() { _ = os.RemoveAll(dir) }
 
@@ -287,7 +305,8 @@ func makeRecordShim(cwd string) (string, func(), error) {
 		// Windows: .cmd shim (works via PATHEXT/cmd.exe resolution)
 		cmdScript := fmt.Sprintf("@echo off\r\nif /I \"%%1\"==\"record\" (\r\n  echo ERROR: direct recording is disabled during agent runs. Return a JSON record_payload draft for user confirmation in the UI. 1>&2\r\n  exit /b 2\r\n)\r\n\"%s\" %%*\r\n", real)
 		if err := os.WriteFile(filepath.Join(dir, "placement.cmd"), []byte(cmdScript), 0644); err != nil {
-			os.RemoveAll(dir); return "", func(){}, err
+			os.RemoveAll(dir)
+			return "", func() {}, err
 		}
 		// also a no-ext copy for callers that resolve without extension
 		psScript := fmt.Sprintf("#!/bin/sh\nif [ \"$1\" = \"record\" ]; then echo 'ERROR: direct recording is disabled during agent runs. Return a JSON record_payload draft for user confirmation in the UI.' >&2; exit 2; fi; exec '%s' \"$@\"\n", real)
@@ -297,7 +316,8 @@ func makeRecordShim(cwd string) (string, func(), error) {
 
 	script := fmt.Sprintf("#!/bin/sh\nif [ \"$1\" = \"record\" ]; then\n  echo 'ERROR: direct recording is disabled during agent runs. Return a JSON record_payload draft for user confirmation in the UI.' >&2\n  exit 2\nfi\nexec %q \"$@\"\n", real)
 	if err := os.WriteFile(filepath.Join(dir, "placement"), []byte(script), 0755); err != nil {
-		os.RemoveAll(dir); return "", func(){}, err
+		os.RemoveAll(dir)
+		return "", func() {}, err
 	}
 	return dir, cleanup, nil
 }

@@ -178,3 +178,25 @@ func (r *Repository) FinishAgentRun(id int64, status, errMsg, response, resultJS
 	_, err := r.db.Exec(`UPDATE agent_runs SET status=?, error=?, response=?, result_json=?, finished_at=CURRENT_TIMESTAMP WHERE id=?`, status, errMsg, response, resultJSON, id)
 	return err
 }
+
+func (r *Repository) CreateAgentDraft(conversationID string, runID int64, payloadJSON string) (int64, error) {
+	res, err := r.db.Exec(`INSERT INTO agent_drafts (conversation_id, run_id, payload_json, status) VALUES (?, ?, ?, 'draft')`, conversationID, runID, payloadJSON)
+	if err != nil { return 0, err }
+	return res.LastInsertId()
+}
+
+func (r *Repository) GetAgentDraft(id int64) (map[string]any, error) {
+	var convID, payload, status string
+	var runID int64
+	var placementID sql.NullInt64
+	err := r.db.QueryRow(`SELECT conversation_id, run_id, payload_json, status, placement_id FROM agent_drafts WHERE id=?`, id).Scan(&convID, &runID, &payload, &status, &placementID)
+	if err != nil { return nil, err }
+	out := map[string]any{"id": id, "conversation_id": convID, "run_id": runID, "payload_json": payload, "status": status}
+	if placementID.Valid { out["placement_id"] = placementID.Int64 }
+	return out, nil
+}
+
+func (r *Repository) MarkAgentDraftRecorded(id int64, placementID int64) error {
+	_, err := r.db.Exec(`UPDATE agent_drafts SET status='recorded', placement_id=?, updated_at=CURRENT_TIMESTAMP WHERE id=?`, placementID, id)
+	return err
+}

@@ -1,6 +1,6 @@
 ---
 name: placement
-description: Evaluate and track college placement and campus recruitment notices. Parses unstructured broadcast announcements (WhatsApp, Telegram, emails, portals), checks eligibility against profile.json, computes match score, generates a company-specific prep strategy (company intel, previously asked questions, high-yield plan), and persists entries via the placement CLI.
+description: Evaluate and track college placement and campus recruitment notices. Parses unstructured broadcast announcements (WhatsApp, Telegram, emails, portals), checks eligibility against profile.json, computes match score, generates a company-specific prep strategy (company intel, previously asked questions, high-yield plan), and prepares a draft payload for user-confirmed recording in the placement tracker.
 ---
 
 # Campus Placement Evaluator & Tracker
@@ -97,22 +97,11 @@ Use this JSON shape (omit unknowns or use empty values):
 }
 ```
 
-### Step 6: Confirm, then persist
-- Show the payload summary/JSON to the user.
-- If the user asked to record/evaluate and persist (or confirms), run:
-
-```bash
-./placement record --json '<serialized_json>'
-```
-
-If `./placement` is missing, use:
-
-```bash
-go run ./cmd/placement record --json '<serialized_json>'
-```
-
-- If record fails due to validation/duplicate, explain the error and propose a fix (correct field, adjust deadline/URL, or delete existing entry).
-- On success, report the saved ID/report number.
+### Step 6: Draft payload (no auto-persist)
+- NEVER execute `./placement record` or any command that writes placement data.
+- Output the payload as a single fenced JSON block (```json) containing the record object.
+- Tell the user to review/edit it in the dashboard "Review & record payload" panel and click Record.
+- If the user asks to save, remind them to use the UI confirmation button.
 
 ### Step 7: Return evaluation receipt
 Return concise markdown with:

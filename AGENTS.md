@@ -19,12 +19,9 @@ When the user runs `agy` in this directory and types `/placement <message>`:
 3. Evaluate eligibility (`ELIGIBLE`, `BORDERLINE`, `INELIGIBLE`) against the actual profile (degree/branch/CGPA/year/backlogs), compute match score (0–100), and identify matching/missing skills.
 4. Research company + role and previously asked questions/patterns (use web tools when available). Cite sources; label unverified/common patterns; do not invent facts.
 5. Produce a prep strategy: company snapshot, asked-question patterns (OA/tech/HR), high-yield 7-day plan, project pitch, quick revision sheet.
-6. Show the JSON payload, then record (when asked/confirmed):
-   ```bash
-   ./placement record --json '<json_payload>'
-   ```
+6. Show the JSON payload as a draft (fenced ```json). DO NOT execute `./placement record` automatically; the user confirms recording in the dashboard.
    Include new tracking fields when known: `source`, `contact_person`, `contact_email`, `follow_up_date`, `rejection_reason`, `round_notes`, `uploaded_files_path`.
-7. Present a markdown evaluation receipt + prep strategy + action checklist. If record fails (validation/duplicate), explain and fix.
+7. Present a markdown evaluation receipt + prep strategy + action checklist + "review and click Record in UI" instruction.
 
 ## Quick Commands
 - Launch Web Dashboard + agent server: `./placement web --port 8080`

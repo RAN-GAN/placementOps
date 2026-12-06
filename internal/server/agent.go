@@ -387,6 +387,15 @@ func (s *Server) handleAgentStream(w http.ResponseWriter, r *http.Request) {
 		done["num_turns"] = result.NumTurns
 		done["usage"] = result.Usage
 	}
+	// P3.2: extract draft payload (no auto-record)
+	if finalText != "" {
+		if payload := extractDraftPayloadJSON(finalText); payload != "" {
+			draftID, err := s.repo.CreateAgentDraft(conversationID, runID, payload)
+			if err == nil {
+				sse.Send("record_draft", map[string]any{"draft_id": draftID, "payload": json.RawMessage(payload)})
+			}
+		}
+	}
 	// P3.2: persist run metadata
 	if runID > 0 {
 		resultJSON, _ := json.Marshal(done)
@@ -495,4 +504,50 @@ func truncateText(value string, limit int) string {
 		return value
 	}
 	return value[:limit] + "\n… truncated"
+}
+
+func extractDraftPayloadJSON(text string) string {
+	// prefer ```json fenced block
+	markers := []string{"```json", "```"}
+	for _, m := range markers {
+		idx := 0
+		for {
+			start := strings.Index(text[idx:], m)
+			if start < 0 { break }
+			start += idx + len(m)
+			end := strings.Index(text[start:], "```")
+			if end < 0 { break }
+			block := strings.TrimSpace(text[start : start+end])
+			if strings.HasPrefix(block, "{") && strings.Contains(block, "\"company_name\"") && strings.Contains(block, "\"role\"") {
+				var obj map[string]any
+				if err := json.Unmarshal([]byte(block), &obj); err == nil {
+					b, _ := json.Marshal(obj)
+					return string(b)
+				}
+			}
+			idx = start + end + 3
+		}
+		if m == "```json" { continue }
+	}
+	// fallback: raw object
+	start := strings.Index(text, "{")
+	for start >= 0 {
+		// naive brace matching
+		depth := 0
+		for i := start; i < len(text); i++ {
+			if text[i] == '{' { depth++ }
+			if text[i] == '}' { depth--; if depth == 0 {
+				block := text[start:i+1]
+				if strings.Contains(block, "\"company_name\"") && strings.Contains(block, "\"role\"") {
+					var obj map[string]any
+					if err := json.Unmarshal([]byte(block), &obj); err == nil { b,_ := json.Marshal(obj); return string(b) }
+				}
+				start = strings.Index(text[i+1:], "{")
+				if start >= 0 { start += i+1 }
+				break
+			}}
+		}
+		if depth != 0 { break }
+	}
+	return ""
 }

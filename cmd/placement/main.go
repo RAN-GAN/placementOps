@@ -204,6 +204,10 @@ func main() {
 		}
 
 	case "record":
+		if os.Getenv("PLACEMENT_AGENT_DRAFT_ONLY") == "1" {
+			fmt.Fprintln(os.Stderr, "ERROR: direct recording is disabled during agent runs. Return a JSON record_payload draft for user confirmation in the UI.")
+			os.Exit(2)
+		}
 		fs := flag.NewFlagSet("record", flag.ExitOnError)
 		jsonStr := fs.String("json", "", "JSON string payload")
 		jsonFile := fs.String("json-file", "", "JSON file path")

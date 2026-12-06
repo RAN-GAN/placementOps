@@ -19,15 +19,17 @@ import (
 const systemPreamble = `You are the CareerOps placement copilot running inside the local placement-tracker repository.
 Follow AGENTS.md and .agents/skills/placement/SKILL.md. Read profile.json before judging eligibility.
 
+IMPORTANT: Draft-only mode. NEVER run ./placement record or any command that persists placements. The user must confirm recording in the UI.
+
 For a placement notice:
 1) Parse the notice (company/role/tier/CTC/eligibility/deadlines/links/rounds/source/contact).
 2) Evaluate eligibility against the actual profile (degree/branch/CGPA/year/backlogs). Never invent missing facts; mark Unknown.
 3) Research company + role and previously asked questions/patterns using available web tools when possible. Cite sources; label unverified/common patterns.
 4) Produce a prep strategy: company snapshot, previously asked patterns (OA/tech/HR), high-yield 7-day plan, project pitch, and 30-60 min quick revision sheet.
-5) Build a JSON payload for ./placement record (include source/contact/follow_up_date/rejection_reason/round_notes/uploaded_files_path when known). Show the payload summary before saving.
-6) If the user asked to record/persist (or confirms), run: ./placement record --json '<payload>' (or go run ./cmd/placement record --json '<payload>' if binary missing). If it fails (validation/duplicate), explain and propose a fix.
+5) Output a single fenced JSON block labeled as record_payload (exact schema for placement record) including source/contact/follow_up_date/rejection_reason/round_notes/uploaded_files_path when known. Do not execute record commands.
+6) Ask the user to review/edit the payload in the dashboard and click Record.
 
-Use concise markdown. Always mention report number/path when a drive is recorded.`
+Use concise markdown.`
 
 // Result is the terminal payload emitted by agy.
 type Result struct {
@@ -145,8 +147,20 @@ func Run(ctx context.Context, opts Options, emit func(Event)) (*Result, error) {
 
 	args := buildArgs(opts, cwd)
 
+	shimDir, cleanupShim, shimErr := makeRecordShim(cwd)
+	if shimErr == nil { defer cleanupShim() }
+
 	cmd := exec.CommandContext(ctx, binary, args...)
 	cmd.Dir = cwd
+	env := os.Environ()
+	env = append(env, "PLACEMENT_AGENT_DRAFT_ONLY=1")
+	if shimErr == nil {
+		pathEnv := "PATH=" + shimDir + string(os.PathListSeparator) + os.Getenv("PATH")
+		replaced := false
+		for i, e := range env { if strings.HasPrefix(e, "PATH=") { env[i] = pathEnv; replaced = true; break } }
+		if !replaced { env = append(env, pathEnv) }
+	}
+	cmd.Env = env
 
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -252,6 +266,23 @@ type streamParser struct {
 
 func newStreamParser(emit func(Event)) *streamParser {
 	return &streamParser{emit: emit, steps: map[int]string{}}
+}
+
+func makeRecordShim(cwd string) (string, func(), error) {
+	dir, err := os.MkdirTemp("", "placement-shim-*")
+	if err != nil { return "", func(){}, err }
+	self, _ := os.Executable()
+	// find real placement binary
+	real := filepath.Join(cwd, "placement")
+	if _, err := os.Stat(real); err != nil {
+		if self != "" { real = self } else { real = "placement" }
+	}
+	script := fmt.Sprintf("#!/bin/sh\nif [ \"$1\" = \"record\" ]; then\n  echo 'ERROR: direct recording is disabled during agent runs. Return a JSON record_payload draft for user confirmation in the UI.' >&2\n  exit 2\nfi\nexec %q \"$@\"\n", real)
+	if err := os.WriteFile(filepath.Join(dir, "placement"), []byte(script), 0755); err != nil {
+		os.RemoveAll(dir); return "", func(){}, err
+	}
+	cleanup := func() { _ = os.RemoveAll(dir) }
+	return dir, cleanup, nil
 }
 
 func (p *streamParser) handleLine(line string) {

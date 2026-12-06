@@ -182,6 +182,7 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, request, onClose
   const [error, setError] = useState('');
   const [payloadDraft, setPayloadDraft] = useState('');
   const [payloadStatus, setPayloadStatus] = useState('');
+  const [draftId, setDraftId] = useState<number | null>(null);
   const [loadingHistory, setLoadingHistory] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [conversations, setConversations] = useState<AgentConversation[]>([]);
@@ -409,6 +410,14 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, request, onClose
                   onPipelineRefresh();
                   break;
                 }
+                case 'record_draft': {
+                  if (data?.draft_id) setDraftId(Number(data.draft_id));
+                  if (data?.payload) {
+                    try { setPayloadDraft(JSON.stringify(data.payload, null, 2)); setPayloadStatus('Draft payload detected. Review/edit, then click Record.'); }
+                    catch { setPayloadDraft(String(data.payload)); }
+                  }
+                  break;
+                }
                 case 'error': {
                   setError(String(data?.message ?? 'The agent reported an error.'));
                   break;
@@ -492,10 +501,16 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, request, onClose
     setPayloadStatus('');
     try {
       const obj = JSON.parse(payloadDraft);
-      const res = await fetch('/api/placements', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(obj) });
-      if (!res.ok) throw new Error(await res.text());
-      const saved = await res.json();
+      const url = draftId ? `/api/agent/drafts/${draftId}/approve` : '/api/placements';
+      const body = draftId ? JSON.stringify({ payload: obj }) : JSON.stringify(obj);
+      const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
+      const text = await res.text();
+      let data: any = {};
+      try { data = JSON.parse(text); } catch { data = { error: text }; }
+      if (!res.ok) throw new Error(data?.error || text || `HTTP ${res.status}`);
+      const saved = data.placement || data;
       setPayloadStatus(`Recorded #${saved.report_number ?? saved.id}: ${saved.company_name || obj.company_name}`);
+      if (draftId) setDraftId(null);
       onPipelineUpdate?.();
     } catch (e: any) {
       setPayloadStatus(`Error: ${e.message || String(e)}`);
@@ -779,7 +794,7 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, request, onClose
         <div className="mx-3 mb-2 rounded-control border border-hair bg-[#0a0a0c] p-2">
           <div className="mb-1 flex items-center justify-between gap-2">
             <span className="text-[10px] uppercase tracking-[0.06em] text-ink-4">Review & record payload</span>
-            <button type="button" onClick={() => { const p = extractPayload(); if (p) { setPayloadDraft(p); setPayloadStatus('Payload loaded. Review/edit then record.'); } else setPayloadStatus('No JSON placement payload found in assistant messages.'); }} className="text-[10px] text-ink-2 hover:text-white">Load from chat</button>
+            <button type="button" onClick={() => { const p = extractPayload(); if (p) { setPayloadDraft(p); setDraftId(null); setPayloadStatus('Payload loaded from chat. Review/edit then record.'); } else setPayloadStatus('No JSON placement payload found in assistant messages.'); }} className="text-[10px] text-ink-2 hover:text-white">Load from chat</button>
           </div>
           <textarea value={payloadDraft} onChange={(e)=>setPayloadDraft(e.target.value)} placeholder='Paste or load JSON payload (company_name, role, ...)' className="h-24 w-full rounded-md border border-hair bg-[#08080a] p-2 font-mono text-[10px] text-ink outline-none" />
           <div className="mt-1 flex items-center gap-2">

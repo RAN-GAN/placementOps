@@ -1,6 +1,8 @@
 package server
 
 import (
+	"bytes"
+	"encoding/csv"
 	"embed"
 	"encoding/json"
 	"fmt"
@@ -53,6 +55,8 @@ func (s *Server) Start() error {
 	mux.HandleFunc("/api/profile", s.handleProfile)
 	mux.HandleFunc("/api/reports/", s.handleReportContent)
 	mux.HandleFunc("/api/upload", s.handleUpload)
+	mux.HandleFunc("/api/export/json", s.handleExportJSON)
+	mux.HandleFunc("/api/export/csv", s.handleExportCSV)
 	mux.HandleFunc("/api/agent/status", s.handleAgentStatus)
 	mux.HandleFunc("/api/agent/stream", s.handleAgentStream)
 	mux.HandleFunc("/api/agent/chat", s.handleAgentStream)
@@ -194,6 +198,26 @@ func (s *Server) handlePlacementByID(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			writeJSON(w, http.StatusOK, p)
+
+		case http.MethodPatch, http.MethodPut:
+			var p models.Placement
+			if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
+				http.Error(w, "invalid request body: "+err.Error(), http.StatusBadRequest)
+				return
+			}
+			if strings.TrimSpace(p.CompanyName) == "" || strings.TrimSpace(p.Role) == "" {
+				http.Error(w, "company_name and role are required", http.StatusBadRequest)
+				return
+			}
+			if p.Status != "" && !isValidStatus(p.Status) {
+				http.Error(w, "invalid status", http.StatusBadRequest)
+				return
+			}
+			if err := s.repo.UpdatePlacementDetails(id, &p); err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]string{"status": "updated"})
 
 		case http.MethodDelete:
 			err := s.repo.DeletePlacement(id)
@@ -347,6 +371,12 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 		if baseName == "" || baseName == "." || baseName == string(filepath.Separator) {
 			baseName = "upload"
 		}
+		ext := strings.ToLower(filepath.Ext(baseName))
+		allowed := map[string]bool{".pdf":true,".doc":true,".docx":true,".txt":true,".md":true,".png":true,".jpg":true,".jpeg":true,".webp":true,".csv":true}
+		if ext != "" && !allowed[ext] {
+			http.Error(w, "unsupported file type: "+ext, http.StatusBadRequest)
+			return
+		}
 		safeName := fmt.Sprintf("%d_%s", time.Now().UnixNano(), baseName)
 		destPath := filepath.Join(uploadDir, safeName)
 		for suffix := 1; ; suffix++ {
@@ -386,6 +416,30 @@ func writeJSON(w http.ResponseWriter, status int, data interface{}) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(data)
+}
+
+func (s *Server) handleExportJSON(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet { http.Error(w, "method not allowed", http.StatusMethodNotAllowed); return }
+	list, err := s.repo.ListPlacements("All", "")
+	if err != nil { http.Error(w, err.Error(), http.StatusInternalServerError); return }
+	w.Header().Set("Content-Disposition", "attachment; filename=placements-export.json")
+	writeJSON(w, http.StatusOK, list)
+}
+
+func (s *Server) handleExportCSV(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet { http.Error(w, "method not allowed", http.StatusMethodNotAllowed); return }
+	list, err := s.repo.ListPlacements("All", "")
+	if err != nil { http.Error(w, err.Error(), http.StatusInternalServerError); return }
+	var buf bytes.Buffer
+	cw := csv.NewWriter(&buf)
+	_ = cw.Write([]string{"report_number","company_name","role","tier","ctc","status","eligibility_verdict","match_score","deadline","oa_date","interview_date","apply_url","source","contact_person","contact_email","follow_up_date","rejection_reason","notes"})
+	for _, p := range list {
+		_ = cw.Write([]string{fmt.Sprintf("%d",p.ReportNumber), p.CompanyName, p.Role, p.Tier, p.CTC, string(p.Status), string(p.EligibilityVerdict), fmt.Sprintf("%d",p.MatchScore), p.Deadline, p.OADate, p.InterviewDate, p.ApplyURL, p.Source, p.ContactPerson, p.ContactEmail, p.FollowUpDate, p.RejectionReason, p.Notes})
+	}
+	cw.Flush()
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", "attachment; filename=placements-export.csv")
+	_, _ = w.Write(buf.Bytes())
 }
 
 func isValidStatus(s models.PlacementStatus) bool {

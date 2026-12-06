@@ -269,6 +269,15 @@ export default function App() {
           <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
         </button>
 
+        <a
+          href="/api/export/csv"
+          title="Export CSV"
+          aria-label="Export CSV"
+          className="hidden sm:flex h-7 items-center justify-center gap-1.5 rounded-md border border-hair px-2 text-[11.5px] text-ink-2 transition-colors hover:border-hair-strong hover:bg-card-hover hover:text-white"
+        >
+          <span>Export</span>
+        </a>
+
         <button
           onClick={() => setIsAddModalOpen(true)}
           aria-label="Add drive"

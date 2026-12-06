@@ -59,6 +59,12 @@ type Placement struct {
 	RawMessage         string             `json:"raw_message"`
 	Status             PlacementStatus    `json:"status"`
 	Notes              string             `json:"notes"`
+	Source             string             `json:"source"`
+	ContactPerson      string             `json:"contact_person"`
+	ContactEmail       string             `json:"contact_email"`
+	FollowUpDate       string             `json:"follow_up_date"`
+	RejectionReason    string             `json:"rejection_reason"`
+	RoundNotes         string             `json:"round_notes"`
 	ReportPath         string             `json:"report_path"`
 	UploadedFilesPath  string             `json:"uploaded_files_path"`
 	CreatedAt          time.Time          `json:"created_at"`

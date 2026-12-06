@@ -102,7 +102,7 @@ func GenerateReportMarkdown(p *models.Placement) string {
 	}
 
 	// Block D: Selection Rounds & Intelligence
-	if len(p.SelectionRounds) > 0 || p.OADate != "" || p.InterviewDate != "" {
+	if len(p.SelectionRounds) > 0 || p.OADate != "" || p.InterviewDate != "" || p.FollowUpDate != "" || p.ContactPerson != "" || p.ContactEmail != "" || p.RoundNotes != "" {
 		b.WriteString("## Block D: Selection Process & Rounds\n\n")
 		if p.OADate != "" {
 			b.WriteString(fmt.Sprintf("- 📝 **Online Assessment (OA):** %s\n", p.OADate))
@@ -110,12 +110,22 @@ func GenerateReportMarkdown(p *models.Placement) string {
 		if p.InterviewDate != "" {
 			b.WriteString(fmt.Sprintf("- 💼 **Interviews:** %s\n", p.InterviewDate))
 		}
+		if p.FollowUpDate != "" {
+			b.WriteString(fmt.Sprintf("- ⏰ **Follow-up Date:** %s\n", p.FollowUpDate))
+		}
+		if p.ContactPerson != "" || p.ContactEmail != "" {
+			b.WriteString(fmt.Sprintf("- 👤 **Contact:** %s %s\n", p.ContactPerson, p.ContactEmail))
+		}
 		if len(p.SelectionRounds) > 0 {
 			b.WriteString("\n**Hiring Stages:**\n")
 			for i, round := range p.SelectionRounds {
 				b.WriteString(fmt.Sprintf("%d. %s\n", i+1, round))
 			}
 			b.WriteString("\n")
+		}
+		if strings.TrimSpace(p.RoundNotes) != "" {
+			b.WriteString("**Round Notes:**\n")
+			b.WriteString(p.RoundNotes + "\n\n")
 		}
 	}
 
@@ -130,10 +140,16 @@ func GenerateReportMarkdown(p *models.Placement) string {
 
 	// Block F: Personal Notes
 	b.WriteString("## Notes & Application Journal\n\n")
+	if p.Source != "" {
+		b.WriteString(fmt.Sprintf("- **Source:** %s\n", p.Source))
+	}
+	if p.RejectionReason != "" {
+		b.WriteString(fmt.Sprintf("- **Rejection Reason:** %s\n", p.RejectionReason))
+	}
 	if strings.TrimSpace(p.Notes) != "" {
-		b.WriteString(p.Notes + "\n\n")
+		b.WriteString("\n" + p.Notes + "\n\n")
 	} else {
-		b.WriteString("_No personal notes recorded yet. Use `placement notes` or the web dashboard to add comments._\n\n")
+		b.WriteString("\n_No personal notes recorded yet. Use `placement notes` or the web dashboard to add comments._\n\n")
 	}
 
 	// Original Message Archive

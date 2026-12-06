@@ -72,6 +72,12 @@ func (d *DB) migrate() error {
 		raw_message TEXT DEFAULT '',
 		status TEXT NOT NULL DEFAULT 'Discovered',
 		notes TEXT DEFAULT '',
+		source TEXT DEFAULT '',
+		contact_person TEXT DEFAULT '',
+		contact_email TEXT DEFAULT '',
+		follow_up_date TEXT DEFAULT '',
+		rejection_reason TEXT DEFAULT '',
+		round_notes TEXT DEFAULT '',
 		report_path TEXT DEFAULT '',
 		uploaded_files_path TEXT DEFAULT '',
 		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
@@ -120,12 +126,20 @@ func (d *DB) migrate() error {
 		return err
 	}
 
-	// Existing databases predate uploaded_files_path; add it in place. SQLite
-	// reports a duplicate column error on the second startup, which is safe to
-	// ignore.
-	if _, err := d.Exec("ALTER TABLE placements ADD COLUMN uploaded_files_path TEXT DEFAULT ''"); err != nil &&
-		!strings.Contains(strings.ToLower(err.Error()), "duplicate column name") {
-		return err
+	// Existing databases predate newer columns; add them in place.
+	for _, col := range []string{
+		"uploaded_files_path TEXT DEFAULT ''",
+		"source TEXT DEFAULT ''",
+		"contact_person TEXT DEFAULT ''",
+		"contact_email TEXT DEFAULT ''",
+		"follow_up_date TEXT DEFAULT ''",
+		"rejection_reason TEXT DEFAULT ''",
+		"round_notes TEXT DEFAULT ''",
+	} {
+		if _, err := d.Exec("ALTER TABLE placements ADD COLUMN " + col); err != nil &&
+			!strings.Contains(strings.ToLower(err.Error()), "duplicate column name") {
+			return err
+		}
 	}
 
 	return nil

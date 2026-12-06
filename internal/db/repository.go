@@ -71,6 +71,9 @@ func (r *Repository) AddPlacement(p *models.Placement, source string) (*models.P
 	}
 	p.ReportPath = reportPath
 
+	if p.Source == "" {
+		p.Source = source
+	}
 	// 2. Insert into SQLite placements table
 	query := `
 	INSERT INTO placements (
@@ -79,8 +82,9 @@ func (r *Repository) AddPlacement(p *models.Placement, source string) (*models.P
 		min_cgpa, allowed_branches, graduation_year, match_score,
 		matching_skills, missing_skills, prep_insights, selection_rounds,
 		deadline, oa_date, interview_date, apply_url, raw_message,
-		status, notes, report_path, uploaded_files_path, created_at, updated_at
-	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		status, notes, source, contact_person, contact_email, follow_up_date, rejection_reason, round_notes,
+		report_path, uploaded_files_path, created_at, updated_at
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`
 	res, err := r.db.Exec(query,
 		p.ReportNumber, p.CompanyName, p.Role, p.JobType, p.Tier, p.Location,
@@ -89,7 +93,8 @@ func (r *Repository) AddPlacement(p *models.Placement, source string) (*models.P
 		StringSliceToJSON(p.MatchingSkills), StringSliceToJSON(p.MissingSkills),
 		StringSliceToJSON(p.PrepInsights), StringSliceToJSON(p.SelectionRounds),
 		p.Deadline, p.OADate, p.InterviewDate, p.ApplyURL, p.RawMessage,
-		string(p.Status), p.Notes, p.ReportPath, p.UploadedFilesPath, p.CreatedAt, p.UpdatedAt,
+		string(p.Status), p.Notes, p.Source, p.ContactPerson, p.ContactEmail, p.FollowUpDate, p.RejectionReason, p.RoundNotes,
+		p.ReportPath, p.UploadedFilesPath, p.CreatedAt, p.UpdatedAt,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("failed to insert placement in database: %w", err)
@@ -132,7 +137,8 @@ func (r *Repository) GetPlacement(id int64) (*models.Placement, error) {
 		min_cgpa, allowed_branches, graduation_year, match_score,
 		matching_skills, missing_skills, prep_insights, selection_rounds,
 		deadline, oa_date, interview_date, apply_url, raw_message,
-		status, notes, report_path, uploaded_files_path, created_at, updated_at
+		status, notes, source, contact_person, contact_email, follow_up_date, rejection_reason, round_notes,
+		report_path, uploaded_files_path, created_at, updated_at
 	FROM placements WHERE id = ?`
 
 	var p models.Placement
@@ -146,7 +152,8 @@ func (r *Repository) GetPlacement(id int64) (*models.Placement, error) {
 		&p.MinCGPA, &allowedBranches, &p.GraduationYear, &p.MatchScore,
 		&matchingSkills, &missingSkills, &prepInsights, &selectionRounds,
 		&p.Deadline, &p.OADate, &p.InterviewDate, &p.ApplyURL, &p.RawMessage,
-		&status, &p.Notes, &p.ReportPath, &p.UploadedFilesPath, &p.CreatedAt, &p.UpdatedAt,
+		&status, &p.Notes, &p.Source, &p.ContactPerson, &p.ContactEmail, &p.FollowUpDate, &p.RejectionReason, &p.RoundNotes,
+		&p.ReportPath, &p.UploadedFilesPath, &p.CreatedAt, &p.UpdatedAt,
 	)
 	if err != nil {
 		return nil, err
@@ -170,7 +177,8 @@ func (r *Repository) ListPlacements(statusFilter string, search string) ([]model
 		min_cgpa, allowed_branches, graduation_year, match_score,
 		matching_skills, missing_skills, prep_insights, selection_rounds,
 		deadline, oa_date, interview_date, apply_url, raw_message,
-		status, notes, report_path, uploaded_files_path, created_at, updated_at
+		status, notes, source, contact_person, contact_email, follow_up_date, rejection_reason, round_notes,
+		report_path, uploaded_files_path, created_at, updated_at
 	FROM placements WHERE 1=1`
 
 	var args []interface{}
@@ -205,7 +213,8 @@ func (r *Repository) ListPlacements(statusFilter string, search string) ([]model
 			&p.MinCGPA, &allowedBranches, &p.GraduationYear, &p.MatchScore,
 			&matchingSkills, &missingSkills, &prepInsights, &selectionRounds,
 			&p.Deadline, &p.OADate, &p.InterviewDate, &p.ApplyURL, &p.RawMessage,
-			&status, &p.Notes, &p.ReportPath, &p.UploadedFilesPath, &p.CreatedAt, &p.UpdatedAt,
+			&status, &p.Notes, &p.Source, &p.ContactPerson, &p.ContactEmail, &p.FollowUpDate, &p.RejectionReason, &p.RoundNotes,
+			&p.ReportPath, &p.UploadedFilesPath, &p.CreatedAt, &p.UpdatedAt,
 		)
 		if err != nil {
 			return nil, err
@@ -431,4 +440,20 @@ func (r *Repository) SyncCheck() error {
 		return fmt.Errorf("applications.md is out of sync with database; run: placement sync")
 	}
 	return nil
+}
+
+func (r *Repository) UpdatePlacementDetails(id int64, p *models.Placement) error {
+	now := time.Now()
+	_, err := r.db.Exec(`UPDATE placements SET company_name=?, role=?, job_type=?, tier=?, location=?, ctc=?, ctc_numeric=?, stipend=?, eligibility_verdict=?, min_cgpa=?, graduation_year=?, match_score=?, deadline=?, oa_date=?, interview_date=?, apply_url=?, status=?, notes=?, source=?, contact_person=?, contact_email=?, follow_up_date=?, rejection_reason=?, round_notes=?, updated_at=? WHERE id=?`,
+		p.CompanyName, p.Role, p.JobType, p.Tier, p.Location, p.CTC, p.CTCNumeric, p.Stipend, string(p.EligibilityVerdict), p.MinCGPA, p.GraduationYear, p.MatchScore, p.Deadline, p.OADate, p.InterviewDate, p.ApplyURL, string(p.Status), p.Notes, p.Source, p.ContactPerson, p.ContactEmail, p.FollowUpDate, p.RejectionReason, p.RoundNotes, now, id)
+	if err != nil {
+		return err
+	}
+	updated, err := r.GetPlacement(id)
+	if err != nil {
+		return err
+	}
+	reportsDir := filepath.Join(r.baseDir, "reports")
+	_, _ = WriteReportFile(updated, reportsDir)
+	return r.SyncAllToMarkdown()
 }

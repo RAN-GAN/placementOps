@@ -36,7 +36,14 @@ export interface Placement {
   raw_message: string;
   status: PlacementStatus;
   notes: string;
+  source?: string;
+  contact_person?: string;
+  contact_email?: string;
+  follow_up_date?: string;
+  rejection_reason?: string;
+  round_notes?: string;
   report_path: string;
+  uploaded_files_path?: string;
   created_at: string;
   updated_at: string;
 }

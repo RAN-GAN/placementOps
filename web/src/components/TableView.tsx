@@ -52,8 +52,18 @@ export const TableView: React.FC<TableViewProps> = ({ placements, onSelect, onSt
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('All');
   const [verdictFilter, setVerdictFilter] = useState('All');
+  const [dueFilter, setDueFilter] = useState('All');
   const [sortBy, setSortBy] = useState<SortField>('report_number');
   const [sortAsc, setSortAsc] = useState(false);
+
+  const parseDate = (s?: string) => {
+    if (!s) return null;
+    const d = new Date(s);
+    if (!isNaN(d.getTime())) return d;
+    const m = s.match(/(\d{4}-\d{2}-\d{2})/);
+    if (m) { const d2 = new Date(m[1]); if (!isNaN(d2.getTime())) return d2; }
+    return null;
+  };
 
   const filtered = placements
     .filter((p) => {
@@ -65,7 +75,16 @@ export const TableView: React.FC<TableViewProps> = ({ placements, onSelect, onSt
 
       const matchStatus = statusFilter === 'All' ? true : p.status === statusFilter;
       const matchVerdict = verdictFilter === 'All' ? true : p.eligibility_verdict === verdictFilter;
-      return matchSearch && matchStatus && matchVerdict;
+
+      let matchDue = true;
+      const deadline = parseDate(p.deadline);
+      const now = new Date();
+      const soon = new Date(now.getTime() + 7*24*60*60*1000);
+      const terminal = p.status === 'Offer' || p.status === 'Rejected';
+      if (dueFilter === 'Overdue') matchDue = !!deadline && deadline < now && !terminal;
+      if (dueFilter === 'Due soon') matchDue = !!deadline && deadline >= now && deadline <= soon && !terminal;
+      if (dueFilter === 'Needs action') matchDue = !terminal && (p.status === 'Discovered' || (!!deadline && deadline <= soon));
+      return matchSearch && matchStatus && matchVerdict && matchDue;
     })
     .sort((a, b) => {
       if (sortBy === 'company_name') {
@@ -123,6 +142,22 @@ export const TableView: React.FC<TableViewProps> = ({ placements, onSelect, onSt
         </div>
 
         <div className="flex-1" />
+
+        <label className="relative flex items-center gap-1 h-[26px] pl-2 pr-1.5 rounded-[6px] border border-hair text-[11.5px]">
+          <span className="text-ink-4">View</span>
+          <select
+            value={dueFilter}
+            onChange={(e) => setDueFilter(e.target.value)}
+            aria-label="Filter by due"
+            className="appearance-none bg-transparent pr-3.5 text-[11.5px] text-ink-2 outline-none cursor-pointer"
+          >
+            <option value="All" className="bg-panel text-ink">All</option>
+            <option value="Needs action" className="bg-panel text-ink">Needs action</option>
+            <option value="Due soon" className="bg-panel text-ink">Due soon (7d)</option>
+            <option value="Overdue" className="bg-panel text-ink">Overdue</option>
+          </select>
+          <span aria-hidden className="pointer-events-none absolute right-1.5 text-[9px] text-ink-3">▾</span>
+        </label>
 
         <label className="relative flex items-center gap-1 h-[26px] pl-2 pr-1.5 rounded-[6px] border border-hair text-[11.5px]">
           <span className="text-ink-4">Verdict</span>

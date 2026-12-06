@@ -165,3 +165,16 @@ func (r *Repository) DeleteAgentConversation(id string) error {
 	}
 	return nil
 }
+
+func (r *Repository) CreateAgentRun(conversationID, prompt string, attachments []models.UploadedFile) (int64, error) {
+	attJSON, _ := json.Marshal(attachments)
+	if len(attachments) == 0 { attJSON = []byte("[]") }
+	res, err := r.db.Exec(`INSERT INTO agent_runs (conversation_id, prompt, attachments, status) VALUES (?, ?, ?, 'running')`, conversationID, prompt, string(attJSON))
+	if err != nil { return 0, err }
+	return res.LastInsertId()
+}
+
+func (r *Repository) FinishAgentRun(id int64, status, errMsg, response, resultJSON string) error {
+	_, err := r.db.Exec(`UPDATE agent_runs SET status=?, error=?, response=?, result_json=?, finished_at=CURRENT_TIMESTAMP WHERE id=?`, status, errMsg, response, resultJSON, id)
+	return err
+}

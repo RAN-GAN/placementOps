@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/csv"
 	"embed"
 	"encoding/json"
@@ -14,6 +15,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"placement-tracker/internal/db"
@@ -28,6 +30,8 @@ type Server struct {
 	profilePath string
 	port        int
 	host        string
+	mu           sync.Mutex
+	agentCancels map[string]context.CancelFunc
 }
 
 func NewServer(repo *db.Repository, profilePath string, host string, port int) *Server {
@@ -42,6 +46,7 @@ func NewServer(repo *db.Repository, profilePath string, host string, port int) *
 		profilePath: profilePath,
 		host:        host,
 		port:        port,
+		agentCancels: map[string]context.CancelFunc{},
 	}
 }
 
@@ -60,6 +65,7 @@ func (s *Server) Start() error {
 	mux.HandleFunc("/api/agent/status", s.handleAgentStatus)
 	mux.HandleFunc("/api/agent/stream", s.handleAgentStream)
 	mux.HandleFunc("/api/agent/chat", s.handleAgentStream)
+	mux.HandleFunc("/api/agent/cancel", s.handleAgentCancel)
 	mux.HandleFunc("/api/agent/conversations", s.handleAgentConversations)
 	mux.HandleFunc("/api/agent/conversations/", s.handleAgentConversationByID)
 
@@ -372,7 +378,7 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 			baseName = "upload"
 		}
 		ext := strings.ToLower(filepath.Ext(baseName))
-		allowed := map[string]bool{".pdf":true,".doc":true,".docx":true,".txt":true,".md":true,".png":true,".jpg":true,".jpeg":true,".webp":true,".csv":true}
+		allowed := map[string]bool{".pdf": true, ".doc": true, ".docx": true, ".txt": true, ".md": true, ".png": true, ".jpg": true, ".jpeg": true, ".webp": true, ".csv": true}
 		if ext != "" && !allowed[ext] {
 			http.Error(w, "unsupported file type: "+ext, http.StatusBadRequest)
 			return
@@ -459,3 +465,17 @@ func isValidVerdict(v models.EligibilityVerdict) bool {
 		return false
 	}
 }
+
+func (s *Server) handleAgentCancel(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost { http.Error(w, "method not allowed", http.StatusMethodNotAllowed); return }
+	var body struct{ ConversationID string `json:"conversation_id"` }
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	id := strings.TrimSpace(body.ConversationID)
+	s.mu.Lock()
+	cancel := s.agentCancels[id]
+	s.mu.Unlock()
+	if cancel == nil { http.Error(w, "no active run for conversation", http.StatusNotFound); return }
+	cancel()
+	writeJSON(w, http.StatusOK, map[string]string{"status":"cancelling"})
+}
+

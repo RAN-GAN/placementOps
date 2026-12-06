@@ -180,6 +180,8 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, request, onClose
   const [isStreaming, setIsStreaming] = useState(false);
   const [status, setStatus] = useState<AgentStatus | null>(null);
   const [error, setError] = useState('');
+  const [payloadDraft, setPayloadDraft] = useState('');
+  const [payloadStatus, setPayloadStatus] = useState('');
   const [loadingHistory, setLoadingHistory] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [conversations, setConversations] = useState<AgentConversation[]>([]);
@@ -470,6 +472,36 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, request, onClose
     }
   };
 
+  const extractPayload = () => {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const m = messages[i] as any;
+      if (m.role !== 'assistant') continue;
+      const text = m.content || '';
+      const fence = text.match(/```json\s*([\s\S]*?)```/i) || text.match(/```\s*([\s\S]*?)```/i);
+      const raw = fence ? fence[1] : (text.match(/\{[\s\S]*"company_name"[\s\S]*\}/) || [])[0];
+      if (!raw) continue;
+      try {
+        const obj = JSON.parse(raw);
+        if (obj && obj.company_name && obj.role) return JSON.stringify(obj, null, 2);
+      } catch {}
+    }
+    return '';
+  };
+
+  const recordPayload = async () => {
+    setPayloadStatus('');
+    try {
+      const obj = JSON.parse(payloadDraft);
+      const res = await fetch('/api/placements', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(obj) });
+      if (!res.ok) throw new Error(await res.text());
+      const saved = await res.json();
+      setPayloadStatus(`Recorded #${saved.report_number ?? saved.id}: ${saved.company_name || obj.company_name}`);
+      onPipelineUpdate?.();
+    } catch (e: any) {
+      setPayloadStatus(`Error: ${e.message || String(e)}`);
+    }
+  };
+
   const submit = () => {
     if (isStreaming) return;
     if (!input.trim() && pending.length === 0) return;
@@ -742,6 +774,18 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, request, onClose
               })}
             </div>
           )}
+        </div>
+
+        <div className="mx-3 mb-2 rounded-control border border-hair bg-[#0a0a0c] p-2">
+          <div className="mb-1 flex items-center justify-between gap-2">
+            <span className="text-[10px] uppercase tracking-[0.06em] text-ink-4">Review & record payload</span>
+            <button type="button" onClick={() => { const p = extractPayload(); if (p) { setPayloadDraft(p); setPayloadStatus('Payload loaded. Review/edit then record.'); } else setPayloadStatus('No JSON placement payload found in assistant messages.'); }} className="text-[10px] text-ink-2 hover:text-white">Load from chat</button>
+          </div>
+          <textarea value={payloadDraft} onChange={(e)=>setPayloadDraft(e.target.value)} placeholder='Paste or load JSON payload (company_name, role, ...)' className="h-24 w-full rounded-md border border-hair bg-[#08080a] p-2 font-mono text-[10px] text-ink outline-none" />
+          <div className="mt-1 flex items-center gap-2">
+            <button type="button" onClick={recordPayload} disabled={!payloadDraft.trim()} className="rounded-md border border-white/25 bg-[#ededed] px-2 py-1 text-[10px] font-semibold text-black disabled:opacity-40">Record payload</button>
+            {payloadStatus && <span className="text-[10px] text-ink-2 break-words">{payloadStatus}</span>}
+          </div>
         </div>
 
         {error && (

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -156,6 +157,15 @@ func (s *Server) handleAgentStream(w http.ResponseWriter, r *http.Request) {
 	rootDir := filepath.Dir(s.profilePath)
 	title := conversationTitle(req.Prompt)
 
+	// P3.2: timeout + cancel support
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
+	defer cancel()
+	runKey := strings.TrimSpace(req.ConversationID)
+	if runKey == "" { runKey = fmt.Sprintf("pending-%d", time.Now().UnixNano()) }
+	s.mu.Lock(); s.agentCancels[runKey] = cancel; s.mu.Unlock()
+	defer func() { s.mu.Lock(); delete(s.agentCancels, runKey); s.mu.Unlock() }()
+	var runID int64
+
 	conversationID := strings.TrimSpace(req.ConversationID)
 	started := false
 
@@ -180,6 +190,11 @@ func (s *Server) handleAgentStream(w http.ResponseWriter, r *http.Request) {
 		}
 		conversationID = id
 		started = true
+		// update cancel key to real conversation id
+		s.mu.Lock(); if c, ok := s.agentCancels[runKey]; ok { delete(s.agentCancels, runKey); s.agentCancels[conversationID]=c; runKey=conversationID }; s.mu.Unlock()
+		if runID == 0 {
+			runID, _ = s.repo.CreateAgentRun(conversationID, req.Prompt, attachments)
+		}
 		sse.Send("conversation", map[string]any{
 			"id":         conversation.ID,
 			"title":      conversation.Title,
@@ -235,7 +250,7 @@ func (s *Server) handleAgentStream(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	result, runErr := agent.Run(r.Context(), agent.Options{
+	result, runErr := agent.Run(ctx, agent.Options{
 		Prompt:         req.Prompt,
 		ConversationID: req.ConversationID,
 		Cwd:            rootDir,
@@ -371,6 +386,11 @@ func (s *Server) handleAgentStream(w http.ResponseWriter, r *http.Request) {
 		done["duration_seconds"] = result.DurationSeconds
 		done["num_turns"] = result.NumTurns
 		done["usage"] = result.Usage
+	}
+	// P3.2: persist run metadata
+	if runID > 0 {
+		resultJSON, _ := json.Marshal(done)
+		_ = s.repo.FinishAgentRun(runID, status, errMessage, finalText, string(resultJSON))
 	}
 	sse.Send("done", done)
 }

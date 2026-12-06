@@ -121,6 +121,20 @@ func (d *DB) migrate() error {
 
 	CREATE INDEX IF NOT EXISTS idx_agent_messages_conversation ON agent_messages(conversation_id);
 	CREATE INDEX IF NOT EXISTS idx_agent_conversations_updated ON agent_conversations(updated_at);
+
+	CREATE TABLE IF NOT EXISTS agent_runs (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		conversation_id TEXT NOT NULL DEFAULT '',
+		prompt TEXT NOT NULL DEFAULT '',
+		attachments TEXT NOT NULL DEFAULT '[]',
+		status TEXT NOT NULL DEFAULT 'running',
+		error TEXT NOT NULL DEFAULT '',
+		response TEXT NOT NULL DEFAULT '',
+		result_json TEXT NOT NULL DEFAULT '',
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+		finished_at DATETIME
+	);
+	CREATE INDEX IF NOT EXISTS idx_agent_runs_conversation ON agent_runs(conversation_id);
 	`
 	if _, err := d.Exec(schema); err != nil {
 		return err

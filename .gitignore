@@ -23,6 +23,7 @@ web/dist/
 
 
 # Local personal data (keep your real data out of git)
+cv.md
 profile.json
 profile.json.bak
 profile.json.tmp

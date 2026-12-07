@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Placement, PlacementMetrics, CandidateProfile, PlacementStatus, UploadedFile,
+  Placement, PlacementMetrics, CandidateProfile, PlacementStatus, UploadedFile, OnboardingStatus,
 } from './types';
 import { KanbanBoard } from './components/KanbanBoard';
 import { TableView } from './components/TableView';
@@ -8,19 +8,22 @@ import { AnalyticsView } from './components/AnalyticsView';
 import { PlacementDetail } from './components/PlacementDetail';
 import { AddPlacementModal } from './components/AddPlacementModal';
 import { ProfileEditor } from './components/ProfileEditor';
+import { OnboardingView } from './components/OnboardingView';
 import { AgentDrawer, AgentRequest } from './components/AgentDrawer';
 import { ToastProvider, useToast } from './ui/Toast';
 import { ConfirmDialog } from './ui/ConfirmDialog';
 import { useHashRoute, applyFilters, ViewId } from './lib/useFilters';
+import { fetchOnboardingStatus } from './lib/api';
 import {
   Kanban, Table2, BarChart3, Plus, RefreshCw, Sparkles,
-  Target, Search, X, Command, Pencil,
+  Target, Search, X, Command, Pencil, Compass,
 } from 'lucide-react';
 
 const NAV: { id: ViewId; label: string; Icon: typeof Kanban }[] = [
   { id: 'pipeline', label: 'Pipeline', Icon: Kanban },
   { id: 'table', label: 'Table', Icon: Table2 },
   { id: 'insights', label: 'Insights', Icon: BarChart3 },
+  { id: 'onboarding', label: 'Setup', Icon: Compass },
 ];
 
 function AppInner() {
@@ -33,6 +36,7 @@ function AppInner() {
     interview_count: 0, offer_count: 0, rejected_count: 0, avg_ctc: 0, max_ctc: 0, top_skills: [],
   });
   const [profile, setProfile] = useState<CandidateProfile | null>(null);
+  const [onboardingStatus, setOnboardingStatus] = useState<OnboardingStatus | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [agentRequest, setAgentRequest] = useState<AgentRequest | null>(null);
@@ -41,6 +45,7 @@ function AppInner() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteQ, setPaletteQ] = useState('');
   const [profileOpen, setProfileOpen] = useState(false);
+  const didAutoRouteRef = useRef(false);
 
   const filtered = useMemo(() => applyFilters(placements, route.filters), [placements, route.filters]);
   const selectedPlacement = useMemo(() => {
@@ -51,11 +56,12 @@ function AppInner() {
   const fetchData = useCallback(async (quiet = false) => {
     if (!quiet) setIsLoading(true);
     try {
-      const [placementsRes, metricsRes, profileRes, healthRes] = await Promise.all([
+      const [placementsRes, metricsRes, profileRes, healthRes, onboardingRes] = await Promise.all([
         fetch('/api/placements'),
         fetch('/api/metrics'),
         fetch('/api/profile'),
         fetch('/api/health').catch(() => null),
+        fetchOnboardingStatus().catch(() => null),
       ]);
 
       if (placementsRes.ok) setPlacements((await placementsRes.json()) || []);
@@ -63,6 +69,17 @@ function AppInner() {
       if (profileRes.ok) {
         const data = await profileRes.json();
         if (data && data.education) setProfile(data);
+        else setProfile(null);
+      }
+      if (onboardingRes) {
+        setOnboardingStatus(onboardingRes);
+        if (!didAutoRouteRef.current) {
+          didAutoRouteRef.current = true;
+          const needsSetup = !onboardingRes.profile_exists || !onboardingRes.profile_complete;
+          if (needsSetup) {
+            route.navigate('onboarding', undefined, { replace: true });
+          }
+        }
       }
       if (healthRes && healthRes.ok) {
         const h = await healthRes.json();
@@ -181,6 +198,7 @@ function AppInner() {
     }
     const saved = (await res.json()) as CandidateProfile;
     setProfile(saved);
+    setOnboardingStatus((prev) => (prev ? { ...prev, profile_exists: true, profile_complete: true } : prev));
     push('Profile saved to profile.json.', 'success');
   };
 
@@ -211,7 +229,8 @@ function AppInner() {
       { id: 'a-table', label: 'Go to Table', run: () => route.navigate('table') },
       { id: 'a-insights', label: 'Go to Insights', run: () => route.navigate('insights') },
       { id: 'a-add', label: 'Add a drive', run: () => route.openAdd() },
-      { id: 'a-profile', label: 'Edit profile', run: () => setProfileOpen(true) },
+      { id: 'a-onboarding', label: 'Run onboarding / Import resume', run: () => route.navigate('onboarding') },
+      { id: 'a-profile', label: 'Edit profile', run: () => (profile ? setProfileOpen(true) : route.navigate('onboarding')) },
       { id: 'a-agy', label: 'Ask agy', run: () => setAssistantOpen(true) },
     ];
     const drives = placements.map((p) => ({ id: `d-${p.id}`, label: `${p.company_name} — ${p.role}`, run: () => route.openDrive(p.id) }));
@@ -220,6 +239,23 @@ function AppInner() {
   }, [paletteQ, placements, route]);
 
   const activeLabel = NAV.find((n) => n.id === route.view)?.label || 'Pipeline';
+
+  const needsSetup = Boolean(onboardingStatus && (!onboardingStatus.profile_exists || !onboardingStatus.profile_complete));
+
+  if (route.view === 'onboarding' || needsSetup) {
+    return (
+      <OnboardingView
+        existingProfile={profile}
+        onboardingStatus={onboardingStatus}
+        onSaveProfile={handleSaveProfile}
+        onComplete={() => {
+          void fetchData(true);
+          route.navigate('pipeline');
+        }}
+        onBack={!needsSetup && profile ? () => route.navigate('pipeline') : undefined}
+      />
+    );
+  }
 
   return (
     <div className="h-[100dvh] w-screen bg-canvas text-ink flex overflow-hidden">
@@ -251,7 +287,7 @@ function AppInner() {
         </nav>
 
         <div className="mt-auto p-3 border-t border-hair space-y-2">
-          {profile && (
+          {profile ? (
             <button
               type="button"
               onClick={() => setProfileOpen(true)}
@@ -265,6 +301,17 @@ function AppInner() {
               </div>
               <div className="mt-0.5 font-mono text-[10px] text-ink-3 truncate">
                 {profile.education.branch_code || 'CSE'} · {profile.education.cgpa.toFixed(2)} CGPA · {profile.education.graduation_year}
+              </div>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => route.navigate('onboarding')}
+              className="w-full rounded-card border border-[#4a3512] bg-[#1a1306] px-2.5 py-2 text-left transition-colors hover:border-warn"
+            >
+              <div className="text-[12px] font-medium text-ink">Complete setup</div>
+              <div className="mt-0.5 font-mono text-[10px] text-warn truncate">
+                Create profile.json →
               </div>
             </button>
           )}
@@ -339,7 +386,12 @@ function AppInner() {
               onSelect={(p) => route.openDrive(p.id)} onStatusChange={handleStatusChange} onDelete={handleDelete} />
           )}
           {route.view === 'insights' && (
-            <AnalyticsView metrics={metrics} profile={profile} placements={placements} onEditProfile={() => setProfileOpen(true)} />
+            <AnalyticsView
+              metrics={metrics}
+              profile={profile}
+              placements={placements}
+              onEditProfile={() => (profile ? setProfileOpen(true) : route.navigate('onboarding'))}
+            />
           )}
         </main>
 
@@ -401,7 +453,12 @@ function AppInner() {
         onPipelineRefresh={() => { fetchData(true); push('Tracker updated by agy.', 'success'); }} />
 
       {profileOpen && profile && (
-        <ProfileEditor profile={profile} onClose={() => setProfileOpen(false)} onSave={handleSaveProfile} />
+        <ProfileEditor
+          profile={profile}
+          onClose={() => setProfileOpen(false)}
+          onSave={handleSaveProfile}
+          onOpenOnboarding={() => route.navigate('onboarding')}
+        />
       )}
 
       {route.modal === 'add' && (

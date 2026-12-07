@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"mime/multipart"
 	"net/http"
 	"os"
 	"path"
@@ -76,6 +77,9 @@ func (s *Server) Start() error {
 	mux.HandleFunc("/api/placements/", s.handlePlacementByID)
 	mux.HandleFunc("/api/metrics", s.handleMetrics)
 	mux.HandleFunc("/api/profile", s.handleProfile)
+	mux.HandleFunc("/api/profile/resume", s.handleProfileResume)
+	mux.HandleFunc("/api/onboarding/status", s.handleOnboardingStatus)
+	mux.HandleFunc("/api/onboarding/parse-resume", s.handleOnboardingParseResume)
 	mux.HandleFunc("/api/reports/", s.handleReportContent)
 	mux.HandleFunc("/api/upload", s.handleUpload)
 	mux.HandleFunc("/api/export/json", s.handleExportJSON)
@@ -427,24 +431,29 @@ func (s *Server) writeProfile(w http.ResponseWriter, r *http.Request) {
 	pretty.WriteByte('\n')
 
 	// Keep one generation of backups next to the live file.
-	if existing, err := os.ReadFile(s.profilePath); err == nil {
-		_ = os.WriteFile(s.profilePath+".bak", existing, 0644)
-	}
-
-	tmpPath := s.profilePath + ".tmp"
-	if err := os.WriteFile(tmpPath, pretty.Bytes(), 0644); err != nil {
-		http.Error(w, "could not write profile: "+err.Error(), http.StatusInternalServerError)
-		return
-	}
-	if err := os.Rename(tmpPath, s.profilePath); err != nil {
-		_ = os.Remove(tmpPath)
-		http.Error(w, "could not save profile: "+err.Error(), http.StatusInternalServerError)
+	if err := writeProfileBytes(s.profilePath, pretty.Bytes()); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(pretty.Bytes())
+}
+
+func writeProfileBytes(profilePath string, pretty []byte) error {
+	if existing, err := os.ReadFile(profilePath); err == nil {
+		_ = os.WriteFile(profilePath+".bak", existing, 0644)
+	}
+	tmpPath := profilePath + ".tmp"
+	if err := os.WriteFile(tmpPath, pretty, 0644); err != nil {
+		return fmt.Errorf("could not write profile: %w", err)
+	}
+	if err := os.Rename(tmpPath, profilePath); err != nil {
+		_ = os.Remove(tmpPath)
+		return fmt.Errorf("could not save profile: %w", err)
+	}
+	return nil
 }
 
 func validateProfilePayload(obj map[string]json.RawMessage) string {
@@ -469,15 +478,23 @@ func validateProfilePayload(obj map[string]json.RawMessage) string {
 	}
 
 	var education struct {
-		CGPA           float64 `json:"cgpa"`
-		GraduationYear int     `json:"graduation_year"`
-		ActiveBacklogs *int    `json:"active_backlogs"`
+		CGPA              float64 `json:"cgpa"`
+		TenthPercentage   float64 `json:"tenth_percentage"`
+		TwelfthPercentage float64 `json:"twelfth_percentage"`
+		GraduationYear    int     `json:"graduation_year"`
+		ActiveBacklogs    *int    `json:"active_backlogs"`
 	}
 	if err := json.Unmarshal(obj["education"], &education); err != nil {
 		return "profile.education has invalid values: " + err.Error()
 	}
 	if education.CGPA < 0 || education.CGPA > 10 {
 		return "profile.education.cgpa must be between 0 and 10"
+	}
+	if education.TenthPercentage < 0 || education.TenthPercentage > 100 {
+		return "profile.education.tenth_percentage must be between 0 and 100"
+	}
+	if education.TwelfthPercentage < 0 || education.TwelfthPercentage > 100 {
+		return "profile.education.twelfth_percentage must be between 0 and 100"
 	}
 	if education.GraduationYear < 1950 || education.GraduationYear > 2100 {
 		return "profile.education.graduation_year must be a four-digit year"
@@ -538,64 +555,74 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 
 	rootDir := filepath.Dir(s.profilePath)
 	uploadDir := filepath.Join(rootDir, "data", "uploads")
-	if err := os.MkdirAll(uploadDir, 0755); err != nil {
-		http.Error(w, "failed to prepare upload directory: "+err.Error(), http.StatusInternalServerError)
-		return
-	}
+	allowed := map[string]bool{".pdf": true, ".doc": true, ".docx": true, ".txt": true, ".md": true, ".png": true, ".jpg": true, ".jpeg": true, ".webp": true, ".csv": true}
 
 	var uploaded []models.UploadedFile
 	for _, fh := range files {
-		src, err := fh.Open()
+		saved, statusCode, err := saveMultipartFile(uploadDir, filepath.Join("data", "uploads"), fh, allowed)
 		if err != nil {
-			http.Error(w, "failed to open uploaded file: "+err.Error(), http.StatusInternalServerError)
+			http.Error(w, err.Error(), statusCode)
 			return
 		}
-
-		baseName := strings.TrimSpace(filepath.Base(fh.Filename))
-		baseName = strings.ReplaceAll(baseName, " ", "_")
-		if baseName == "" || baseName == "." || baseName == string(filepath.Separator) {
-			baseName = "upload"
-		}
-		ext := strings.ToLower(filepath.Ext(baseName))
-		allowed := map[string]bool{".pdf": true, ".doc": true, ".docx": true, ".txt": true, ".md": true, ".png": true, ".jpg": true, ".jpeg": true, ".webp": true, ".csv": true}
-		if ext != "" && !allowed[ext] {
-			http.Error(w, "unsupported file type: "+ext, http.StatusBadRequest)
-			return
-		}
-		safeName := fmt.Sprintf("%d_%s", time.Now().UnixNano(), baseName)
-		destPath := filepath.Join(uploadDir, safeName)
-		for suffix := 1; ; suffix++ {
-			if _, statErr := os.Stat(destPath); os.IsNotExist(statErr) {
-				break
-			}
-			safeName = fmt.Sprintf("%d_%d_%s", time.Now().UnixNano(), suffix, baseName)
-			destPath = filepath.Join(uploadDir, safeName)
-		}
-
-		dst, err := os.Create(destPath)
-		if err != nil {
-			_ = src.Close()
-			http.Error(w, "failed to create destination file: "+err.Error(), http.StatusInternalServerError)
-			return
-		}
-
-		written, err := io.Copy(dst, src)
-		_ = dst.Close()
-		_ = src.Close()
-		if err != nil {
-			http.Error(w, "failed to save uploaded file: "+err.Error(), http.StatusInternalServerError)
-			return
-		}
-
-		uploaded = append(uploaded, models.UploadedFile{
-			Name: fh.Filename,
-			Path: filepath.ToSlash(filepath.Join("data", "uploads", safeName)),
-			Size: written,
-			Type: fh.Header.Get("Content-Type"),
-		})
+		uploaded = append(uploaded, saved)
 	}
 
 	writeJSON(w, http.StatusOK, uploaded)
+}
+
+func saveMultipartFile(destDir, relDir string, fh *multipart.FileHeader, allowed map[string]bool) (models.UploadedFile, int, error) {
+	if err := os.MkdirAll(destDir, 0755); err != nil {
+		return models.UploadedFile{}, http.StatusInternalServerError, fmt.Errorf("failed to prepare upload directory: %w", err)
+	}
+
+	baseName := strings.TrimSpace(filepath.Base(fh.Filename))
+	baseName = strings.ReplaceAll(baseName, " ", "_")
+	if baseName == "" || baseName == "." || baseName == string(filepath.Separator) {
+		baseName = "upload"
+	}
+	ext := strings.ToLower(filepath.Ext(baseName))
+	if len(allowed) > 0 && ext != "" && !allowed[ext] {
+		return models.UploadedFile{}, http.StatusBadRequest, fmt.Errorf("unsupported file type: %s", ext)
+	}
+
+	src, err := fh.Open()
+	if err != nil {
+		return models.UploadedFile{}, http.StatusInternalServerError, fmt.Errorf("failed to open uploaded file: %w", err)
+	}
+	defer src.Close()
+
+	safeName := fmt.Sprintf("%d_%s", time.Now().UnixNano(), baseName)
+	destPath := filepath.Join(destDir, safeName)
+	for suffix := 1; ; suffix++ {
+		if _, statErr := os.Stat(destPath); os.IsNotExist(statErr) {
+			break
+		}
+		safeName = fmt.Sprintf("%d_%d_%s", time.Now().UnixNano(), suffix, baseName)
+		destPath = filepath.Join(destDir, safeName)
+	}
+
+	dst, err := os.Create(destPath)
+	if err != nil {
+		return models.UploadedFile{}, http.StatusInternalServerError, fmt.Errorf("failed to create destination file: %w", err)
+	}
+
+	written, copyErr := io.Copy(dst, src)
+	closeErr := dst.Close()
+	if copyErr != nil {
+		_ = os.Remove(destPath)
+		return models.UploadedFile{}, http.StatusInternalServerError, fmt.Errorf("failed to save uploaded file: %w", copyErr)
+	}
+	if closeErr != nil {
+		_ = os.Remove(destPath)
+		return models.UploadedFile{}, http.StatusInternalServerError, fmt.Errorf("failed to finalize uploaded file: %w", closeErr)
+	}
+
+	return models.UploadedFile{
+		Name: fh.Filename,
+		Path: filepath.ToSlash(filepath.Join(relDir, safeName)),
+		Size: written,
+		Type: fh.Header.Get("Content-Type"),
+	}, http.StatusOK, nil
 }
 func writeJSON(w http.ResponseWriter, status int, data interface{}) {
 	w.Header().Set("Content-Type", "application/json")

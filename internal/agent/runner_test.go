@@ -149,3 +149,19 @@ func TestBuildPromptIncludesAttachments(t *testing.T) {
 		t.Fatalf("expected attachment size in prompt: %s", prompt)
 	}
 }
+
+func TestBuildPromptWithCustomSystemPreamble(t *testing.T) {
+	prompt := BuildPromptWithSystem("Parse resume only.", "Extract JSON", []models.UploadedFile{
+		{Name: "resume.pdf", Path: "data/uploads/resumes/resume.pdf", Size: 100},
+	})
+
+	if !strings.HasPrefix(prompt, "Parse resume only.") {
+		t.Fatalf("expected custom system preamble, got: %s", prompt)
+	}
+	if strings.Contains(prompt, "record_payload") {
+		t.Fatalf("custom preamble should not include placement-notice preamble: %s", prompt)
+	}
+	if !strings.Contains(prompt, "data/uploads/resumes/resume.pdf") {
+		t.Fatalf("expected attachment path in prompt: %s", prompt)
+	}
+}

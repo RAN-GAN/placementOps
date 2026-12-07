@@ -41,14 +41,45 @@ type ProjectProfile struct {
 	Description string   `json:"description"`
 }
 
+type ExperienceProfile struct {
+	Role        string `json:"role"`
+	Company     string `json:"company"`
+	Duration    string `json:"duration"`
+	Description string `json:"description"`
+}
+
+type CodingProfiles struct {
+	LeetCode   string `json:"leetcode,omitempty"`
+	Codeforces string `json:"codeforces,omitempty"`
+	HackerRank string `json:"hackerrank,omitempty"`
+	CodeChef   string `json:"codechef,omitempty"`
+}
+
+type ResumeMeta struct {
+	Name       string `json:"name"`
+	Path       string `json:"path"`
+	Size       int64  `json:"size"`
+	Type       string `json:"type"`
+	UploadedAt string `json:"uploaded_at"`
+}
+
 type CandidateProfile struct {
-	Name        string             `json:"name"`
-	Email       string             `json:"email"`
-	Phone       string             `json:"phone"`
-	Education   EducationProfile   `json:"education"`
-	Preferences PreferencesProfile `json:"preferences"`
-	Skills      SkillsProfile      `json:"skills"`
-	Projects    []ProjectProfile   `json:"projects"`
+	Name                string              `json:"name"`
+	Email               string              `json:"email"`
+	Phone               string              `json:"phone"`
+	Location            string              `json:"location,omitempty"`
+	LinkedIn            string              `json:"linkedin,omitempty"`
+	GitHub              string              `json:"github,omitempty"`
+	Portfolio           string              `json:"portfolio,omitempty"`
+	CodingProfiles      *CodingProfiles     `json:"coding_profiles,omitempty"`
+	Education           EducationProfile    `json:"education"`
+	Preferences         PreferencesProfile  `json:"preferences"`
+	Skills              SkillsProfile       `json:"skills"`
+	Projects            []ProjectProfile    `json:"projects"`
+	Experience          []ExperienceProfile `json:"experience,omitempty"`
+	Certifications      []string            `json:"certifications,omitempty"`
+	Resume              *ResumeMeta         `json:"resume,omitempty"`
+	OnboardingCompleted bool                `json:"onboarding_completed,omitempty"`
 }
 
 // LoadProfile reads and unmarshals profile.json

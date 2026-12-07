@@ -62,6 +62,7 @@ type Event struct {
 // Options controls a single agy turn.
 type Options struct {
 	Prompt         string
+	SystemPreamble string
 	ConversationID string
 	Cwd            string
 	Attachments    []models.UploadedFile
@@ -112,8 +113,18 @@ func Available() bool {
 // BuildPrompt wraps the user's message with repository context and attachment
 // references.
 func BuildPrompt(prompt string, attachments []models.UploadedFile) string {
+	return BuildPromptWithSystem(systemPreamble, prompt, attachments)
+}
+
+// BuildPromptWithSystem wraps the user's message with a custom system preamble
+// (falling back to the default placement copilot preamble when empty) and
+// attachment references.
+func BuildPromptWithSystem(preamble, prompt string, attachments []models.UploadedFile) string {
+	if strings.TrimSpace(preamble) == "" {
+		preamble = systemPreamble
+	}
 	var b strings.Builder
-	b.WriteString(systemPreamble)
+	b.WriteString(strings.TrimSpace(preamble))
 	b.WriteString("\n\n---\n\n")
 	b.WriteString(strings.TrimSpace(prompt))
 
@@ -277,7 +288,7 @@ func buildArgs(opts Options, cwd string) []string {
 		}
 	}
 
-	return append(args, "--print", BuildPrompt(opts.Prompt, opts.Attachments))
+	return append(args, "--print", BuildPromptWithSystem(opts.SystemPreamble, opts.Prompt, opts.Attachments))
 }
 
 type streamParser struct {

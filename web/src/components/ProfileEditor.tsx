@@ -1,18 +1,36 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { AlertCircle, Braces, Code2, Loader2, Pencil, Plus, Trash2, X } from 'lucide-react';
+import {
+  AlertCircle, Braces, Code2, Download, FileText, Loader2, Pencil, Plus, Sparkles, Trash2, X,
+} from 'lucide-react';
 import { CandidateProfile } from '../types';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
+import {
+  KNOWN_TOP_LEVEL,
+  SKILL_LABELS,
+  asObjectList,
+  asString,
+  asStringList,
+  clone,
+  prettyKey,
+  validateProfile,
+  withPath,
+} from '../lib/profile';
+import {
+  ChipList,
+  NumberField,
+  PROFILE_ADD_BTN_CLASS,
+  PROFILE_SECTION_CLASS,
+  TextArea,
+  TextField,
+} from './profile/ProfileFormFields';
+import { formatBytes } from '../lib/format';
 
 interface Props {
   profile: CandidateProfile;
   onClose: () => void;
   onSave: (profile: CandidateProfile) => Promise<void>;
+  onOpenOnboarding?: () => void;
 }
-
-const FIELD = 'w-full h-9 px-2.5 rounded-control border border-hair bg-[#08080a] text-[12px] text-ink placeholder:text-ink-4 outline-none transition-colors focus:border-hair-strong focus:bg-[#0b0b0d]';
-const LABEL = 'block text-[11px] text-ink-3 mb-1';
-const SECTION = 'text-[10px] uppercase tracking-[0.08em] text-ink-4';
-const ADD_BTN = 'inline-flex h-8 items-center gap-1.5 rounded-control border border-hair px-2.5 text-[11px] text-ink-2 hover:border-hair-strong hover:text-white';
 
 type Tab = 'basics' | 'education' | 'preferences' | 'skills' | 'projects' | 'experience' | 'extras' | 'json';
 
@@ -27,193 +45,7 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'json', label: 'JSON' },
 ];
 
-const KNOWN_TOP_LEVEL = new Set([
-  'name', 'email', 'phone', 'location', 'linkedin', 'github',
-  'education', 'preferences', 'skills', 'projects', 'experience', 'certifications',
-]);
-
-const SKILL_LABELS: Record<string, string> = {
-  languages: 'Languages',
-  frontend: 'Frontend',
-  backend: 'Backend',
-  databases: 'Databases',
-  tools_and_devops: 'Tools & DevOps',
-  systems_networking: 'Systems & Networking',
-  security: 'Security',
-  core_cs: 'Core CS',
-};
-
-const clone = <T,>(value: T): T => JSON.parse(JSON.stringify(value));
-
-function withPath(obj: any, path: (string | number)[], value: unknown): any {
-  const next = clone(obj ?? {});
-  let cur: any = next;
-  for (let i = 0; i < path.length - 1; i += 1) {
-    const key = path[i];
-    if (cur[key] == null || typeof cur[key] !== 'object') {
-      cur[key] = typeof path[i + 1] === 'number' ? [] : {};
-    }
-    cur = cur[key];
-  }
-  cur[path[path.length - 1]] = value;
-  return next;
-}
-
-const asString = (value: unknown): string => (
-  typeof value === 'string' ? value : value == null ? '' : String(value)
-);
-
-const asNumber = (value: unknown): number | '' => (
-  typeof value === 'number' && Number.isFinite(value) ? value : value === '' || value == null ? '' : (Number.isFinite(Number(value)) ? Number(value) : '')
-);
-
-const asStringList = (value: unknown): string[] => (
-  Array.isArray(value) ? value.map(asString) : []
-);
-
-const asObjectList = (value: unknown): Record<string, unknown>[] => (
-  Array.isArray(value) ? value.filter((entry) => entry && typeof entry === 'object' && !Array.isArray(entry)) as Record<string, unknown>[] : []
-);
-
-const prettyKey = (key: string) => key.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
-
-const TextField: React.FC<{
-  label: string;
-  value: unknown;
-  onChange: (value: string) => void;
-  placeholder?: string;
-  mono?: boolean;
-  type?: string;
-  span2?: boolean;
-}> = ({ label, value, onChange, placeholder, mono, type, span2 }) => (
-  <div className={span2 ? 'sm:col-span-2' : ''}>
-    <label className={LABEL}>{label}</label>
-    <input
-      type={type || 'text'}
-      value={asString(value)}
-      onChange={(e) => onChange(e.target.value)}
-      placeholder={placeholder}
-      className={`${FIELD}${mono ? ' font-mono' : ''}`}
-    />
-  </div>
-);
-
-const NumberField: React.FC<{
-  label: string;
-  value: unknown;
-  onChange: (value: number) => void;
-  placeholder?: string;
-}> = ({ label, value, onChange, placeholder }) => {
-  const [text, setText] = useState(() => {
-    const initial = asNumber(value);
-    return initial === '' ? '' : String(initial);
-  });
-
-  return (
-    <div>
-      <label className={LABEL}>{label}</label>
-      <input
-        type="text"
-        inputMode="decimal"
-        value={text}
-        placeholder={placeholder}
-        onChange={(e) => {
-          const next = e.target.value;
-          setText(next);
-          const parsed = parseFloat(next);
-          onChange(Number.isFinite(parsed) ? parsed : 0);
-        }}
-        className={`${FIELD} font-mono`}
-      />
-    </div>
-  );
-};
-
-const TextArea: React.FC<{
-  label?: string;
-  value: unknown;
-  onChange: (value: string) => void;
-  placeholder?: string;
-  rows?: number;
-  mono?: boolean;
-}> = ({ label, value, onChange, placeholder, rows = 3, mono }) => (
-  <div>
-    {label && <label className={LABEL}>{label}</label>}
-    <textarea
-      rows={rows}
-      value={asString(value)}
-      onChange={(e) => onChange(e.target.value)}
-      placeholder={placeholder}
-      className={`w-full resize-y rounded-control border border-hair bg-[#08080a] p-2.5 text-[12px] leading-relaxed text-ink placeholder:text-ink-4 outline-none transition-colors focus:border-hair-strong focus:bg-[#0b0b0d]${mono ? ' font-mono' : ''}`}
-    />
-  </div>
-);
-
-const ChipList: React.FC<{
-  label: string;
-  items: string[];
-  onChange: (items: string[]) => void;
-  placeholder?: string;
-}> = ({ label, items, onChange, placeholder }) => {
-  const [text, setText] = useState('');
-
-  const commit = () => {
-    const parts = text.split(',').map((part) => part.trim()).filter(Boolean);
-    if (parts.length === 0) return;
-    const next = [...items];
-    for (const part of parts) if (!next.includes(part)) next.push(part);
-    onChange(next);
-    setText('');
-  };
-
-  return (
-    <div>
-      <label className={LABEL}>{label}</label>
-      <div className="flex flex-wrap items-center gap-1.5 rounded-control border border-hair bg-[#08080a] p-2 transition-colors focus-within:border-hair-strong">
-        {items.map((item, index) => (
-          <span key={`${item}-${index}`} className="inline-flex max-w-full items-center gap-1 rounded-full border border-hair bg-[#121214] py-1 pl-2.5 pr-1.5 text-[11px] text-ink-2">
-            <span className="truncate">{item}</span>
-            <button
-              type="button"
-              aria-label={`Remove ${item}`}
-              onClick={() => onChange(items.filter((_, i) => i !== index))}
-              className="grid h-4 w-4 place-items-center rounded-full text-ink-4 hover:bg-[#242428] hover:text-white"
-            >
-              <X className="h-2.5 w-2.5" />
-            </button>
-          </span>
-        ))}
-        <input
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); commit(); }
-            if (e.key === 'Backspace' && !text && items.length > 0) onChange(items.slice(0, -1));
-          }}
-          onBlur={() => { if (text.trim()) commit(); }}
-          placeholder={items.length === 0 ? placeholder || 'Type and press Enter' : 'Add more…'}
-          className="h-6 min-w-[120px] flex-1 bg-transparent px-1 text-[12px] text-ink placeholder:text-ink-4 outline-none"
-        />
-      </div>
-    </div>
-  );
-};
-
-function validateProfile(payload: any): string {
-  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return 'Profile must be a JSON object.';
-  if (!asString(payload.name).trim()) return 'Name is required.';
-  const email = asString(payload.email).trim();
-  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return 'Email address looks invalid.';
-  if (!payload.education || typeof payload.education !== 'object') return 'Education section is required.';
-  if (!payload.skills || typeof payload.skills !== 'object') return 'Skills section is required.';
-  const cgpa = asNumber(payload.education.cgpa);
-  if (cgpa !== '' && (cgpa < 0 || cgpa > 10)) return 'CGPA must be between 0 and 10.';
-  const year = asNumber(payload.education.graduation_year);
-  if (year === '' || !Number.isInteger(year) || year < 1950 || year > 2100) return 'Graduation year must be a four-digit year.';
-  return '';
-}
-
-export const ProfileEditor: React.FC<Props> = ({ profile, onClose, onSave }) => {
+export const ProfileEditor: React.FC<Props> = ({ profile, onClose, onSave, onOpenOnboarding }) => {
   const initialRaw = useMemo(() => JSON.stringify(profile, null, 2), [profile]);
   const [draft, setDraft] = useState<any>(() => clone(profile));
   const [tab, setTab] = useState<Tab>('basics');
@@ -299,12 +131,14 @@ export const ProfileEditor: React.FC<Props> = ({ profile, onClose, onSave }) => 
 
   const education = draft.education || {};
   const preferences = draft.preferences || {};
+  const codingProfiles = draft.coding_profiles || {};
   const skills = draft.skills || {};
   const projects = asObjectList(draft.projects);
   const experience = asObjectList(draft.experience);
   const certifications = asStringList(draft.certifications);
   const skillKeys = Object.keys(skills);
   const extraKeys = Object.keys(draft).filter((key) => !KNOWN_TOP_LEVEL.has(key));
+  const savedResume = draft.resume && typeof draft.resume === 'object' ? draft.resume : null;
 
   return (
     <div className="fixed inset-0 z-modal bg-black/75 anim-fade flex items-center justify-center p-4" onClick={(e) => { if (e.target === e.currentTarget) requestClose(); }}>
@@ -319,6 +153,19 @@ export const ProfileEditor: React.FC<Props> = ({ profile, onClose, onSave }) => 
               {asString(draft.name) || 'Unnamed'} · {asString(education.branch_code) || 'CSE'} · {typeof education.cgpa === 'number' ? education.cgpa.toFixed(2) : asString(education.cgpa) || '—'} CGPA · {asString(education.graduation_year) || '—'} · profile.json
             </p>
           </div>
+          {onOpenOnboarding && (
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenOnboarding();
+              }}
+              className="hidden sm:inline-flex h-8 items-center gap-1.5 rounded-control border border-hair px-2.5 text-[11px] text-ink-2 hover:border-hair-strong hover:text-white"
+            >
+              <Sparkles className="h-3 w-3" />
+              Import resume
+            </button>
+          )}
           <button onClick={requestClose} aria-label="Close" className="grid place-items-center h-8 w-8 rounded-control text-ink-2 hover:text-white hover:bg-[#1a1a1d]"><X className="w-4 h-4" /></button>
         </div>
 
@@ -344,22 +191,75 @@ export const ProfileEditor: React.FC<Props> = ({ profile, onClose, onSave }) => 
 
         <div className="flex-1 min-h-0 overflow-y-auto p-4">
           {tab === 'basics' && (
-            <div className="space-y-3">
-              <div className={SECTION}>Personal details</div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <TextField label="Full name" value={draft.name} onChange={(v) => update(['name'], v)} placeholder="Your full name" />
-                <TextField label="Email" type="email" value={draft.email} onChange={(v) => update(['email'], v)} placeholder="you@example.com" />
-                <TextField label="Phone" value={draft.phone} onChange={(v) => update(['phone'], v)} placeholder="+91 …" mono />
-                <TextField label="Location" value={draft.location} onChange={(v) => update(['location'], v)} placeholder="City, State, Country" />
-                <TextField label="LinkedIn" value={draft.linkedin} onChange={(v) => update(['linkedin'], v)} placeholder="https://linkedin.com/in/…" />
-                <TextField label="GitHub" value={draft.github} onChange={(v) => update(['github'], v)} placeholder="https://github.com/…" />
+            <div className="space-y-4">
+              <div className="space-y-3">
+                <div className={PROFILE_SECTION_CLASS}>Personal details</div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <TextField label="Full name" value={draft.name} onChange={(v) => update(['name'], v)} placeholder="Your full name" />
+                  <TextField label="Email" type="email" value={draft.email} onChange={(v) => update(['email'], v)} placeholder="you@example.com" />
+                  <TextField label="Phone" value={draft.phone} onChange={(v) => update(['phone'], v)} placeholder="+91 …" mono />
+                  <TextField label="Location" value={draft.location} onChange={(v) => update(['location'], v)} placeholder="City, State, Country" />
+                  <TextField label="LinkedIn" value={draft.linkedin} onChange={(v) => update(['linkedin'], v)} placeholder="https://linkedin.com/in/…" />
+                  <TextField label="GitHub" value={draft.github} onChange={(v) => update(['github'], v)} placeholder="https://github.com/…" />
+                  <TextField label="Portfolio / Website" value={draft.portfolio} onChange={(v) => update(['portfolio'], v)} placeholder="https://your-site.dev" span2 />
+                </div>
+              </div>
+
+              <div className="space-y-3 pt-2 border-t border-hair">
+                <div className={PROFILE_SECTION_CLASS}>Coding profiles</div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <TextField label="LeetCode" value={codingProfiles.leetcode} onChange={(v) => update(['coding_profiles', 'leetcode'], v)} placeholder="https://leetcode.com/u/…" />
+                  <TextField label="Codeforces" value={codingProfiles.codeforces} onChange={(v) => update(['coding_profiles', 'codeforces'], v)} placeholder="https://codeforces.com/profile/…" />
+                  <TextField label="HackerRank" value={codingProfiles.hackerrank} onChange={(v) => update(['coding_profiles', 'hackerrank'], v)} placeholder="https://hackerrank.com/…" />
+                </div>
+              </div>
+
+              <div className="space-y-2 pt-2 border-t border-hair">
+                <div className="flex items-center justify-between gap-2">
+                  <div className={PROFILE_SECTION_CLASS}>Saved resume</div>
+                  {onOpenOnboarding && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenOnboarding();
+                      }}
+                      className="font-mono text-[10px] text-ink-3 hover:text-white"
+                    >
+                      Upload / parse new resume →
+                    </button>
+                  )}
+                </div>
+                {savedResume && savedResume.path ? (
+                  <div className="flex items-center gap-3 rounded-card border border-hair bg-[#08080a] px-3 py-2.5">
+                    <FileText className="h-4 w-4 shrink-0 text-ink-3" />
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-[12px] text-ink">{asString(savedResume.name) || 'resume'}</div>
+                      <div className="font-mono text-[10px] text-ink-4 truncate">
+                        {asString(savedResume.path)}
+                        {typeof savedResume.size === 'number' && savedResume.size > 0 ? ` · ${formatBytes(savedResume.size)}` : ''}
+                      </div>
+                    </div>
+                    <a
+                      href={`/api/profile/resume?download=1`}
+                      className="inline-flex h-7 items-center gap-1 rounded-control border border-hair px-2 text-[11px] text-ink-2 hover:border-hair-strong hover:text-white"
+                    >
+                      <Download className="h-3 w-3" />
+                      Download
+                    </a>
+                  </div>
+                ) : (
+                  <div className="rounded-card border border-dashed border-hair px-3 py-3 text-[11px] text-ink-4">
+                    No resume saved yet. Use <span className="text-ink-2">Import resume</span> to save your PDF/DOCX/MD resume for future use.
+                  </div>
+                )}
               </div>
             </div>
           )}
 
           {tab === 'education' && (
             <div className="space-y-3">
-              <div className={SECTION}>Academic standing</div>
+              <div className={PROFILE_SECTION_CLASS}>Academic standing</div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <TextField label="College" value={education.college} onChange={(v) => update(['education', 'college'], v)} placeholder="College name" span2 />
                 <TextField label="Degree" value={education.degree} onChange={(v) => update(['education', 'degree'], v)} placeholder="e.g. Integrated M.Tech in CSE" span2 />
@@ -381,7 +281,7 @@ export const ProfileEditor: React.FC<Props> = ({ profile, onClose, onSave }) => 
 
           {tab === 'preferences' && (
             <div className="space-y-4">
-              <div className={SECTION}>Job preferences</div>
+              <div className={PROFILE_SECTION_CLASS}>Job preferences</div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <NumberField label="Minimum CTC (LPA)" value={preferences.min_ctc_lpa} onChange={(v) => update(['preferences', 'min_ctc_lpa'], v)} placeholder="6" />
               </div>
@@ -393,7 +293,7 @@ export const ProfileEditor: React.FC<Props> = ({ profile, onClose, onSave }) => 
 
           {tab === 'skills' && (
             <div className="space-y-4">
-              <div className={SECTION}>Skill inventory</div>
+              <div className={PROFILE_SECTION_CLASS}>Skill inventory</div>
               {skillKeys.map((key) => (
                 <ChipList
                   key={key}
@@ -410,8 +310,8 @@ export const ProfileEditor: React.FC<Props> = ({ profile, onClose, onSave }) => 
           {tab === 'projects' && (
             <div className="space-y-3">
               <div className="flex items-center justify-between gap-3">
-                <div className={SECTION}>Projects</div>
-                <button type="button" className={ADD_BTN} onClick={() => update(['projects'], [...projects, { title: '', tech_stack: [], description: '' }])}>
+                <div className={PROFILE_SECTION_CLASS}>Projects</div>
+                <button type="button" className={PROFILE_ADD_BTN_CLASS} onClick={() => update(['projects'], [...projects, { title: '', tech_stack: [], description: '' }])}>
                   <Plus className="h-3 w-3" />Add project
                 </button>
               </div>
@@ -437,8 +337,8 @@ export const ProfileEditor: React.FC<Props> = ({ profile, onClose, onSave }) => 
           {tab === 'experience' && (
             <div className="space-y-3">
               <div className="flex items-center justify-between gap-3">
-                <div className={SECTION}>Experience</div>
-                <button type="button" className={ADD_BTN} onClick={() => update(['experience'], [...experience, { role: '', company: '', duration: '', description: '' }])}>
+                <div className={PROFILE_SECTION_CLASS}>Experience</div>
+                <button type="button" className={PROFILE_ADD_BTN_CLASS} onClick={() => update(['experience'], [...experience, { role: '', company: '', duration: '', description: '' }])}>
                   <Plus className="h-3 w-3" />Add experience
                 </button>
               </div>
@@ -464,7 +364,7 @@ export const ProfileEditor: React.FC<Props> = ({ profile, onClose, onSave }) => 
 
           {tab === 'extras' && (
             <div className="space-y-4">
-              <div className={SECTION}>Certifications</div>
+              <div className={PROFILE_SECTION_CLASS}>Certifications</div>
               <ChipList label="Certifications" items={certifications} onChange={(v) => update(['certifications'], v)} placeholder="Add a certification" />
               <div className="rounded-card border border-hair bg-[#070709] px-3 py-2.5 text-[11px] leading-relaxed text-ink-3">
                 <span className="text-ink-2 inline-flex items-center gap-1"><Code2 className="h-3 w-3" />Additional fields</span>
@@ -485,10 +385,10 @@ export const ProfileEditor: React.FC<Props> = ({ profile, onClose, onSave }) => 
           {tab === 'json' && (
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-3">
-                <div className={SECTION}>Raw profile.json</div>
+                <div className={PROFILE_SECTION_CLASS}>Raw profile.json</div>
                 <button
                   type="button"
-                  className={ADD_BTN}
+                  className={PROFILE_ADD_BTN_CLASS}
                   onClick={() => {
                     try {
                       setRawText(JSON.stringify(JSON.parse(rawText), null, 2));

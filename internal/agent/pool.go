@@ -91,7 +91,7 @@ func (p *Pool) RunTurn(ctx context.Context, opts Options, emit func(Event)) (*Re
 		return runWithBinary(ctx, binary, opts, emit)
 	}
 
-	result, runErr := worker.runTurn(ctx, BuildPrompt(opts.Prompt, opts.Attachments), emit)
+	result, runErr := worker.runTurn(ctx, BuildPromptWithSystem(opts.SystemPreamble, opts.Prompt, opts.Attachments), emit)
 	if runErr != nil {
 		p.remove(key, worker)
 		return result, runErr

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Placement } from '../types';
 
-export type ViewId = 'pipeline' | 'table' | 'insights';
+export type ViewId = 'pipeline' | 'table' | 'insights' | 'onboarding';
 export type SortKey = 'recent' | 'deadline' | 'fit' | 'package' | 'company';
 
 export interface Filters {
@@ -24,7 +24,8 @@ function parseHash(): { view: ViewId; driveId: number | null; modal: string | nu
   const modal = raw.includes('modal=add') ? 'add' : params.get('modal');
 
   let view: ViewId = 'pipeline';
-  if (path.includes('pipeline') || path === 'kanban' || path === '') view = 'pipeline';
+  if (path.includes('onboarding') || path === 'setup') view = 'onboarding';
+  else if (path.includes('pipeline') || path === 'kanban' || path === '') view = 'pipeline';
   else if (path.includes('table')) view = 'table';
   else if (path.includes('insights') || path.includes('analytics')) view = 'insights';
   else if (path.includes('today')) view = 'pipeline';

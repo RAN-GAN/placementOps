@@ -149,6 +149,38 @@ export interface ProfileExperience {
   [key: string]: unknown;
 }
 
+export interface CodingProfiles {
+  leetcode?: string;
+  codeforces?: string;
+  hackerrank?: string;
+  codechef?: string;
+  [key: string]: unknown;
+}
+
+export interface ResumeMeta {
+  name: string;
+  path: string;
+  size: number;
+  type: string;
+  uploaded_at: string;
+}
+
+export interface OnboardingStatus {
+  profile_exists: boolean;
+  profile_complete: boolean;
+  missing_fields: string[];
+  agy: AgentStatus;
+  resume: {
+    exists: boolean;
+    name?: string;
+    path?: string;
+    size?: number;
+    type?: string;
+    uploaded_at?: string;
+  };
+  placements_count: number;
+}
+
 export interface CandidateProfile {
   name: string;
   email?: string;
@@ -156,11 +188,15 @@ export interface CandidateProfile {
   location?: string;
   linkedin?: string;
   github?: string;
+  portfolio?: string;
+  coding_profiles?: CodingProfiles;
   education: EducationProfile;
   preferences?: PreferencesProfile;
   skills: SkillsProfile;
   projects?: ProfileProject[];
   experience?: ProfileExperience[];
   certifications?: string[];
+  resume?: ResumeMeta;
+  onboarding_completed?: boolean;
   [key: string]: unknown;
 }

@@ -510,47 +510,89 @@ func truncateText(value string, limit int) string {
 }
 
 func extractDraftPayloadJSON(text string) string {
-	// prefer ```json fenced block
+	return extractJSONObject(text, func(obj map[string]any) bool {
+		company, _ := obj["company_name"].(string)
+		role, _ := obj["role"].(string)
+		return strings.TrimSpace(company) != "" || strings.TrimSpace(role) != "" || (obj["company_name"] != nil && obj["role"] != nil)
+	})
+}
+
+func extractJSONObject(text string, match func(map[string]any) bool) string {
 	markers := []string{"```json", "```"}
 	for _, m := range markers {
 		idx := 0
 		for {
 			start := strings.Index(text[idx:], m)
-			if start < 0 { break }
+			if start < 0 {
+				break
+			}
 			start += idx + len(m)
 			end := strings.Index(text[start:], "```")
-			if end < 0 { break }
+			if end < 0 {
+				break
+			}
 			block := strings.TrimSpace(text[start : start+end])
-			if strings.HasPrefix(block, "{") && strings.Contains(block, "\"company_name\"") && strings.Contains(block, "\"role\"") {
+			if strings.HasPrefix(block, "{") {
 				var obj map[string]any
-				if err := json.Unmarshal([]byte(block), &obj); err == nil {
+				if err := json.Unmarshal([]byte(block), &obj); err == nil && match(obj) {
 					b, _ := json.Marshal(obj)
 					return string(b)
 				}
 			}
 			idx = start + end + 3
 		}
-		if m == "```json" { continue }
 	}
-	// fallback: raw object
+
+	// Fallback: scan for a top-level JSON object outside fenced blocks.
 	start := strings.Index(text, "{")
 	for start >= 0 {
-		// naive brace matching
 		depth := 0
+		inString := false
+		escaped := false
+		closed := false
 		for i := start; i < len(text); i++ {
-			if text[i] == '{' { depth++ }
-			if text[i] == '}' { depth--; if depth == 0 {
-				block := text[start:i+1]
-				if strings.Contains(block, "\"company_name\"") && strings.Contains(block, "\"role\"") {
-					var obj map[string]any
-					if err := json.Unmarshal([]byte(block), &obj); err == nil { b,_ := json.Marshal(obj); return string(b) }
+			ch := text[i]
+			if escaped {
+				escaped = false
+				continue
+			}
+			if inString {
+				if ch == '\\' {
+					escaped = true
+				} else if ch == '"' {
+					inString = false
 				}
-				start = strings.Index(text[i+1:], "{")
-				if start >= 0 { start += i+1 }
-				break
-			}}
+				continue
+			}
+			if ch == '"' {
+				inString = true
+				continue
+			}
+			if ch == '{' {
+				depth++
+			} else if ch == '}' {
+				depth--
+				if depth == 0 {
+					block := text[start : i+1]
+					var obj map[string]any
+					if err := json.Unmarshal([]byte(block), &obj); err == nil && match(obj) {
+						b, _ := json.Marshal(obj)
+						return string(b)
+					}
+					next := strings.Index(text[i+1:], "{")
+					if next >= 0 {
+						start = i + 1 + next
+					} else {
+						start = -1
+					}
+					closed = true
+					break
+				}
+			}
 		}
-		if depth != 0 { break }
+		if !closed {
+			break
+		}
 	}
 	return ""
 }

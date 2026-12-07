@@ -1,4 +1,11 @@
-import { AgentConversation, AgentMessage, AgentStatus, UploadedFile } from '../types';
+import {
+  AgentConversation,
+  AgentMessage,
+  AgentStatus,
+  OnboardingStatus,
+  ResumeMeta,
+  UploadedFile,
+} from '../types';
 
 export class ApiError extends Error {
   status: number;
@@ -67,6 +74,40 @@ export interface AgentStreamHandlers {
   signal?: AbortSignal;
 }
 
+export async function fetchOnboardingStatus(): Promise<OnboardingStatus> {
+  const res = await fetch('/api/onboarding/status');
+  if (!res.ok) throw await errorFromResponse(res);
+  return (await res.json()) as OnboardingStatus;
+}
+
+export async function uploadResume(file: File): Promise<ResumeMeta> {
+  const form = new FormData();
+  form.append('file', file);
+
+  const res = await fetch('/api/profile/resume', { method: 'POST', body: form });
+  if (!res.ok) throw await errorFromResponse(res);
+  return (await res.json()) as ResumeMeta;
+}
+
+export async function deleteResume(): Promise<void> {
+  const res = await fetch('/api/profile/resume', { method: 'DELETE' });
+  if (!res.ok) throw await errorFromResponse(res);
+}
+
+export async function streamResumeParse(
+  attachment: UploadedFile,
+  handlers: AgentStreamHandlers,
+): Promise<void> {
+  const res = await fetch('/api/onboarding/parse-resume', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ attachment }),
+    signal: handlers.signal,
+  });
+
+  await consumeSSEStream(res, handlers);
+}
+
 /**
  * POSTs a turn to the agent and consumes the server-sent event response with a
  * streaming fetch so the caller can send a JSON body and cancel the run.
@@ -79,6 +120,10 @@ export async function streamAgent(payload: AgentStreamPayload, handlers: AgentSt
     signal: handlers.signal,
   });
 
+  await consumeSSEStream(res, handlers);
+}
+
+async function consumeSSEStream(res: Response, handlers: AgentStreamHandlers): Promise<void> {
   if (!res.ok) throw await errorFromResponse(res);
   if (!res.body) throw new ApiError('Streaming is not supported by this browser', 0);
 

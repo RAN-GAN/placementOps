@@ -250,7 +250,8 @@ func (s *Server) handleAgentStream(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	result, runErr := agent.Run(ctx, agent.Options{
+	turnStart := time.Now()
+	result, runErr := s.agentPool.RunTurn(ctx, agent.Options{
 		Prompt:         req.Prompt,
 		ConversationID: req.ConversationID,
 		Cwd:            rootDir,
@@ -376,15 +377,17 @@ func (s *Server) handleAgentStream(w http.ResponseWriter, r *http.Request) {
 		notifyPipeline()
 	}
 
+	// duration_seconds from agy is cumulative for a warm process, so report the
+	// wall-clock time of this turn instead.
 	done := map[string]any{
-		"conversation_id": conversationID,
-		"status":          status,
-		"error":           errMessage,
-		"response":        finalText,
+		"conversation_id":  conversationID,
+		"status":           status,
+		"error":            errMessage,
+		"response":         finalText,
+		"duration_seconds": time.Since(turnStart).Seconds(),
 	}
 	if result != nil {
-		done["duration_seconds"] = result.DurationSeconds
-		done["num_turns"] = result.NumTurns
+		done["num_turns"] = 1
 		done["usage"] = result.Usage
 	}
 	// P3.2: extract draft payload (no auto-record)

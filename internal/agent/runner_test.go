@@ -59,6 +59,35 @@ func TestStreamParserAccumulatesTextAndTools(t *testing.T) {
 	}
 }
 
+func TestStreamParserAccumulatesTextDelta(t *testing.T) {
+	var events []Event
+	parser := newStreamParser(func(event Event) { events = append(events, event) })
+
+	lines := []string{
+		`{"event":"init","conversation_id":"conv-1"}`,
+		`{"event":"step_update","step_update":{"conversation_id":"conv-1","step_index":1,"state":"ACTIVE","step_type":"agent_response","text_delta":"hello"}}`,
+		`{"event":"step_update","step_update":{"conversation_id":"conv-1","step_index":1,"state":"ACTIVE","step_type":"agent_response","text_delta":" there"}}`,
+		`{"event":"step_update","step_update":{"conversation_id":"conv-1","step_index":1,"state":"DONE","step_type":"agent_response","text_delta":"\n"}}`,
+		`{"event":"result","result":{"conversation_id":"conv-1","status":"SUCCESS","response":"hello there\n"}}`,
+	}
+	for _, line := range lines {
+		parser.handleLine(line)
+	}
+
+	var texts []string
+	for _, event := range events {
+		if event.Kind == "text" {
+			texts = append(texts, event.Text)
+		}
+	}
+	if len(texts) != 3 {
+		t.Fatalf("expected 3 text events, got %d (%v)", len(texts), texts)
+	}
+	if texts[0] != "hello" || texts[1] != "hello there" || texts[2] != "hello there\n" {
+		t.Fatalf("unexpected text_delta accumulation: %v", texts)
+	}
+}
+
 func TestStreamParserHandlesToolTextAsOutput(t *testing.T) {
 	var events []Event
 	parser := newStreamParser(func(event Event) { events = append(events, event) })

@@ -140,7 +140,12 @@ func Run(ctx context.Context, opts Options, emit func(Event)) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
+	return runWithBinary(ctx, binary, opts, emit)
+}
 
+// runWithBinary is Run with an explicit executable, used by the warm pool's
+// cold fallback so a configured binary is honoured.
+func runWithBinary(ctx context.Context, binary string, opts Options, emit func(Event)) (*Result, error) {
 	cwd := opts.Cwd
 	if cwd == "" {
 		cwd, _ = os.Getwd()
@@ -155,23 +160,10 @@ func Run(ctx context.Context, opts Options, emit func(Event)) (*Result, error) {
 
 	cmd := exec.CommandContext(ctx, binary, args...)
 	cmd.Dir = cwd
-	env := os.Environ()
-	env = append(env, "PLACEMENT_AGENT_DRAFT_ONLY=1")
-	if shimErr == nil {
-		pathEnv := "PATH=" + shimDir + string(os.PathListSeparator) + os.Getenv("PATH")
-		replaced := false
-		for i, e := range env {
-			if strings.HasPrefix(e, "PATH=") {
-				env[i] = pathEnv
-				replaced = true
-				break
-			}
-		}
-		if !replaced {
-			env = append(env, pathEnv)
-		}
+	if shimErr != nil {
+		shimDir = ""
 	}
-	cmd.Env = env
+	cmd.Env = buildAgentEnv(shimDir)
 
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -235,6 +227,25 @@ func Run(ctx context.Context, opts Options, emit func(Event)) (*Result, error) {
 		return nil, fmt.Errorf("agy finished without a result event")
 	}
 	return parser.result, nil
+}
+
+// buildAgentEnv returns the process environment for an agy invocation. When a
+// record-shim directory is supplied it is prepended to PATH so a tool call to
+// `placement record` is rejected during agent runs.
+func buildAgentEnv(shimDir string) []string {
+	env := os.Environ()
+	env = append(env, "PLACEMENT_AGENT_DRAFT_ONLY=1")
+	if shimDir == "" {
+		return env
+	}
+	pathEnv := "PATH=" + shimDir + string(os.PathListSeparator) + os.Getenv("PATH")
+	for i, e := range env {
+		if strings.HasPrefix(e, "PATH=") {
+			env[i] = pathEnv
+			return env
+		}
+	}
+	return append(env, pathEnv)
 }
 
 // IsLocalConversationID reports whether the ID was minted by the tracker (for
@@ -411,7 +422,9 @@ func (p *streamParser) handleStep(step map[string]any) {
 		toolName = typeName
 	}
 
-	text := firstString(step, "step_text", "text", "delta", "content", "message", "response")
+	// agy emits streaming text as a delta nested under step_update (text_delta).
+	// Older builds used step_text/text, so accept every shape.
+	text := firstString(step, "step_text", "text", "text_delta", "delta", "content", "message", "response")
 	if text == "" {
 		if data, ok := step["data"].(map[string]any); ok {
 			text = firstString(data, "step_text", "text", "delta", "content", "message", "response")

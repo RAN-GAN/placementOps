@@ -9,8 +9,8 @@
 
 - **🤖 AI ingestion from the dashboard**:
   - Pick **Add drive → AI ingestion**, then paste a notice or drop a PDF/DOCX/screenshot.
-  - The server spawns `agy --output-format stream-json`, streams the agent's text and tool calls into a live drawer, and records the drive through `./placement record`.
-  - Conversations and messages persist in SQLite, so follow-up questions resume the same `agy` session with `--conversation <id>`.
+  - The server drives `agy` over `--input-format stream-json`, streams the agent's text and tool calls into a live drawer, and records the drive through `./placement record`.
+  - Conversations and messages persist in SQLite, and each conversation keeps a warm `agy` worker alive so follow-up questions reuse the same process and session.
 - **📄 Canonical Git-Diffable Files**:
   - `data/applications.md`: Human-readable summary table of all drives.
   - `reports/NNN-{company}-{date}.md`: Deep A–F evaluation report with test patterns, prep topics, and archived notice text.
@@ -116,6 +116,16 @@ Open `http://localhost:8080`. The server finds `agy` in `$PATH` or `~/.local/bin
 The assistant drawer opens and streams the evaluation. `agy` reads `profile.json`, applies the placement skill, and runs `./placement record --json '<payload>'`. The dashboard refreshes the pipeline as soon as the record is written.
 
 You can also ask follow-up questions in the same drawer ("build a 7-day prep plan", "which drives should I prioritize?"). The server resumes the persisted conversation.
+
+#### Warm agent workers
+
+Each conversation keeps a long-lived `agy` process alive (`--input-format stream-json`) so follow-up messages skip the ~5 s CLI boot and only pay for model generation. The pool keeps up to 3 idle workers, evicts the least-recently-used one at capacity, and reaps workers after 10 minutes idle. Stopping the server (`Ctrl+C` / `SIGTERM`) shuts the workers down cleanly.
+
+- The server automatically falls back to spawning a fresh `agy` per turn if the installed build does not advertise `--input-format`, or if a worker dies mid-turn.
+- Set `PLACEMENT_AGENT_MODE=cold` to force one process per turn (useful for debugging or if warm mode misbehaves).
+- Cancelling a stream kills that conversation's worker; the next message starts a fresh one.
+
+If replies seem slow, the bottleneck is usually model generation, not process startup — warm turns normally land in 3–10 s depending on prompt size.
 
 ### 4. Optional: terminal workflow
 

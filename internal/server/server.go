@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"placement-tracker/internal/agent"
 	"placement-tracker/internal/db"
 	"placement-tracker/internal/models"
 )
@@ -32,6 +33,7 @@ type Server struct {
 	host        string
 	mu           sync.Mutex
 	agentCancels map[string]context.CancelFunc
+	agentPool    *agent.Pool
 }
 
 func NewServer(repo *db.Repository, profilePath string, host string, port int) *Server {
@@ -41,12 +43,27 @@ func NewServer(repo *db.Repository, profilePath string, host string, port int) *
 	if port <= 0 {
 		port = 8080
 	}
+	rootDir := filepath.Dir(profilePath)
+	pool := agent.NewPool(agent.PoolConfig{
+		Cwd:        rootDir,
+		UploadsDir: filepath.Join(rootDir, "data", "uploads"),
+		MaxWorkers: 3,
+		IdleTTL:    10 * time.Minute,
+	})
 	return &Server{
 		repo:        repo,
 		profilePath: profilePath,
 		host:        host,
 		port:        port,
 		agentCancels: map[string]context.CancelFunc{},
+		agentPool:    pool,
+	}
+}
+
+// Close releases background resources, including warm agy workers.
+func (s *Server) Close() {
+	if s.agentPool != nil {
+		s.agentPool.Close()
 	}
 }
 

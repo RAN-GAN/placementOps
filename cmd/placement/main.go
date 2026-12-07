@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"placement-tracker/internal/db"
@@ -198,8 +200,16 @@ func main() {
 		_ = fs.Parse(cmdArgs)
 
 		srv := server.NewServer(repo, profilePath, *host, *port)
+		sigCh := make(chan os.Signal, 1)
+		signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+		go func() {
+			<-sigCh
+			srv.Close()
+			os.Exit(0)
+		}()
 		if err := srv.Start(); err != nil {
 			fmt.Fprintf(os.Stderr, "Server error: %v\n", err)
+			srv.Close()
 			os.Exit(1)
 		}
 

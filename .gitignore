@@ -24,6 +24,8 @@ web/dist/
 
 # Local personal data (keep your real data out of git)
 profile.json
+profile.json.bak
+profile.json.tmp
 profile.local.json
 data/applications.md
 data/applications.local.md
@@ -38,3 +40,6 @@ scratch/
 # System files
 .DS_Store
 Thumbs.db
+
+# Plans (local/untracked)
+*plan.md

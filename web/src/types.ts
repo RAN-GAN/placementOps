@@ -101,24 +101,66 @@ export interface AgentStatus {
   error?: string;
 }
 
+export interface EducationProfile {
+  college: string;
+  degree: string;
+  branch: string;
+  branch_code: string;
+  graduation_year: number;
+  current_semester?: number;
+  cgpa: number;
+  tenth_percentage?: number;
+  twelfth_percentage?: number;
+  active_backlogs: number;
+  history_of_backlogs?: number;
+  [key: string]: unknown;
+}
+
+export interface PreferencesProfile {
+  target_roles?: string[];
+  min_ctc_lpa?: number;
+  preferred_locations?: string[];
+  job_types?: string[];
+  [key: string]: unknown;
+}
+
+export interface SkillsProfile {
+  languages: string[];
+  frontend: string[];
+  backend: string[];
+  databases: string[];
+  tools_and_devops: string[];
+  core_cs: string[];
+  [key: string]: string[] | unknown;
+}
+
+export interface ProfileProject {
+  title: string;
+  tech_stack?: string[];
+  description?: string;
+  [key: string]: unknown;
+}
+
+export interface ProfileExperience {
+  role: string;
+  company?: string;
+  duration?: string;
+  description?: string;
+  [key: string]: unknown;
+}
+
 export interface CandidateProfile {
   name: string;
-  email: string;
-  education: {
-    college: string;
-    degree: string;
-    branch: string;
-    branch_code: string;
-    graduation_year: number;
-    cgpa: number;
-    active_backlogs: number;
-  };
-  skills: {
-    languages: string[];
-    frontend: string[];
-    backend: string[];
-    databases: string[];
-    tools_and_devops: string[];
-    core_cs: string[];
-  };
+  email?: string;
+  phone?: string;
+  location?: string;
+  linkedin?: string;
+  github?: string;
+  education: EducationProfile;
+  preferences?: PreferencesProfile;
+  skills: SkillsProfile;
+  projects?: ProfileProject[];
+  experience?: ProfileExperience[];
+  certifications?: string[];
+  [key: string]: unknown;
 }

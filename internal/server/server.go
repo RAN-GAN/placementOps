@@ -54,6 +54,7 @@ func (s *Server) Start() error {
 	mux := http.NewServeMux()
 
 	// API Routes
+	mux.HandleFunc("/api/health", s.handleHealth)
 	mux.HandleFunc("/api/placements", s.handlePlacements)
 	mux.HandleFunc("/api/placements/", s.handlePlacementByID)
 	mux.HandleFunc("/api/metrics", s.handleMetrics)
@@ -123,7 +124,7 @@ func (s *Server) Start() error {
 func corsMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
 
 		if r.Method == http.MethodOptions {
@@ -140,10 +141,25 @@ func (s *Server) handlePlacements(w http.ResponseWriter, r *http.Request) {
 	case http.MethodGet:
 		status := r.URL.Query().Get("status")
 		search := r.URL.Query().Get("search")
+		company := strings.TrimSpace(r.URL.Query().Get("company"))
+		role := strings.TrimSpace(r.URL.Query().Get("role"))
 		list, err := s.repo.ListPlacements(status, search)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
+		}
+		if company != "" || role != "" {
+			filtered := make([]models.Placement, 0, len(list))
+			for _, p := range list {
+				if company != "" && !strings.EqualFold(strings.TrimSpace(p.CompanyName), company) {
+					continue
+				}
+				if role != "" && !strings.EqualFold(strings.TrimSpace(p.Role), role) {
+					continue
+				}
+				filtered = append(filtered, p)
+			}
+			list = filtered
 		}
 		writeJSON(w, http.StatusOK, list)
 
@@ -288,9 +304,40 @@ func (s *Server) handlePlacementByID(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, http.StatusOK, map[string]string{"status": "updated"})
 
+	case "history":
+		if r.Method != http.MethodGet {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		history, err := s.repo.GetStatusHistory(id)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		writeJSON(w, http.StatusOK, history)
+
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	metrics, err := s.repo.GetMetrics()
+	dbOK := err == nil
+	count := 0
+	if dbOK && metrics != nil {
+		count = metrics.TotalDrives
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"ok":               dbOK,
+		"db_ok":            dbOK,
+		"placements_count": count,
+		"time":             time.Now().Format(time.RFC3339),
+	})
 }
 
 func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
@@ -303,13 +350,125 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleProfile(w http.ResponseWriter, r *http.Request) {
-	profile, err := models.LoadProfile(s.profilePath)
+	switch r.Method {
+	case http.MethodGet, http.MethodHead:
+		s.readProfile(w)
+	case http.MethodPut, http.MethodPost:
+		s.writeProfile(w, r)
+	default:
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	}
+}
+
+// readProfile serves profile.json verbatim so the dashboard can edit every
+// field, including ones the typed CandidateProfile model does not track.
+func (s *Server) readProfile(w http.ResponseWriter) {
+	data, err := os.ReadFile(s.profilePath)
 	if err != nil {
-		// Return empty object if profile.json is missing
 		writeJSON(w, http.StatusOK, map[string]string{"error": "profile.json not found"})
 		return
 	}
-	writeJSON(w, http.StatusOK, profile)
+	if !json.Valid(data) {
+		http.Error(w, "profile.json is not valid JSON", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write(data)
+}
+
+// writeProfile validates and atomically saves an edited profile. The existing
+// file is copied to profile.json.bak before it is replaced.
+func (s *Server) writeProfile(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 2<<20)
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		http.Error(w, "could not read request body: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	body = bytes.TrimSpace(body)
+	if len(body) == 0 {
+		http.Error(w, "empty profile payload", http.StatusBadRequest)
+		return
+	}
+
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(body, &obj); err != nil {
+		http.Error(w, "invalid profile JSON: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	if msg := validateProfilePayload(obj); msg != "" {
+		http.Error(w, msg, http.StatusBadRequest)
+		return
+	}
+
+	var pretty bytes.Buffer
+	if err := json.Indent(&pretty, body, "", "  "); err != nil {
+		http.Error(w, "invalid profile JSON: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	pretty.WriteByte('\n')
+
+	// Keep one generation of backups next to the live file.
+	if existing, err := os.ReadFile(s.profilePath); err == nil {
+		_ = os.WriteFile(s.profilePath+".bak", existing, 0644)
+	}
+
+	tmpPath := s.profilePath + ".tmp"
+	if err := os.WriteFile(tmpPath, pretty.Bytes(), 0644); err != nil {
+		http.Error(w, "could not write profile: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if err := os.Rename(tmpPath, s.profilePath); err != nil {
+		_ = os.Remove(tmpPath)
+		http.Error(w, "could not save profile: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(pretty.Bytes())
+}
+
+func validateProfilePayload(obj map[string]json.RawMessage) string {
+	var name string
+	rawName, ok := obj["name"]
+	if !ok {
+		return "profile.name is required"
+	}
+	if err := json.Unmarshal(rawName, &name); err != nil || strings.TrimSpace(name) == "" {
+		return "profile.name must be a non-empty string"
+	}
+
+	for _, key := range []string{"education", "skills"} {
+		raw, ok := obj[key]
+		if !ok {
+			return "profile." + key + " is required"
+		}
+		var section map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &section); err != nil {
+			return "profile." + key + " must be an object"
+		}
+	}
+
+	var education struct {
+		CGPA           float64 `json:"cgpa"`
+		GraduationYear int     `json:"graduation_year"`
+		ActiveBacklogs *int    `json:"active_backlogs"`
+	}
+	if err := json.Unmarshal(obj["education"], &education); err != nil {
+		return "profile.education has invalid values: " + err.Error()
+	}
+	if education.CGPA < 0 || education.CGPA > 10 {
+		return "profile.education.cgpa must be between 0 and 10"
+	}
+	if education.GraduationYear < 1950 || education.GraduationYear > 2100 {
+		return "profile.education.graduation_year must be a four-digit year"
+	}
+	if education.ActiveBacklogs != nil && *education.ActiveBacklogs < 0 {
+		return "profile.education.active_backlogs cannot be negative"
+	}
+	return ""
 }
 
 func (s *Server) handleReportContent(w http.ResponseWriter, r *http.Request) {

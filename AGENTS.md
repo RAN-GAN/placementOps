@@ -1,6 +1,6 @@
-# AGENTS.md — Placement Tracker Instructions
+# AGENTS.md — PLacementOps Instructions
 
-This repository is an **Agent-Enabled Placement Tracker** designed for college placement seasons.
+This repository is an **Agent-Enabled PLacementOps** designed for college placement seasons.
 
 ## Architecture & Principles (Inspired by career-ops)
 
@@ -8,7 +8,7 @@ This repository is an **Agent-Enabled Placement Tracker** designed for college p
 - **Canonical Files**: `data/applications.md` (summary table), `reports/NNN-*.md` (detailed reports), and `data/status-log.tsv` (append-only ledger) are the permanent single source of truth.
 - **Derived SQLite**: `placements.db` is an index for high-speed queries from the Web Dashboard, agent assistant, and CLI.
 - **Agent Command Center**: `./placement web` serves the dashboard, `POST /api/upload` for documents, and `POST /api/agent/stream` to run `agy` with live SSE output. Conversations persist in `agent_conversations` and `agent_messages`.
-- **Candidate Profile**: `profile.json` holds the candidate's academic standing (degree, branch, CGPA, grad year, backlogs) and tech skills. Treat it as personal/local data (gitignored). Start from `profile.example.json`.
+- **Candidate Profile**: `profile.json` holds the candidate's academic standing (degree, branch, CGPA, grad year, backlogs) and tech skills. Treat it as personal/local data (gitignored). Start from `profile.example.json`. The dashboard's profile editor reads/writes it via `GET`/`PUT /api/profile`; saves are atomic and keep the previous version at `profile.json.bak`.
   - **Degree eligibility rule**: Always compare the notice's allowed degree/program against the candidate's actual degree from `profile.json`. If a notice restricts eligibility to degrees that do not include the candidate's degree (for example B.E/B.Tech-only when the candidate is in a different program), mark the verdict **`INELIGIBLE`** and explain why.
 
 ## Slash Command: `/placement <message>`

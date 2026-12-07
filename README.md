@@ -1,4 +1,4 @@
-# 🎯 Agent-Enabled Placement Tracker
+# 🎯 Agent-Enabled PLacementOps
 
 > A local-first campus placement command center. Built with Go, an embedded React dashboard, SQLite, and the Antigravity (`agy`) CLI.
 > Inspired by the architectural principles and rigor of [career-ops](https://github.com/santifer/career-ops).
@@ -93,6 +93,8 @@ Verify your profile anytime:
 ```bash
 ./placement profile
 ```
+
+You can also edit it from the dashboard: click your name card at the bottom of the sidebar (desktop), the **profile.json** link on the Insights → Candidate standing panel, or run **Edit profile** from the command palette. The editor covers personal details, education, preferences, skills, projects, experience and certifications, plus a raw JSON tab. Saving validates the data, writes `profile.json` atomically, and keeps the previous version at `profile.json.bak`.
 
 ### 2. Launch the Web Dashboard
 

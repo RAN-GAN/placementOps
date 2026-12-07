@@ -137,8 +137,8 @@ const ToolCard: React.FC<{ tool: ToolItem }> = ({ tool }) => {
         className="flex w-full items-center gap-2 px-2 py-1.5 text-left"
       >
         <Wrench className="h-3 w-3 shrink-0 text-ink-3" />
-        <span className="min-w-0 truncate font-mono text-[10px] text-ink-2">{tool.name || 'tool'}</span>
-        <span className="ml-auto shrink-0 font-mono text-[9px] uppercase tracking-[0.06em] text-ink-4">
+        <span className="min-w-0 truncate font-mono text-[11px] text-ink-2">{tool.name || 'tool'}</span>
+        <span className="ml-auto shrink-0 font-mono text-[11px] uppercase tracking-[0.06em] text-ink-4">
           {tool.state || 'done'}
         </span>
         {hasDetail && (
@@ -151,16 +151,16 @@ const ToolCard: React.FC<{ tool: ToolItem }> = ({ tool }) => {
         <div className="space-y-2 border-t border-hair px-2 py-2">
           {tool.input && (
             <div>
-              <div className="mb-1 text-[9px] uppercase tracking-[0.08em] text-ink-4">Input</div>
-              <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-all rounded bg-[#0b0b0d] p-1.5 font-mono text-[9.5px] text-ink-3">
+              <div className="mb-1 text-[11px] uppercase tracking-[0.08em] text-ink-4">Input</div>
+              <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-all rounded bg-[#0b0b0d] p-1.5 font-mono text-[11px] text-ink-3">
                 {tool.input}
               </pre>
             </div>
           )}
           {tool.output && (
             <div>
-              <div className="mb-1 text-[9px] uppercase tracking-[0.08em] text-ink-4">Output</div>
-              <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all rounded bg-[#0b0b0d] p-1.5 font-mono text-[9.5px] text-ink-3">
+              <div className="mb-1 text-[11px] uppercase tracking-[0.08em] text-ink-4">Output</div>
+              <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all rounded bg-[#0b0b0d] p-1.5 font-mono text-[11px] text-ink-3">
                 {tool.output}
               </pre>
             </div>
@@ -505,8 +505,8 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, request, onClose
   };
 
   const extractPayload = () => {
-    for (let i = messages.length - 1; i >= 0; i--) {
-      const m = messages[i] as any;
+    for (let i = items.length - 1; i >= 0; i--) {
+      const m = items[i] as any;
       if (m.role !== 'assistant') continue;
       const text = m.content || '';
       const fence = text.match(/```json\s*([\s\S]*?)```/i) || text.match(/```\s*([\s\S]*?)```/i);
@@ -535,7 +535,7 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, request, onClose
       setPayloadStatus(`Recorded #${saved.report_number ?? saved.id}: ${saved.company_name || obj.company_name}`);
       if (draftId) setDraftId(null);
       void loadDrafts(conversationId);
-      onPipelineUpdate?.();
+      onPipelineRefresh();
     } catch (e: any) {
       setPayloadStatus(`Error: ${e.message || String(e)}`);
     }
@@ -591,7 +591,7 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, request, onClose
                 title={unavailable ? 'agy unavailable' : 'agy ready'}
               />
             </div>
-            <div className="truncate font-mono text-[9.5px] text-ink-4">
+            <div className="truncate font-mono text-[11px] text-ink-4">
               {conversationId ? conversationId.slice(0, 12) : 'new conversation'}
             </div>
           </div>
@@ -635,12 +635,12 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, request, onClose
 
         {historyOpen && (
           <div className="max-h-[45vh] flex-none overflow-y-auto border-b border-hair bg-[#08080a]">
-            <div className="flex items-center justify-between px-3 py-1.5 text-[9.5px] uppercase tracking-[0.08em] text-ink-4">
+            <div className="flex items-center justify-between px-3 py-1.5 text-[11px] uppercase tracking-[0.08em] text-ink-4">
               <span>History</span>
               {historyLoading && <Loader2 className="h-3 w-3 animate-spin" />}
             </div>
             {!historyLoading && conversations.length === 0 && (
-              <div className="px-3 pb-2.5 text-[10.5px] text-ink-4">
+              <div className="px-3 pb-2.5 text-[11px] text-ink-4">
                 No saved conversations yet. Your next turn starts one.
               </div>
             )}
@@ -661,7 +661,7 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, request, onClose
                     <div className={`truncate text-[11px] ${active ? 'text-ink' : 'text-ink-2'}`}>
                       {conversation.title || 'Untitled conversation'}
                     </div>
-                    <div className="mt-0.5 flex items-center gap-1.5 font-mono text-[9px] text-ink-4">
+                    <div className="mt-0.5 flex items-center gap-1.5 font-mono text-[11px] text-ink-4">
                       <span>{relativeTime(conversation.updated_at)}</span>
                       {conversation.message_count > 0 && (
                         <>
@@ -698,7 +698,7 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, request, onClose
         )}
 
         {unavailable && (
-          <div className="flex flex-none items-start gap-2 border-b border-[#3b1d1d] bg-[#170d0d] px-3 py-2 text-[10.5px] text-[#f87171]">
+          <div className="flex flex-none items-start gap-2 border-b border-[#3b1d1d] bg-[#170d0d] px-3 py-2 text-[11px] text-[#f87171]">
             <AlertCircle className="mt-px h-3.5 w-3.5 shrink-0" />
             <span>{status?.error || 'agy CLI was not found on this machine.'}</span>
           </div>
@@ -737,7 +737,7 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, request, onClose
                     key={prompt.label}
                     type="button"
                     onClick={() => setInput(prompt.text)}
-                    className="rounded-full border border-hair bg-[#0b0b0d] px-2.5 py-1 text-[10px] text-ink-2 transition-colors hover:border-hair-strong hover:text-white"
+                    className="rounded-full border border-hair bg-[#0b0b0d] px-2.5 py-1 text-[11px] text-ink-2 transition-colors hover:border-hair-strong hover:text-white"
                   >
                     {prompt.label}
                   </button>
@@ -770,7 +770,7 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, request, onClose
                   return (
                     <div
                       key={item.key}
-                      className="flex items-start gap-2 rounded-card border border-[#3b1d1d] bg-[#170d0d] px-2.5 py-2 text-[10.5px] text-[#f87171]"
+                      className="flex items-start gap-2 rounded-card border border-[#3b1d1d] bg-[#170d0d] px-2.5 py-2 text-[11px] text-[#f87171]"
                     >
                       <AlertCircle className="mt-px h-3.5 w-3.5 shrink-0" />
                       <span className="whitespace-pre-wrap break-words">{item.content}</span>
@@ -790,7 +790,7 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, request, onClose
                   <div key={item.key} className="max-w-full">
                     <div className="mb-1 flex items-center gap-1.5">
                       <Bot className="h-3 w-3 text-ink-3" />
-                      <span className="text-[9.5px] uppercase tracking-[0.08em] text-ink-4">agy</span>
+                      <span className="text-[11px] uppercase tracking-[0.08em] text-ink-4">agy</span>
                       {item.streaming && <Loader2 className="h-2.5 w-2.5 animate-spin text-ink-4" />}
                     </div>
                     {item.tools && item.tools.length > 0 && (
@@ -817,32 +817,32 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, request, onClose
 
         <div className="mx-3 mb-2 rounded-control border border-hair bg-[#0a0a0c] p-2">
           <div className="mb-1 flex items-center justify-between gap-2">
-            <span className="text-[10px] uppercase tracking-[0.06em] text-ink-4">Review & record payload {draftId ? <span className="text-ink-3">(draft #{draftId})</span> : null}</span>
+            <span className="text-[11px] uppercase tracking-[0.06em] text-ink-4">Review & record payload {draftId ? <span className="text-ink-3">(draft #{draftId})</span> : null}</span>
             <div className="flex items-center gap-2">
-              <button type="button" onClick={() => { void loadDrafts(conversationId); setShowDrafts(v=>!v); }} className="text-[10px] text-ink-3 hover:text-white">{showDrafts ? 'Hide drafts' : `Drafts (${drafts.length})`}</button>
-              <button type="button" onClick={() => { const p = extractPayload(); if (p) { setPayloadDraft(p); setDraftId(null); setPayloadStatus('Payload loaded from chat. Review/edit then record.'); } else setPayloadStatus('No JSON placement payload found in assistant messages.'); }} className="text-[10px] text-ink-2 hover:text-white">Load from chat</button>
+              <button type="button" onClick={() => { void loadDrafts(conversationId); setShowDrafts(v=>!v); }} className="text-[11px] text-ink-3 hover:text-white">{showDrafts ? 'Hide drafts' : `Drafts (${drafts.length})`}</button>
+              <button type="button" onClick={() => { const p = extractPayload(); if (p) { setPayloadDraft(p); setDraftId(null); setPayloadStatus('Payload loaded from chat. Review/edit then record.'); } else setPayloadStatus('No JSON placement payload found in assistant messages.'); }} className="text-[11px] text-ink-2 hover:text-white">Load from chat</button>
             </div>
           </div>
           {showDrafts && drafts.length > 0 && (
             <div className="mb-2 max-h-24 overflow-auto rounded-md border border-hair bg-[#08080a]">
               {drafts.map((d:any) => (
-                <button key={d.id} type="button" onClick={() => { setDraftId(Number(d.id)); try { setPayloadDraft(JSON.stringify(JSON.parse(d.payload_json || '{}'), null, 2)); } catch { setPayloadDraft(d.payload_json || ''); } setPayloadStatus(`Loaded draft #${d.id} (${d.status}).`); }} className="flex w-full items-center justify-between gap-2 px-2 py-1 text-left text-[10px] hover:bg-[#141416]">
+                <button key={d.id} type="button" onClick={() => { setDraftId(Number(d.id)); try { setPayloadDraft(JSON.stringify(JSON.parse(d.payload_json || '{}'), null, 2)); } catch { setPayloadDraft(d.payload_json || ''); } setPayloadStatus(`Loaded draft #${d.id} (${d.status}).`); }} className="flex w-full items-center justify-between gap-2 px-2 py-1 text-left text-[11px] hover:bg-[#141416]">
                   <span className="truncate text-ink-2">#{d.id} {d.status}{d.placement_id ? ` → placement #${d.placement_id}` : ''}</span>
                   <span className="shrink-0 text-ink-4">{String(d.created_at || '').slice(0,16).replace('T',' ')}</span>
                 </button>
               ))}
             </div>
           )}
-          <textarea value={payloadDraft} onChange={(e)=>setPayloadDraft(e.target.value)} placeholder='Paste or load JSON payload (company_name, role, ...)' className="h-24 w-full rounded-md border border-hair bg-[#08080a] p-2 font-mono text-[10px] text-ink outline-none" />
+          <textarea value={payloadDraft} onChange={(e)=>setPayloadDraft(e.target.value)} placeholder='Paste or load JSON payload (company_name, role, ...)' className="h-24 w-full rounded-md border border-hair bg-[#08080a] p-2 font-mono text-[11px] text-ink outline-none" />
           <div className="mt-1 flex items-center gap-2">
-            <button type="button" onClick={recordPayload} disabled={!payloadDraft.trim()} className="rounded-md border border-white/25 bg-[#ededed] px-2 py-1 text-[10px] font-semibold text-black disabled:opacity-40">Record payload</button>
-            {draftId && <button type="button" onClick={() => { setDraftId(null); setPayloadStatus('Draft detached. Recording will create a new entry.'); }} className="text-[10px] text-ink-3 hover:text-white">Detach draft</button>}
-            {payloadStatus && <span className="text-[10px] text-ink-2 break-words">{payloadStatus}</span>}
+            <button type="button" onClick={recordPayload} disabled={!payloadDraft.trim()} className="rounded-md border border-white/25 bg-[#ededed] px-2 py-1 text-[11px] font-semibold text-black disabled:opacity-40">Record payload</button>
+            {draftId && <button type="button" onClick={() => { setDraftId(null); setPayloadStatus('Draft detached. Recording will create a new entry.'); }} className="text-[11px] text-ink-3 hover:text-white">Detach draft</button>}
+            {payloadStatus && <span className="text-[11px] text-ink-2 break-words">{payloadStatus}</span>}
           </div>
         </div>
 
         {error && (
-          <div className="mx-3 mb-2 flex items-start gap-2 rounded-control border border-[#3b1d1d] bg-[#170d0d] px-2.5 py-2 text-[10.5px] text-[#f87171]">
+          <div className="mx-3 mb-2 flex items-start gap-2 rounded-control border border-[#3b1d1d] bg-[#170d0d] px-2.5 py-2 text-[11px] text-[#f87171]">
             <AlertCircle className="mt-px h-3.5 w-3.5 shrink-0" />
             <span className="whitespace-pre-wrap break-words">{error}</span>
             <button
@@ -896,7 +896,7 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, request, onClose
               >
                 {isUploading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Paperclip className="h-3.5 w-3.5" />}
               </button>
-              <span className="hidden text-[9.5px] text-ink-4 sm:inline">Enter to send · Shift+Enter for a new line</span>
+              <span className="hidden text-[11px] text-ink-4 sm:inline">Enter to send · Shift+Enter for a new line</span>
 
               {isStreaming ? (
                 <button

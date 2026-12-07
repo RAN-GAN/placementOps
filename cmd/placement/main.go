@@ -102,7 +102,7 @@ func ensureDataLayout(root string) error {
 }
 
 func printUsage() {
-	fmt.Println(`🎯 Placement Tracker CLI
+	fmt.Println(`🎯 PLacementOps CLI
 
 Usage:
   placement <command> [arguments]
@@ -457,7 +457,7 @@ func validateStatus(s models.PlacementStatus) error {
 }
 
 func runDoctor(rootDir, dbPath, profilePath string) {
-	fmt.Println("Placement Tracker doctor")
+	fmt.Println("PLacementOps doctor")
 	fmt.Println("========================")
 	fmt.Printf("Data dir: %s\n", rootDir)
 

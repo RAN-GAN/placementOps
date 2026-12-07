@@ -2,42 +2,88 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Self-hosted fonts (place woff2 files in web/public/fonts/). Falls back to system fonts. */
+@font-face {
+  font-family: 'Geist';
+  src: local('Geist'), url('/fonts/Geist-Variable.woff2') format('woff2');
+  font-weight: 300 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Geist Mono';
+  src: local('Geist Mono'), url('/fonts/GeistMono-Variable.woff2') format('woff2');
+  font-weight: 400 600;
+  font-style: normal;
+  font-display: swap;
+}
+
 @layer base {
-  *, ::before, ::after {
-    border-color: #1c1c20;
+  :root {
+    --canvas: #000000;
+    --panel: #0a0a0b;
+    --card: #0c0c0e;
+    --card-hover: #111113;
+    --overlay: #121214;
+    --line: #1c1c20;
+    --line-strong: #2f2f36;
+    --text-1: #f2f2f2;
+    --text-2: #b4b4b4;
+    --text-3: #8a8a8a;
+    --text-4: #6b6b6b;
+    --ok: #34d399;
+    --warn: #fbbf24;
+    --bad: #f87171;
+    --info: #93b4ff;
   }
 
-  html, body {
+  *, ::before, ::after {
+    border-color: var(--line);
+  }
+
+  html, body, #root {
     height: 100%;
+    min-height: 100dvh;
     margin: 0;
     padding: 0;
-    overflow: hidden;
   }
 
   body {
-    background-color: #000000;
-    color: #ededed;
+    background-color: var(--canvas);
+    color: var(--text-1);
     font-family: 'Geist', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+    font-size: 13px;
     letter-spacing: -0.011em;
     font-variant-numeric: tabular-nums;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    overflow: hidden;
   }
 
   button, input, select, textarea {
     font-family: inherit;
     letter-spacing: inherit;
+    font-size: inherit;
   }
 
   button { cursor: pointer; }
 
   :focus-visible {
-    outline: 1px solid #6a6a6a;
-    outline-offset: 1px;
+    outline: 2px solid #a8a8a8;
+    outline-offset: 2px;
   }
 
   ::selection {
     background: rgba(255, 255, 255, 0.18);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, ::before, ::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
   }
 }
 
@@ -46,44 +92,27 @@
     -ms-overflow-style: none;
     scrollbar-width: none;
   }
+  .no-scrollbar::-webkit-scrollbar { display: none; }
 
-  .no-scrollbar::-webkit-scrollbar {
-    display: none;
-  }
-
-  .anim-drawer {
-    animation: slideInRight 160ms ease-out;
-  }
-
-  .anim-fade {
-    animation: fadeIn 140ms ease-out;
-  }
+  .anim-drawer { animation: slideInRight 180ms ease-out; }
+  .anim-fade { animation: fadeIn 140ms ease-out; }
+  .anim-sheet-up { animation: sheetUp 220ms ease-out; }
 }
 
 @keyframes slideInRight {
   from { transform: translateX(14px); opacity: 0; }
   to   { transform: translateX(0); opacity: 1; }
 }
-
 @keyframes fadeIn {
   from { opacity: 0; }
   to   { opacity: 1; }
 }
-
-::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+@keyframes sheetUp {
+  from { transform: translateY(10px); opacity: 0; }
+  to { transform: translateY(0); opacity: 1; }
 }
 
-::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-::-webkit-scrollbar-thumb {
-  background: #2b2b31;
-  border-radius: 3px;
-}
-
-::-webkit-scrollbar-thumb:hover {
-  background: #3d3d45;
-}
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: #2b2b31; border-radius: 3px; }
+::-webkit-scrollbar-thumb:hover { background: #3d3d45; }

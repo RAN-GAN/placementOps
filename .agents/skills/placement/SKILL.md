@@ -1,11 +1,11 @@
 ---
 name: placement
-description: Evaluate and track college placement and campus recruitment notices. Parses unstructured broadcast announcements (WhatsApp, Telegram, emails, portals), checks eligibility against profile.json, computes match score, generates a company-specific prep strategy (company intel, previously asked questions, high-yield plan), and prepares a draft payload for user-confirmed recording in the placement tracker.
+description: Evaluate and track college placement and campus recruitment notices. Parses unstructured broadcast announcements (WhatsApp, Telegram, emails, portals), checks eligibility against profile.json, computes match score, generates a company-specific prep strategy (company intel, previously asked questions, high-yield plan), and prepares a draft payload for user-confirmed recording in the PLacementOps.
 ---
 
 # Campus Placement Evaluator & Tracker
 
-This skill evaluates unstructured campus recruitment notices and registers them into the local placement tracker.
+This skill evaluates unstructured campus recruitment notices and registers them into the local PLacementOps.
 
 ## Ground rules
 - Use `profile.json` as the source of truth for candidate eligibility.

@@ -308,6 +308,37 @@ func (r *Repository) DeletePlacement(id int64) error {
 	return r.SyncAllToMarkdown()
 }
 
+
+type StatusHistoryEntry struct {
+	Status    string `json:"status"`
+	From      string `json:"from_status,omitempty"`
+	Note      string `json:"note,omitempty"`
+	Source    string `json:"source,omitempty"`
+	CreatedAt string `json:"created_at"`
+}
+
+func (r *Repository) GetStatusHistory(placementID int64) ([]StatusHistoryEntry, error) {
+	rows, err := r.db.Query(`
+		SELECT to_status, from_status, note, source, changed_at
+		FROM status_history
+		WHERE placement_id = ?
+		ORDER BY changed_at DESC, id DESC
+	`, placementID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := []StatusHistoryEntry{}
+	for rows.Next() {
+		var e StatusHistoryEntry
+		if err := rows.Scan(&e.Status, &e.From, &e.Note, &e.Source, &e.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
 func (r *Repository) GetMetrics() (*models.PlacementMetrics, error) {
 	placements, err := r.ListPlacements("All", "")
 	if err != nil {

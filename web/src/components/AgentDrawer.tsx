@@ -55,6 +55,7 @@ interface ChatItem {
   attachments?: UploadedFile[];
   tools?: ToolItem[];
   streaming?: boolean;
+  activity?: string;
 }
 
 const STREAM_KEY = 'streaming';
@@ -165,6 +166,77 @@ const ToolCard: React.FC<{ tool: ToolItem }> = ({ tool }) => {
               </pre>
             </div>
           )}
+        </div>
+      )}
+    </div>
+  );
+};
+
+// toolActivityLabel turns a raw agy tool name into a short, human status that
+// can replace a growing list of tool cards while the agent works.
+function toolActivityLabel(name: string): string {
+  const tool = name.toLowerCase();
+  if (!tool) return 'Working…';
+  if (tool.includes('ask_question') || tool.includes('permission')) return 'Waiting for your input…';
+  if (tool.includes('subagent') || tool.includes('manage_task') || tool.includes('run_workflow')) return 'Running a subtask…';
+  if (tool.includes('generate_image')) return 'Generating an image…';
+  if (tool.includes('browser')) return 'Browsing…';
+  if (tool.includes('run_command') || tool.includes('send_command_input') || tool.includes('command_status') || tool === 'wait') {
+    return 'Running a command…';
+  }
+  if (tool.includes('search_web') || tool.includes('marketplace')) return 'Searching the web…';
+  if (tool.includes('view_file') || tool.includes('read_') || tool.includes('list_dir') || tool.includes('list_resources')) {
+    return 'Reading files…';
+  }
+  if (tool.includes('find_by_name') || tool.includes('grep')) return 'Searching the workspace…';
+  if (tool.includes('write_to_file') || tool.includes('replace_file_content') || tool.includes('sed_file') || tool.includes('notebook_edit')) {
+    return 'Editing files…';
+  }
+  if (tool.includes('finish')) return 'Finishing up…';
+  return 'Working…';
+}
+
+// ActivityLine shows one status that changes while the agent runs, then folds
+// all completed tool calls into a single expandable summary.
+const ActivityLine: React.FC<{ activity?: string; streaming?: boolean; tools?: ToolItem[] }> = ({
+  activity,
+  streaming,
+  tools,
+}) => {
+  const [expanded, setExpanded] = useState(false);
+  const toolCount = tools?.length ?? 0;
+
+  if (streaming) {
+    return (
+      <div className="mb-1.5 flex items-center gap-1.5 rounded-md border border-hair bg-[#08080a] px-2 py-1.5">
+        <Loader2 className="h-3 w-3 shrink-0 animate-spin text-ink-3" />
+        <span className="truncate text-[11px] text-ink-2">{activity || 'Thinking…'}</span>
+      </div>
+    );
+  }
+
+  if (toolCount === 0) return null;
+
+  return (
+    <div className="mb-1.5 overflow-hidden rounded-md border border-hair bg-[#08080a]">
+      <button
+        type="button"
+        onClick={() => setExpanded((value) => !value)}
+        className="flex w-full items-center gap-1.5 px-2 py-1.5 text-left"
+      >
+        <Wrench className="h-3 w-3 shrink-0 text-ink-3" />
+        <span className="truncate text-[11px] text-ink-2">
+          {toolCount} {toolCount === 1 ? 'tool' : 'tools'} used
+        </span>
+        <ChevronDown
+          className={`ml-auto h-3 w-3 shrink-0 text-ink-4 transition-transform ${expanded ? 'rotate-180' : ''}`}
+        />
+      </button>
+      {expanded && (
+        <div className="space-y-1.5 border-t border-hair px-2 py-2">
+          {tools?.map((tool) => (
+            <ToolCard key={tool.id} tool={tool} />
+          ))}
         </div>
       )}
     </div>
@@ -368,7 +440,7 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, request, onClose
           content: text || 'Review the attached document.',
           attachments,
         },
-        { key: STREAM_KEY, role: 'assistant', content: '', streaming: true },
+        { key: STREAM_KEY, role: 'assistant', content: '', streaming: true, activity: 'Thinking…' },
       ]);
       setInput('');
       setPending([]);
@@ -405,7 +477,7 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, request, onClose
                     .map((key) => stepTextsRef.current[key])
                     .filter(Boolean)
                     .join('\n\n');
-                  updateStreaming({ content: combined });
+                  updateStreaming(combined ? { content: combined, activity: '' } : { content: combined });
                   break;
                 }
                 case 'tool': {
@@ -423,7 +495,8 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, request, onClose
                       const existing = tools.findIndex((entry) => entry.id === tool.id);
                       if (existing >= 0) tools[existing] = tool;
                       else tools.push(tool);
-                      return { ...item, tools };
+                      const done = tool.state.toUpperCase() === 'DONE';
+                      return { ...item, tools, activity: done ? 'Thinking…' : toolActivityLabel(tool.name) };
                     }),
                   );
                   break;
@@ -779,11 +852,7 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, request, onClose
                 }
 
                 if (item.role === 'tool') {
-                  return (
-                    <div key={item.key} className="space-y-1.5">
-                      {item.tools?.map((tool) => <ToolCard key={tool.id} tool={tool} />)}
-                    </div>
-                  );
+                  return <ActivityLine key={item.key} tools={item.tools} />;
                 }
 
                 return (
@@ -793,12 +862,8 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, request, onClose
                       <span className="text-[11px] uppercase tracking-[0.08em] text-ink-4">agy</span>
                       {item.streaming && <Loader2 className="h-2.5 w-2.5 animate-spin text-ink-4" />}
                     </div>
-                    {item.tools && item.tools.length > 0 && (
-                      <div className="mb-1.5 space-y-1.5">
-                        {item.tools.map((tool) => (
-                          <ToolCard key={tool.id} tool={tool} />
-                        ))}
-                      </div>
+                    {((item.streaming && item.activity) || (!item.streaming && item.tools && item.tools.length > 0)) && (
+                      <ActivityLine activity={item.activity} streaming={item.streaming} tools={item.tools} />
                     )}
                     {item.content && (
                       <div className="rounded-card border border-hair bg-[#09090b] px-3 py-2.5">

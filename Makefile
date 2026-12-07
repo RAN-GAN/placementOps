@@ -1,7 +1,8 @@
 .PHONY: all build build-web build-cli web clean test sync release release-linux release-darwin release-windows doctor
 
-# Custom GOPATH to avoid permission conflicts
-export GOPATH := $(HOME)/.go
+# Default to the active Go environment while allowing GOPATH overrides
+GOPATH ?= $(shell go env GOPATH)
+export GOPATH
 
 BINARY := placement
 CMD := ./cmd/placement

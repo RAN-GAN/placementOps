@@ -9,7 +9,7 @@
 
 - **🤖 AI ingestion from the dashboard**:
   - Pick **Add drive → AI ingestion**, then paste a notice or drop a PDF/DOCX/screenshot.
-  - The server drives `agy` over `--input-format stream-json`, streams the agent's text and tool calls into a live drawer, and records the drive through `./placement record`.
+  - The server drives `agy` over `--input-format stream-json`, streams the agent's text and tool activity into a live drawer, and extracts a draft JSON payload for review before recording.
   - Conversations and messages persist in SQLite, and each conversation keeps a warm `agy` worker alive so follow-up questions reuse the same process and session.
 - **📄 Canonical Git-Diffable Files**:
   - `data/applications.md`: Human-readable summary table of all drives.
@@ -113,7 +113,7 @@ Open `http://localhost:8080`. The server finds `agy` in `$PATH` or `~/.local/bin
 3. Paste a WhatsApp/Telegram/email notice, or drop a recruitment document.
 4. Click **Evaluate with agy**.
 
-The assistant drawer opens and streams the evaluation. `agy` reads `profile.json`, applies the placement skill, and runs `./placement record --json '<payload>'`. The dashboard refreshes the pipeline as soon as the record is written.
+The assistant drawer opens and streams the evaluation. `agy` reads `profile.json`, applies the placement skill, and outputs a draft JSON payload in draft-only mode. Review or edit the payload in the **Review & record payload** dialog and click **Record payload** to persist the drive and refresh the pipeline.
 
 You can also ask follow-up questions in the same drawer ("build a 7-day prep plan", "which drives should I prioritize?"). The server resumes the persisted conversation.
 

@@ -111,7 +111,8 @@ Usage:
 
 Commands:
   web                  Launch embedded React web dashboard server
-  record               Record a placement notice (JSON from flag, file, or stdin)
+  record               Record or update a placement notice (JSON from flag, file, or stdin)
+  update               Update an existing placement by ID (JSON from flag, file, or stdin)
   list                 Print placement drives table in terminal
   status               Update application status (e.g., status 1 Applied)
   notes                Update application notes (e.g., notes 1 "Cleared round 1")
@@ -127,7 +128,8 @@ Flags for 'web':
   --port <port>        Port to serve on (default: 8080)
   --host <host>        Host to bind on (default: 127.0.0.1)
 
-Flags for 'record':
+Flags for 'record' / 'update':
+  --id <id>            Placement ID (for 'update', or passed as first positional arg)
   --json <json-str>    JSON string with placement details (use '-' for stdin)
   --json-file <path>   Path to JSON file with placement details
   --source <source>    Source identifier (default: "agent")
@@ -214,35 +216,15 @@ func main() {
 		}
 
 	case "record":
-		if os.Getenv("PLACEMENT_AGENT_DRAFT_ONLY") == "1" {
-			fmt.Fprintln(os.Stderr, "ERROR: direct recording is disabled during agent runs. Return a JSON record_payload draft for user confirmation in the UI.")
-			os.Exit(2)
-		}
 		fs := flag.NewFlagSet("record", flag.ExitOnError)
 		jsonStr := fs.String("json", "", "JSON string payload")
 		jsonFile := fs.String("json-file", "", "JSON file path")
 		source := fs.String("source", "agent", "Source identifier")
 		_ = fs.Parse(cmdArgs)
 
-		var payloadBytes []byte
-		if *jsonStr == "-" {
-			data, err := io.ReadAll(os.Stdin)
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "Error reading stdin: %v\n", err)
-				os.Exit(1)
-			}
-			payloadBytes = data
-		} else if *jsonFile != "" {
-			data, err := os.ReadFile(*jsonFile)
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "Error reading file %s: %v\n", *jsonFile, err)
-				os.Exit(1)
-			}
-			payloadBytes = data
-		} else if *jsonStr != "" {
-			payloadBytes = []byte(*jsonStr)
-		} else {
-			fmt.Fprintf(os.Stderr, "Error: --json or --json-file must be provided\n")
+		payloadBytes, err := readPayloadBytes(*jsonStr, *jsonFile)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 			os.Exit(1)
 		}
 
@@ -252,30 +234,77 @@ func main() {
 			os.Exit(1)
 		}
 
-		if err := validatePlacement(&p); err != nil {
+		if err := validatePlacementFields(&p, p.ID == 0); err != nil {
 			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 			os.Exit(1)
 		}
 
-		saved, err := repo.AddPlacement(&p, *source)
+		saved, updated, err := repo.UpsertPlacement(&p, *source)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "Error recording placement: %v\n", err)
 			os.Exit(1)
 		}
 
-		receipt := map[string]interface{}{
-			"status":        "ok",
-			"id":            saved.ID,
-			"report_number": saved.ReportNumber,
-			"company_name":  saved.CompanyName,
-			"role":          saved.Role,
-			"verdict":       saved.EligibilityVerdict,
-			"match_score":   saved.MatchScore,
-			"status_value":  saved.Status,
-			"report_path":   saved.ReportPath,
+		action := "created"
+		if updated {
+			action = "updated"
 		}
-		receiptJSON, _ := json.MarshalIndent(receipt, "", "  ")
-		fmt.Println(string(receiptJSON))
+		printPlacementReceipt(saved, action)
+
+	case "update":
+		fs := flag.NewFlagSet("update", flag.ExitOnError)
+		idFlag := fs.Int64("id", 0, "Placement ID to update")
+		jsonStr := fs.String("json", "", "JSON string payload")
+		jsonFile := fs.String("json-file", "", "JSON file path")
+		source := fs.String("source", "agent", "Source identifier")
+
+		parseArgs := cmdArgs
+		targetID := int64(0)
+		if len(cmdArgs) > 0 && !strings.HasPrefix(cmdArgs[0], "-") {
+			parsedID, parseErr := strconv.ParseInt(cmdArgs[0], 10, 64)
+			if parseErr != nil {
+				fmt.Fprintf(os.Stderr, "Invalid id: %s\n", cmdArgs[0])
+				os.Exit(1)
+			}
+			targetID = parsedID
+			parseArgs = cmdArgs[1:]
+		}
+		_ = fs.Parse(parseArgs)
+		if targetID == 0 {
+			targetID = *idFlag
+		}
+
+		payloadBytes, err := readPayloadBytes(*jsonStr, *jsonFile)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			os.Exit(1)
+		}
+
+		var p models.Placement
+		if err := json.Unmarshal(payloadBytes, &p); err != nil {
+			fmt.Fprintf(os.Stderr, "Error parsing JSON: %v\n", err)
+			os.Exit(1)
+		}
+		if targetID == 0 {
+			targetID = p.ID
+		}
+		if targetID <= 0 {
+			fmt.Fprintf(os.Stderr, "Usage: placement update <id> --json '<json>'\n")
+			os.Exit(1)
+		}
+		p.ID = targetID
+
+		if err := validatePlacementFields(&p, false); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			os.Exit(1)
+		}
+
+		saved, err := repo.MergeUpdatePlacement(targetID, &p, *source)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error updating placement: %v\n", err)
+			os.Exit(1)
+		}
+		printPlacementReceipt(saved, "updated")
 
 	case "list":
 		fs := flag.NewFlagSet("list", flag.ExitOnError)
@@ -432,8 +461,46 @@ func main() {
 	}
 }
 
-func validatePlacement(p *models.Placement) error {
-	if strings.TrimSpace(p.CompanyName) == "" || strings.TrimSpace(p.Role) == "" {
+func readPayloadBytes(jsonStr, jsonFile string) ([]byte, error) {
+	if jsonStr == "-" {
+		data, err := io.ReadAll(os.Stdin)
+		if err != nil {
+			return nil, fmt.Errorf("reading stdin: %w", err)
+		}
+		return data, nil
+	}
+	if jsonFile != "" {
+		data, err := os.ReadFile(jsonFile)
+		if err != nil {
+			return nil, fmt.Errorf("reading file %s: %w", jsonFile, err)
+		}
+		return data, nil
+	}
+	if jsonStr != "" {
+		return []byte(jsonStr), nil
+	}
+	return nil, fmt.Errorf("--json or --json-file must be provided")
+}
+
+func printPlacementReceipt(saved *models.Placement, action string) {
+	receipt := map[string]interface{}{
+		"status":        "ok",
+		"action":        action,
+		"id":            saved.ID,
+		"report_number": saved.ReportNumber,
+		"company_name":  saved.CompanyName,
+		"role":          saved.Role,
+		"verdict":       saved.EligibilityVerdict,
+		"match_score":   saved.MatchScore,
+		"status_value":  saved.Status,
+		"report_path":   saved.ReportPath,
+	}
+	receiptJSON, _ := json.MarshalIndent(receipt, "", "  ")
+	fmt.Println(string(receiptJSON))
+}
+
+func validatePlacementFields(p *models.Placement, requireIdentity bool) error {
+	if requireIdentity && (strings.TrimSpace(p.CompanyName) == "" || strings.TrimSpace(p.Role) == "") {
 		return fmt.Errorf("company_name and role are required")
 	}
 	if p.MatchScore < 0 || p.MatchScore > 100 {

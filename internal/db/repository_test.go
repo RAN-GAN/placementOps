@@ -113,3 +113,94 @@ func TestRepository_AddAndListPlacement(t *testing.T) {
 		t.Errorf("expected AvgCTC 32.0, got %f", metrics.AvgCTC)
 	}
 }
+
+func TestRepository_UpsertAndUpdatePlacement(t *testing.T) {
+	tempDir := t.TempDir()
+	database, err := db.Open(filepath.Join(tempDir, "test.db"))
+	if err != nil {
+		t.Fatalf("failed to open database: %v", err)
+	}
+	defer database.Close()
+
+	repo := db.NewRepository(database, tempDir)
+
+	initial := &models.Placement{
+		CompanyName:        "Trainery One India",
+		Role:               "Software Engineering Intern",
+		JobType:            "6-Month Internship",
+		Tier:               "Dream",
+		Stipend:            "25000/month",
+		EligibilityVerdict: models.VerdictEligible,
+		MatchScore:         80,
+		Deadline:           "2026-12-10 18:00",
+		ApplyURL:           "https://trainery.example/apply",
+		Status:             models.StatusApplied,
+		Notes:              "Applied on portal",
+		PrepInsights:       []string{"Revise SQL joins"},
+	}
+
+	created, updated, err := repo.UpsertPlacement(initial, "agent")
+	if err != nil {
+		t.Fatalf("initial UpsertPlacement failed: %v", err)
+	}
+	if updated {
+		t.Fatalf("expected created=false for initial insert")
+	}
+
+	// Re-recording / updating the same company + role (even with updated deadline/OA date
+	// and defaulted StatusDiscovered) must update the existing drive without duplicate errors.
+	incoming := &models.Placement{
+		CompanyName:  "trainery one india",
+		Role:         "software engineering intern",
+		Deadline:     "2026-12-12 23:59",
+		OADate:       "2026-12-15",
+		MatchScore:   85,
+		Status:       models.StatusDiscovered,
+		RoundNotes:   "OA link received",
+		ApplyURL:     "https://trainery.example/apply",
+		PrepInsights: []string{"Practice arrays and REST APIs"},
+	}
+
+	saved, wasUpdated, err := repo.UpsertPlacement(incoming, "agent")
+	if err != nil {
+		t.Fatalf("update UpsertPlacement failed: %v", err)
+	}
+	if !wasUpdated {
+		t.Fatalf("expected wasUpdated=true when updating existing placement")
+	}
+	if saved.ID != created.ID {
+		t.Fatalf("expected same ID %d, got %d", created.ID, saved.ID)
+	}
+	if saved.Deadline != "2026-12-12 23:59" || saved.OADate != "2026-12-15" {
+		t.Fatalf("expected updated dates, got deadline=%q oa_date=%q", saved.Deadline, saved.OADate)
+	}
+	if saved.Status != models.StatusApplied {
+		t.Fatalf("expected progressed status %q to be preserved when incoming defaulted to Discovered, got %q", models.StatusApplied, saved.Status)
+	}
+	if saved.Notes != "Applied on portal" || saved.Stipend != "25000/month" {
+		t.Fatalf("expected omitted fields to be preserved, got notes=%q stipend=%q", saved.Notes, saved.Stipend)
+	}
+
+	list, err := repo.ListPlacements("All", "")
+	if err != nil {
+		t.Fatalf("list failed: %v", err)
+	}
+	if len(list) != 1 {
+		t.Fatalf("expected 1 placement after upsert, got %d", len(list))
+	}
+
+	// Explicit status progression via MergeUpdatePlacement logs history.
+	progressed, err := repo.MergeUpdatePlacement(created.ID, &models.Placement{
+		Status: models.StatusOA,
+	}, "agent")
+	if err != nil {
+		t.Fatalf("MergeUpdatePlacement status update failed: %v", err)
+	}
+	if progressed.Status != models.StatusOA {
+		t.Fatalf("expected status OA Scheduled, got %q", progressed.Status)
+	}
+	history, err := repo.GetStatusHistory(created.ID)
+	if err != nil || len(history) < 2 {
+		t.Fatalf("expected status history entry for update, got len=%d err=%v", len(history), err)
+	}
+}

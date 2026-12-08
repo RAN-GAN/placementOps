@@ -3,7 +3,6 @@ package agent
 import (
 	"context"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -223,29 +222,5 @@ func TestBinarySupportsStreamInput(t *testing.T) {
 	}
 	if BinarySupportsStreamInput(withoutFlag) {
 		t.Fatal("expected missing --input-format to be reported unsupported")
-	}
-}
-
-func TestRecordShimBlocksRecord(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("shim script is POSIX-only")
-	}
-	dir := t.TempDir()
-	shimDir, cleanup, err := makeRecordShim(dir)
-	if err != nil {
-		t.Fatalf("make shim: %v", err)
-	}
-	defer cleanup()
-
-	cmd := exec.Command(filepath.Join(shimDir, "placement"), "record")
-	out, err := cmd.CombinedOutput()
-	if err == nil {
-		t.Fatalf("expected the shim to reject record, output: %s", out)
-	}
-	if exitErr, ok := err.(*exec.ExitError); !ok || exitErr.ExitCode() != 2 {
-		t.Fatalf("expected exit code 2, got %v (%s)", err, out)
-	}
-	if !strings.Contains(string(out), "direct recording is disabled") {
-		t.Fatalf("unexpected shim output: %s", out)
 	}
 }

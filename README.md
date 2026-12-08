@@ -9,7 +9,7 @@
 
 - **🤖 AI ingestion from the dashboard**:
   - Pick **Add drive → AI ingestion**, then paste a notice or drop a PDF/DOCX/screenshot.
-  - The server drives `agy` over `--input-format stream-json`, streams the agent's text and tool activity into a live drawer, and extracts a draft JSON payload for review before recording.
+  - The server drives `agy` over `--input-format stream-json`, streams the agent's text and tool activity into a live drawer, and automatically persists `agy`'s evaluations and drive updates to the tracker.
   - Conversations and messages persist in SQLite, and each conversation keeps a warm `agy` worker alive so follow-up questions reuse the same process and session.
 - **📄 Canonical Git-Diffable Files**:
   - `data/applications.md`: Human-readable summary table of all drives.
@@ -21,7 +21,7 @@
   - Zero npm/node dependencies needed at runtime; the SPA is embedded into the single Go binary via `embed.FS`.
   - Interactive **Kanban Pipeline Board**, sortable **Data Table**, **Funnel Velocity Analytics**, and company detail drawer.
   - **agy assistant**: markdown replies, tool badges, attachment pills, prompt chips, stop generation, and a persistent conversation history switcher (load or delete past sessions).
-- **⌨️ Direct CLI**: `list`, `get`, `record`, `status`, `notes`, `sync`, and `profile` remain available for scripts and terminal work.
+- **⌨️ Direct CLI**: `list`, `get`, `record`, `update`, `status`, `notes`, `sync`, and `profile` remain available for scripts and terminal work.
 
 ---
 
@@ -113,7 +113,7 @@ Open `http://localhost:8080`. The server finds `agy` in `$PATH` or `~/.local/bin
 3. Paste a WhatsApp/Telegram/email notice, or drop a recruitment document.
 4. Click **Evaluate with agy**.
 
-The assistant drawer opens and streams the evaluation. `agy` reads `profile.json`, applies the placement skill, and outputs a draft JSON payload in draft-only mode. Review or edit the payload in the **Review & record payload** dialog and click **Record payload** to persist the drive and refresh the pipeline.
+The assistant drawer opens and streams the evaluation. `agy` reads `profile.json`, applies the placement skill, and automatically records or updates the drive in your tracker while refreshing the pipeline.
 
 You can also ask follow-up questions in the same drawer ("build a 7-day prep plan", "which drives should I prioritize?"). The server resumes the persisted conversation.
 
@@ -157,7 +157,8 @@ Apply Link: https://amazon.jobs/university/sde1-2026
 | `placement status` | Update drive status | `./placement status 1 "OA Scheduled"` |
 | `placement notes` | Update interview notes | `./placement notes 1 "Cleared technical round 1"` |
 | `placement get` | View full details as JSON | `./placement get 1` |
-| `placement record` | Record placement from JSON | `./placement record --json '{...}'` |
+| `placement record` | Record or update placement from JSON | `./placement record --json '{...}'` |
+| `placement update` | Update an existing placement by ID | `./placement update 1 --json '{...}'` |
 | `placement sync` | Rebuild markdown & SQLite index | `./placement sync` / `./placement sync --check` |
 | `placement profile`| Inspect candidate profile | `./placement profile` |
 | `placement doctor`| Check local setup and agy availability | `./placement doctor` |

@@ -216,6 +216,7 @@ func (s *Server) handleAgentStream(w http.ResponseWriter, r *http.Request) {
 	savedTools := map[string]bool{}
 	pipelineDirty := false
 	pipelineSent := false
+	cliMutated := false
 	lastError := ""
 	var result *agent.Result
 
@@ -296,9 +297,14 @@ func (s *Server) handleAgentStream(w http.ResponseWriter, r *http.Request) {
 				})
 				savedTools[key] = true
 			}
-			if !pipelineDirty && looksLikeRecord(event) {
-				pipelineDirty = true
-				notifyPipeline()
+			if looksLikePlacementMutation(event) {
+				if !pipelineDirty {
+					pipelineDirty = true
+					notifyPipeline()
+				}
+				if strings.EqualFold(event.State, "DONE") && looksLikeSuccessfulMutation(event) {
+					cliMutated = true
+				}
 			}
 
 		case "error":
@@ -373,6 +379,24 @@ func (s *Server) handleAgentStream(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
+	// Automatically persist/update placement if the agent returned a structured
+	// decision JSON without already executing a placement CLI mutation.
+	if status == "ok" && !cliMutated && finalText != "" {
+		if payload := extractPlacementPayloadJSON(finalText); payload != "" {
+			var p models.Placement
+			if err := json.Unmarshal([]byte(payload), &p); err == nil {
+				if strings.TrimSpace(p.CompanyName) != "" && strings.TrimSpace(p.Role) != "" &&
+					p.MatchScore >= 0 && p.MatchScore <= 100 &&
+					(p.Status == "" || isValidStatus(p.Status)) &&
+					(p.EligibilityVerdict == "" || isValidVerdict(p.EligibilityVerdict)) {
+					if _, _, err := s.repo.UpsertPlacement(&p, "agent"); err == nil {
+						pipelineDirty = true
+					}
+				}
+			}
+		}
+	}
+
 	if pipelineDirty {
 		notifyPipeline()
 	}
@@ -389,15 +413,6 @@ func (s *Server) handleAgentStream(w http.ResponseWriter, r *http.Request) {
 	if result != nil {
 		done["num_turns"] = 1
 		done["usage"] = result.Usage
-	}
-	// P3.2: extract draft payload (no auto-record)
-	if finalText != "" {
-		if payload := extractDraftPayloadJSON(finalText); payload != "" {
-			draftID, err := s.repo.CreateAgentDraft(conversationID, runID, payload)
-			if err == nil {
-				sse.Send("record_draft", map[string]any{"draft_id": draftID, "payload": json.RawMessage(payload)})
-			}
-		}
 	}
 	// P3.2: persist run metadata
 	if runID > 0 {
@@ -494,12 +509,40 @@ func combineStepTexts(stepTexts map[int]string) string {
 	return strings.Join(parts, "\n\n")
 }
 
-func looksLikeRecord(event agent.Event) bool {
+func looksLikePlacementMutation(event agent.Event) bool {
 	haystack := strings.ToLower(event.ToolName + " " + event.ToolInput + " " + event.ToolOutput)
-	if strings.Contains(haystack, "placement record") || strings.Contains(haystack, "placement-tracker record") {
-		return true
+	for _, marker := range []string{
+		"placement record",
+		"placement-tracker record",
+		"cmd/placement record",
+		"placement update",
+		"placement-tracker update",
+		"cmd/placement update",
+		"placement status",
+		"cmd/placement status",
+		"placement notes",
+		"cmd/placement notes",
+	} {
+		if strings.Contains(haystack, marker) {
+			return true
+		}
 	}
 	return strings.Contains(haystack, "\"report_path\"") && strings.Contains(haystack, "\"status\"")
+}
+
+func looksLikeSuccessfulMutation(event agent.Event) bool {
+	out := strings.TrimSpace(event.ToolOutput)
+	if out == "" {
+		return false
+	}
+	lower := strings.ToLower(out)
+	if strings.Contains(lower, "error:") || strings.Contains(lower, "error recording") || strings.Contains(lower, "error updating") {
+		return false
+	}
+	return strings.Contains(out, `"status": "ok"`) ||
+		strings.Contains(out, `"status":"ok"`) ||
+		strings.Contains(out, `"report_path"`) ||
+		strings.Contains(out, "✓ Placement #")
 }
 
 func truncateText(value string, limit int) string {
@@ -509,11 +552,11 @@ func truncateText(value string, limit int) string {
 	return value[:limit] + "\n… truncated"
 }
 
-func extractDraftPayloadJSON(text string) string {
+func extractPlacementPayloadJSON(text string) string {
 	return extractJSONObject(text, func(obj map[string]any) bool {
 		company, _ := obj["company_name"].(string)
 		role, _ := obj["role"].(string)
-		return strings.TrimSpace(company) != "" || strings.TrimSpace(role) != "" || (obj["company_name"] != nil && obj["role"] != nil)
+		return strings.TrimSpace(company) != "" && strings.TrimSpace(role) != ""
 	})
 }
 

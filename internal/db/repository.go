@@ -32,10 +32,26 @@ func (r *Repository) GetNextReportNumber() (int, error) {
 }
 
 func (r *Repository) AddPlacement(p *models.Placement, source string) (*models.Placement, error) {
-	// Basic duplicate detection: same company+role (case-insensitive) with same deadline or URL.
-	if existingID, dup := r.findPossibleDuplicate(p); dup {
-		return nil, fmt.Errorf("possible duplicate: similar placement already exists (id=%d, company=%s, role=%s). Use a different role/deadline or delete the existing entry first", existingID, p.CompanyName, p.Role)
+	return r.insertPlacement(p, source)
+}
+
+// UpsertPlacement updates an existing placement if p.ID > 0 or if a matching
+// company+role drive already exists, otherwise inserts a new placement.
+// Returns the saved placement, whether an existing drive was updated, and any error.
+func (r *Repository) UpsertPlacement(p *models.Placement, source string) (*models.Placement, bool, error) {
+	if p.ID > 0 {
+		updated, err := r.MergeUpdatePlacement(p.ID, p, source)
+		return updated, err == nil, err
 	}
+	if existingID, ok := r.findMatchingPlacement(p); ok {
+		updated, err := r.MergeUpdatePlacement(existingID, p, source)
+		return updated, err == nil, err
+	}
+	created, err := r.insertPlacement(p, source)
+	return created, false, err
+}
+
+func (r *Repository) insertPlacement(p *models.Placement, source string) (*models.Placement, error) {
 	if p.ReportNumber <= 0 {
 		nextNum, err := r.GetNextReportNumber()
 		if err != nil {
@@ -413,35 +429,180 @@ func (r *Repository) SyncAllToMarkdown() error {
 	return UpdateApplicationsMarkdown(tablePath, placements)
 }
 
-func (r *Repository) findPossibleDuplicate(p *models.Placement) (int64, bool) {
+func (r *Repository) findMatchingPlacement(p *models.Placement) (int64, bool) {
 	company := strings.TrimSpace(strings.ToLower(p.CompanyName))
 	role := strings.TrimSpace(strings.ToLower(p.Role))
 	if company == "" || role == "" {
 		return 0, false
 	}
-	rows, err := r.db.Query(`SELECT id, company_name, role, deadline, apply_url FROM placements`)
+	rows, err := r.db.Query(`SELECT id, company_name, role, deadline, apply_url, graduation_year FROM placements ORDER BY id DESC`)
 	if err != nil {
 		return 0, false
 	}
 	defer rows.Close()
+
+	var fallbackID int64
 	for rows.Next() {
 		var id int64
 		var c, role2, deadline, url string
-		if err := rows.Scan(&id, &c, &role2, &deadline, &url); err != nil {
+		var gradYear int
+		if err := rows.Scan(&id, &c, &role2, &deadline, &url, &gradYear); err != nil {
 			continue
 		}
 		if strings.TrimSpace(strings.ToLower(c)) != company || strings.TrimSpace(strings.ToLower(role2)) != role {
 			continue
 		}
-		// same company+role: flag if URL matches, or deadline matches, or both empty
+		if p.GraduationYear > 0 && gradYear > 0 && p.GraduationYear != gradYear {
+			continue
+		}
 		urlMatch := strings.TrimSpace(p.ApplyURL) != "" && strings.EqualFold(strings.TrimSpace(p.ApplyURL), strings.TrimSpace(url))
 		deadlineMatch := strings.TrimSpace(p.Deadline) != "" && strings.EqualFold(strings.TrimSpace(p.Deadline), strings.TrimSpace(deadline))
-		bothNoKey := strings.TrimSpace(p.ApplyURL) == "" && strings.TrimSpace(p.Deadline) == "" && strings.TrimSpace(url) == "" && strings.TrimSpace(deadline) == ""
-		if urlMatch || deadlineMatch || bothNoKey {
+		if urlMatch || deadlineMatch {
 			return id, true
 		}
+		if fallbackID == 0 {
+			fallbackID = id
+		}
+	}
+	if fallbackID > 0 {
+		return fallbackID, true
 	}
 	return 0, false
+}
+
+// MergeUpdatePlacement updates an existing placement record, merging non-empty
+// incoming fields over existing values, logging any status transition, and
+// refreshing the markdown report and applications.md.
+func (r *Repository) MergeUpdatePlacement(id int64, incoming *models.Placement, source string) (*models.Placement, error) {
+	existing, err := r.GetPlacement(id)
+	if err != nil {
+		return nil, fmt.Errorf("placement not found: %w", err)
+	}
+
+	merged := *existing
+	pick := func(cur, next string) string {
+		if strings.TrimSpace(next) != "" {
+			return next
+		}
+		return cur
+	}
+
+	merged.CompanyName = pick(merged.CompanyName, incoming.CompanyName)
+	merged.Role = pick(merged.Role, incoming.Role)
+	merged.JobType = pick(merged.JobType, incoming.JobType)
+	merged.Tier = pick(merged.Tier, incoming.Tier)
+	merged.Location = pick(merged.Location, incoming.Location)
+	merged.CTC = pick(merged.CTC, incoming.CTC)
+	if incoming.CTCNumeric > 0 {
+		merged.CTCNumeric = incoming.CTCNumeric
+	}
+	merged.Stipend = pick(merged.Stipend, incoming.Stipend)
+	if incoming.EligibilityVerdict != "" {
+		merged.EligibilityVerdict = incoming.EligibilityVerdict
+	}
+	if len(incoming.EligibilityReasons) > 0 {
+		merged.EligibilityReasons = incoming.EligibilityReasons
+	}
+	if incoming.MinCGPA > 0 {
+		merged.MinCGPA = incoming.MinCGPA
+	}
+	if len(incoming.AllowedBranches) > 0 {
+		merged.AllowedBranches = incoming.AllowedBranches
+	}
+	if incoming.GraduationYear > 0 {
+		merged.GraduationYear = incoming.GraduationYear
+	}
+	if incoming.MatchScore > 0 {
+		merged.MatchScore = incoming.MatchScore
+	}
+	if len(incoming.MatchingSkills) > 0 {
+		merged.MatchingSkills = incoming.MatchingSkills
+	}
+	if len(incoming.MissingSkills) > 0 {
+		merged.MissingSkills = incoming.MissingSkills
+	}
+	if len(incoming.PrepInsights) > 0 {
+		merged.PrepInsights = incoming.PrepInsights
+	}
+	if len(incoming.SelectionRounds) > 0 {
+		merged.SelectionRounds = incoming.SelectionRounds
+	}
+	merged.Deadline = pick(merged.Deadline, incoming.Deadline)
+	merged.OADate = pick(merged.OADate, incoming.OADate)
+	merged.InterviewDate = pick(merged.InterviewDate, incoming.InterviewDate)
+	merged.ApplyURL = pick(merged.ApplyURL, incoming.ApplyURL)
+	merged.RawMessage = pick(merged.RawMessage, incoming.RawMessage)
+	merged.Notes = pick(merged.Notes, incoming.Notes)
+	merged.Source = pick(merged.Source, incoming.Source)
+	merged.ContactPerson = pick(merged.ContactPerson, incoming.ContactPerson)
+	merged.ContactEmail = pick(merged.ContactEmail, incoming.ContactEmail)
+	merged.FollowUpDate = pick(merged.FollowUpDate, incoming.FollowUpDate)
+	merged.RejectionReason = pick(merged.RejectionReason, incoming.RejectionReason)
+	merged.RoundNotes = pick(merged.RoundNotes, incoming.RoundNotes)
+	merged.UploadedFilesPath = pick(merged.UploadedFilesPath, incoming.UploadedFilesPath)
+
+	statusChanged := false
+	oldStatus := existing.Status
+	if incoming.Status != "" && incoming.Status != existing.Status {
+		// Avoid accidentally resetting a progressed drive back to Discovered
+		// when an AI follow-up payload omits/defaults status.
+		if existing.Status == models.StatusDiscovered || incoming.Status != models.StatusDiscovered || incoming.ID > 0 {
+			merged.Status = incoming.Status
+			statusChanged = true
+		}
+	}
+
+	now := time.Now()
+	merged.UpdatedAt = now
+
+	reportsDir := filepath.Join(r.baseDir, "reports")
+	if reportPath, err := WriteReportFile(&merged, reportsDir); err == nil {
+		merged.ReportPath = reportPath
+	}
+
+	_, err = r.db.Exec(`UPDATE placements SET
+		company_name=?, role=?, job_type=?, tier=?, location=?,
+		ctc=?, ctc_numeric=?, stipend=?, eligibility_verdict=?, eligibility_reasons=?,
+		min_cgpa=?, allowed_branches=?, graduation_year=?, match_score=?,
+		matching_skills=?, missing_skills=?, prep_insights=?, selection_rounds=?,
+		deadline=?, oa_date=?, interview_date=?, apply_url=?, raw_message=?,
+		status=?, notes=?, source=?, contact_person=?, contact_email=?,
+		follow_up_date=?, rejection_reason=?, round_notes=?, report_path=?, uploaded_files_path=?, updated_at=?
+		WHERE id=?`,
+		merged.CompanyName, merged.Role, merged.JobType, merged.Tier, merged.Location,
+		merged.CTC, merged.CTCNumeric, merged.Stipend, string(merged.EligibilityVerdict), StringSliceToJSON(merged.EligibilityReasons),
+		merged.MinCGPA, StringSliceToJSON(merged.AllowedBranches), merged.GraduationYear, merged.MatchScore,
+		StringSliceToJSON(merged.MatchingSkills), StringSliceToJSON(merged.MissingSkills),
+		StringSliceToJSON(merged.PrepInsights), StringSliceToJSON(merged.SelectionRounds),
+		merged.Deadline, merged.OADate, merged.InterviewDate, merged.ApplyURL, merged.RawMessage,
+		string(merged.Status), merged.Notes, merged.Source, merged.ContactPerson, merged.ContactEmail,
+		merged.FollowUpDate, merged.RejectionReason, merged.RoundNotes, merged.ReportPath, merged.UploadedFilesPath, now, id)
+	if err != nil {
+		return nil, fmt.Errorf("failed to update placement: %w", err)
+	}
+
+	if source == "" {
+		source = "agent"
+	}
+	if statusChanged {
+		_, _ = r.db.Exec("INSERT INTO status_history (placement_id, from_status, to_status, changed_at, source, note) VALUES (?, ?, ?, ?, ?, ?)",
+			id, string(oldStatus), string(merged.Status), now, source, "Drive updated")
+		tsvPath := filepath.Join(r.baseDir, "data", "status-log.tsv")
+		_ = AppendStatusLog(tsvPath, models.StatusLogEntry{
+			ID:          id,
+			PlacementID: id,
+			FromStatus:  string(oldStatus),
+			ToStatus:    string(merged.Status),
+			ChangedAt:   now,
+			Source:      source,
+			Note:        "Drive updated",
+		})
+	}
+
+	if err := r.SyncAllToMarkdown(); err != nil {
+		return nil, err
+	}
+	return r.GetPlacement(id)
 }
 
 func (r *Repository) SyncCheck() error {
@@ -474,17 +635,6 @@ func (r *Repository) SyncCheck() error {
 }
 
 func (r *Repository) UpdatePlacementDetails(id int64, p *models.Placement) error {
-	now := time.Now()
-	_, err := r.db.Exec(`UPDATE placements SET company_name=?, role=?, job_type=?, tier=?, location=?, ctc=?, ctc_numeric=?, stipend=?, eligibility_verdict=?, min_cgpa=?, graduation_year=?, match_score=?, deadline=?, oa_date=?, interview_date=?, apply_url=?, status=?, notes=?, source=?, contact_person=?, contact_email=?, follow_up_date=?, rejection_reason=?, round_notes=?, updated_at=? WHERE id=?`,
-		p.CompanyName, p.Role, p.JobType, p.Tier, p.Location, p.CTC, p.CTCNumeric, p.Stipend, string(p.EligibilityVerdict), p.MinCGPA, p.GraduationYear, p.MatchScore, p.Deadline, p.OADate, p.InterviewDate, p.ApplyURL, string(p.Status), p.Notes, p.Source, p.ContactPerson, p.ContactEmail, p.FollowUpDate, p.RejectionReason, p.RoundNotes, now, id)
-	if err != nil {
-		return err
-	}
-	updated, err := r.GetPlacement(id)
-	if err != nil {
-		return err
-	}
-	reportsDir := filepath.Join(r.baseDir, "reports")
-	_, _ = WriteReportFile(updated, reportsDir)
-	return r.SyncAllToMarkdown()
+	_, err := r.MergeUpdatePlacement(id, p, "web")
+	return err
 }

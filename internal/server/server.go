@@ -88,8 +88,6 @@ func (s *Server) Start() error {
 	mux.HandleFunc("/api/agent/stream", s.handleAgentStream)
 	mux.HandleFunc("/api/agent/chat", s.handleAgentStream)
 	mux.HandleFunc("/api/agent/cancel", s.handleAgentCancel)
-	mux.HandleFunc("/api/agent/drafts", s.handleAgentDrafts)
-	mux.HandleFunc("/api/agent/drafts/", s.handleAgentDraftByID)
 	mux.HandleFunc("/api/agent/conversations", s.handleAgentConversations)
 	mux.HandleFunc("/api/agent/conversations/", s.handleAgentConversationByID)
 
@@ -206,10 +204,18 @@ func (s *Server) handlePlacements(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "invalid eligibility_verdict", http.StatusBadRequest)
 			return
 		}
-		if strings.TrimSpace(p.Source) == "" { p.Source = "web_manual" }
-		saved, err := s.repo.AddPlacement(&p, "web_manual")
+		if strings.TrimSpace(p.Source) == "" {
+			p.Source = "web_manual"
+		}
+		var saved *models.Placement
+		var err error
+		if p.ID > 0 {
+			saved, err = s.repo.MergeUpdatePlacement(p.ID, &p, p.Source)
+		} else {
+			saved, err = s.repo.AddPlacement(&p, p.Source)
+		}
 		if err != nil {
-			http.Error(w, "failed to add placement: "+err.Error(), http.StatusInternalServerError)
+			http.Error(w, "failed to save placement: "+err.Error(), http.StatusInternalServerError)
 			return
 		}
 		writeJSON(w, http.StatusCreated, saved)
@@ -257,6 +263,10 @@ func (s *Server) handlePlacementByID(w http.ResponseWriter, r *http.Request) {
 			}
 			if p.Status != "" && !isValidStatus(p.Status) {
 				http.Error(w, "invalid status", http.StatusBadRequest)
+				return
+			}
+			if p.EligibilityVerdict != "" && !isValidVerdict(p.EligibilityVerdict) {
+				http.Error(w, "invalid eligibility_verdict", http.StatusBadRequest)
 				return
 			}
 			if err := s.repo.UpdatePlacementDetails(id, &p); err != nil {
@@ -683,50 +693,4 @@ func (s *Server) handleAgentCancel(w http.ResponseWriter, r *http.Request) {
 	if cancel == nil { http.Error(w, "no active run for conversation", http.StatusNotFound); return }
 	cancel()
 	writeJSON(w, http.StatusOK, map[string]string{"status":"cancelling"})
-}
-
-
-func (s *Server) handleAgentDrafts(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet { http.Error(w, "method not allowed", http.StatusMethodNotAllowed); return }
-	conversationID := strings.TrimSpace(r.URL.Query().Get("conversation_id"))
-	drafts, err := s.repo.ListAgentDrafts(conversationID)
-	if err != nil { http.Error(w, err.Error(), http.StatusInternalServerError); return }
-	writeJSON(w, http.StatusOK, drafts)
-}
-
-func (s *Server) handleAgentDraftByID(w http.ResponseWriter, r *http.Request) {
-	// /api/agent/drafts/{id} or /api/agent/drafts/{id}/approve
-	rel := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/agent/drafts/"), "/")
-	parts := strings.Split(rel, "/")
-	if len(parts) == 0 || parts[0] == "" { http.NotFound(w, r); return }
-	id, err := strconv.ParseInt(parts[0], 10, 64)
-	if err != nil { http.Error(w, "invalid draft id", http.StatusBadRequest); return }
-	if len(parts) == 1 {
-		// GET /api/agent/drafts/{id}
-		if r.Method != http.MethodGet { http.Error(w, "method not allowed", http.StatusMethodNotAllowed); return }
-		draft, err := s.repo.GetAgentDraft(id)
-		if err != nil { http.Error(w, "draft not found", http.StatusNotFound); return }
-		writeJSON(w, http.StatusOK, draft)
-		return
-	}
-	if parts[1] != "approve" { http.NotFound(w, r); return }
-	if r.Method != http.MethodPost { http.Error(w, "method not allowed", http.StatusMethodNotAllowed); return }
-	var body struct { Payload json.RawMessage `json:"payload"` }
-	_ = json.NewDecoder(r.Body).Decode(&body)
-	draft, err := s.repo.GetAgentDraft(id)
-	if err != nil { http.Error(w, "draft not found", http.StatusNotFound); return }
-	if status, _ := draft["status"].(string); status == "recorded" { http.Error(w, "draft already recorded", http.StatusConflict); return }
-	payloadBytes := []byte(body.Payload)
-	if len(bytes.TrimSpace(payloadBytes)) == 0 || string(bytes.TrimSpace(payloadBytes)) == "null" {
-		if p, ok := draft["payload_json"].(string); ok { payloadBytes = []byte(p) }
-	}
-	var p models.Placement
-	if err := json.Unmarshal(payloadBytes, &p); err != nil { http.Error(w, "invalid payload: "+err.Error(), http.StatusBadRequest); return }
-	if strings.TrimSpace(p.CompanyName) == "" || strings.TrimSpace(p.Role) == "" { http.Error(w, "company_name and role are required", http.StatusBadRequest); return }
-	if p.Status != "" && !isValidStatus(p.Status) { http.Error(w, "invalid status", http.StatusBadRequest); return }
-	if p.EligibilityVerdict != "" && !isValidVerdict(p.EligibilityVerdict) { http.Error(w, "invalid eligibility_verdict", http.StatusBadRequest); return }
-	saved, err := s.repo.AddPlacement(&p, "web_confirmed")
-	if err != nil { http.Error(w, err.Error(), http.StatusBadRequest); return }
-	_ = s.repo.MarkAgentDraftRecorded(id, saved.ID)
-	writeJSON(w, http.StatusOK, map[string]any{"status":"recorded","draft_id":id,"placement":saved})
 }

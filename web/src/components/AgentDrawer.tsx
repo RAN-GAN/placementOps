@@ -4,7 +4,6 @@ import {
   ArrowUp,
   Bot,
   ChevronDown,
-  FileJson,
   History,
   Loader2,
   MessageSquarePlus,
@@ -63,7 +62,7 @@ const STREAM_KEY = 'streaming';
 const STORAGE_KEY = 'placement.agent.conversationId';
 
 const PROMPTS = [
-  { label: 'Evaluate a notice', text: 'Evaluate this placement notice against my profile and record it.' },
+  { label: 'Evaluate a notice', text: 'Evaluate this placement notice against my profile and save it to my tracker.' },
   { label: '7-day prep plan', text: 'Build a focused 7-day prep plan for the most relevant drive in my tracker.' },
   { label: 'Where should I apply?', text: 'Which drives in my tracker should I prioritize this week, and why?' },
   { label: 'Draft a follow-up', text: 'Draft a short, professional follow-up email for my latest application.' },
@@ -253,11 +252,6 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, request, onClose
   const [isStreaming, setIsStreaming] = useState(false);
   const [status, setStatus] = useState<AgentStatus | null>(null);
   const [error, setError] = useState('');
-  const [payloadDraft, setPayloadDraft] = useState('');
-  const [payloadStatus, setPayloadStatus] = useState('');
-  const [draftId, setDraftId] = useState<number | null>(null);
-  const [payloadOpen, setPayloadOpen] = useState(false);
-  const [drafts, setDrafts] = useState<any[]>([]);
   const [loadingHistory, setLoadingHistory] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [conversations, setConversations] = useState<AgentConversation[]>([]);
@@ -273,17 +267,8 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, request, onClose
   const loadedRef = useRef(false);
   const stickToBottomRef = useRef(true);
 
-  const resetDraftState = useCallback(() => {
-    setDraftId(null);
-    setPayloadDraft('');
-    setPayloadStatus('');
-    setPayloadOpen(false);
-    setDrafts([]);
-  }, []);
-
   const loadConversation = useCallback(async (id: string) => {
     setLoadingHistory(true);
-    resetDraftState();
     try {
       const data = await fetchAgentConversation(id);
       setConversationId(id);
@@ -297,22 +282,8 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, request, onClose
     } finally {
       setLoadingHistory(false);
     }
-  }, [resetDraftState]);
+  }, []);
 
-
-  const loadDrafts = useCallback(async (convId?: string | null) => {
-    const id = convId ?? activeConversationIdRef.current ?? conversationId;
-    if (!id) {
-      setDrafts([]);
-      return;
-    }
-    try {
-      const r = await fetch(`/api/agent/drafts?conversation_id=${encodeURIComponent(id)}`);
-      if (!r.ok) return;
-      const d = await r.json();
-      setDrafts(Array.isArray(d) ? d : []);
-    } catch {}
-  }, [conversationId]);
   const refreshConversations = useCallback(async () => {
     setHistoryLoading(true);
     try {
@@ -354,7 +325,6 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, request, onClose
           setInput('');
           setPending([]);
           stepTextsRef.current = {};
-          resetDraftState();
         }
       } catch (err) {
         setError(errorMessage(err));
@@ -362,7 +332,7 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, request, onClose
         setDeletingId(null);
       }
     },
-    [conversationId, resetDraftState],
+    [conversationId],
   );
 
   useEffect(() => {
@@ -407,26 +377,14 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, request, onClose
   }, [items, isStreaming]);
 
   useEffect(() => {
-    if (!open) {
-      setPayloadOpen(false);
-      return;
-    }
-    void loadDrafts(conversationId);
-  }, [open, conversationId, loadDrafts]);
-
-  useEffect(() => {
     if (!open) return;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
-      if (payloadOpen) {
-        setPayloadOpen(false);
-        return;
-      }
       onClose();
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [open, onClose, payloadOpen]);
+  }, [open, onClose]);
 
   const updateStreaming = useCallback((patch: Partial<ChatItem>) => {
     setItems((previous) =>
@@ -527,16 +485,6 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, request, onClose
                   onPipelineRefresh();
                   break;
                 }
-                case 'record_draft': {
-                  if (data?.draft_id) setDraftId(Number(data.draft_id));
-                  if (data?.payload) {
-                    try { setPayloadDraft(JSON.stringify(data.payload, null, 2)); setPayloadStatus('Draft payload detected. Review/edit, then click Record.'); }
-                    catch { setPayloadDraft(String(data.payload)); }
-                  }
-                  setPayloadOpen(true);
-                  void loadDrafts(activeConversationIdRef.current);
-                  break;
-                }
                 case 'error': {
                   setError(String(data?.message ?? 'The agent reported an error.'));
                   break;
@@ -600,43 +548,6 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, request, onClose
     }
   };
 
-  const extractPayload = () => {
-    for (let i = items.length - 1; i >= 0; i--) {
-      const m = items[i] as any;
-      if (m.role !== 'assistant') continue;
-      const text = m.content || '';
-      const fence = text.match(/```json\s*([\s\S]*?)```/i) || text.match(/```\s*([\s\S]*?)```/i);
-      const raw = fence ? fence[1] : (text.match(/\{[\s\S]*"company_name"[\s\S]*\}/) || [])[0];
-      if (!raw) continue;
-      try {
-        const obj = JSON.parse(raw);
-        if (obj && obj.company_name && obj.role) return JSON.stringify(obj, null, 2);
-      } catch {}
-    }
-    return '';
-  };
-
-  const recordPayload = async () => {
-    setPayloadStatus('');
-    try {
-      const obj = JSON.parse(payloadDraft);
-      const url = draftId ? `/api/agent/drafts/${draftId}/approve` : '/api/placements';
-      const body = draftId ? JSON.stringify({ payload: obj }) : JSON.stringify(obj);
-      const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
-      const text = await res.text();
-      let data: any = {};
-      try { data = JSON.parse(text); } catch { data = { error: text }; }
-      if (!res.ok) throw new Error(data?.error || text || `HTTP ${res.status}`);
-      const saved = data.placement || data;
-      setPayloadStatus(`Recorded #${saved.report_number ?? saved.id}: ${saved.company_name || obj.company_name}`);
-      if (draftId) setDraftId(null);
-      void loadDrafts(conversationId);
-      onPipelineRefresh();
-    } catch (e: any) {
-      setPayloadStatus(`Error: ${e.message || String(e)}`);
-    }
-  };
-
   const submit = () => {
     if (isStreaming) return;
     if (!input.trim() && pending.length === 0) return;
@@ -654,7 +565,6 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, request, onClose
     setError('');
     setHistoryOpen(false);
     stepTextsRef.current = {};
-    resetDraftState();
   };
 
   if (!open) return null;
@@ -695,22 +605,6 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, request, onClose
           </div>
 
           <div className="ml-auto flex items-center gap-1">
-            {(drafts.length > 0 || items.some((m) => m.role === 'assistant')) && (
-              <button
-                type="button"
-                onClick={() => setPayloadOpen(true)}
-                title="Review drafts"
-                aria-label={drafts.length > 0 ? `Review drafts (${drafts.length})` : 'Review & record payload'}
-                className="relative grid h-7 w-7 place-items-center rounded-md text-ink-2 transition-colors hover:bg-[#1a1a1d] hover:text-white"
-              >
-                <FileJson className="h-3.5 w-3.5" />
-                {drafts.length > 0 && (
-                  <span className="absolute -right-0.5 -top-0.5 grid h-3 min-w-3 place-items-center rounded-full bg-white px-0.5 text-[9px] font-semibold leading-none text-black">
-                    {drafts.length}
-                  </span>
-                )}
-              </button>
-            )}
             <button
               type="button"
               onClick={() => {
@@ -843,7 +737,7 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, request, onClose
               <h3 className="text-[13px] font-semibold text-ink">Placement copilot</h3>
               <p className="mt-1 max-w-[300px] text-[11px] leading-relaxed text-ink-3">
                 Paste a notice, drop a document, or ask about your pipeline. agy reads your profile,
-                evaluates eligibility, and records drives through the CLI.
+                evaluates eligibility, and updates your tracker automatically.
               </p>
               <div className="mt-4 flex flex-wrap justify-center gap-1.5">
                 {PROMPTS.map((prompt) => (
@@ -1004,124 +898,6 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, request, onClose
           </div>
         </div>
       </aside>
-
-      {payloadOpen && (
-        <div className="fixed inset-0 z-[80] flex items-center justify-center p-4">
-          <button
-            type="button"
-            aria-label="Close record payload"
-            onClick={() => setPayloadOpen(false)}
-            className="absolute inset-0 bg-black/70 backdrop-blur-[2px]"
-          />
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="Review and record payload"
-            className="relative flex max-h-[85vh] w-full max-w-[560px] flex-col overflow-hidden rounded-card border border-hair-strong bg-panel shadow-[0_24px_80px_rgba(0,0,0,0.6)]"
-          >
-            <div className="flex items-center justify-between gap-2 border-b border-hair px-3 py-2">
-              <span className="text-[11px] uppercase tracking-[0.06em] text-ink-4">
-                Review &amp; record payload
-                {draftId ? <span className="text-ink-3"> (draft #{draftId})</span> : null}
-              </span>
-              <button
-                type="button"
-                onClick={() => setPayloadOpen(false)}
-                aria-label="Close"
-                className="grid h-6 w-6 place-items-center rounded text-ink-3 transition-colors hover:bg-[#1a1a1d] hover:text-white"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            </div>
-
-            <div className="flex min-h-0 flex-col gap-2 overflow-y-auto p-3">
-              <div className="flex items-center gap-3">
-                <button
-                  type="button"
-                  onClick={() => {
-                    const p = extractPayload();
-                    if (p) {
-                      setPayloadDraft(p);
-                      setDraftId(null);
-                      setPayloadStatus('Payload loaded from chat. Review/edit then record.');
-                    } else {
-                      setPayloadStatus('No JSON placement payload found in assistant messages.');
-                    }
-                  }}
-                  className="text-[11px] text-ink-2 hover:text-white"
-                >
-                  Load from chat
-                </button>
-                <span className="text-[11px] text-ink-4">
-                  {drafts.length} draft{drafts.length === 1 ? '' : 's'}
-                </span>
-              </div>
-
-              {drafts.length > 0 && (
-                <div className="max-h-28 overflow-auto rounded-md border border-hair bg-[#08080a]">
-                  {drafts.map((d: any) => (
-                    <button
-                      key={d.id}
-                      type="button"
-                      onClick={() => {
-                        setDraftId(Number(d.id));
-                        try {
-                          setPayloadDraft(JSON.stringify(JSON.parse(d.payload_json || '{}'), null, 2));
-                        } catch {
-                          setPayloadDraft(d.payload_json || '');
-                        }
-                        setPayloadStatus(`Loaded draft #${d.id} (${d.status}).`);
-                      }}
-                      className={`flex w-full items-center justify-between gap-2 px-2 py-1 text-left text-[11px] hover:bg-[#141416] ${
-                        Number(d.id) === draftId ? 'bg-[#141416]' : ''
-                      }`}
-                    >
-                      <span className="truncate text-ink-2">
-                        #{d.id} {d.status}
-                        {d.placement_id ? ` → placement #${d.placement_id}` : ''}
-                      </span>
-                      <span className="shrink-0 text-ink-4">
-                        {String(d.created_at || '').slice(0, 16).replace('T', ' ')}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              <textarea
-                value={payloadDraft}
-                onChange={(e) => setPayloadDraft(e.target.value)}
-                placeholder="Paste or load JSON payload (company_name, role, ...)"
-                className="h-56 w-full resize-none rounded-md border border-hair bg-[#08080a] p-2 font-mono text-[11px] text-ink outline-none"
-              />
-
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={recordPayload}
-                  disabled={!payloadDraft.trim()}
-                  className="rounded-md border border-white/25 bg-[#ededed] px-2.5 py-1 text-[11px] font-semibold text-black disabled:opacity-40"
-                >
-                  Record payload
-                </button>
-                {draftId && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDraftId(null);
-                      setPayloadStatus('Draft detached. Recording will create a new entry.');
-                    }}
-                    className="text-[11px] text-ink-3 hover:text-white"
-                  >
-                    Detach draft
-                  </button>
-                )}
-                {payloadStatus && <span className="break-words text-[11px] text-ink-2">{payloadStatus}</span>}
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 };

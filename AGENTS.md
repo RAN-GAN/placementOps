@@ -19,9 +19,11 @@ When the user runs `agy` in this directory and types `/placement <message>`:
 3. Evaluate eligibility (`ELIGIBLE`, `BORDERLINE`, `INELIGIBLE`) against the actual profile (degree/branch/CGPA/year/backlogs), compute match score (0–100), and identify matching/missing skills.
 4. Research company + role and previously asked questions/patterns (use web tools when available). Cite sources; label unverified/common patterns; do not invent facts.
 5. Produce a prep strategy: company snapshot, asked-question patterns (OA/tech/HR), high-yield 7-day plan, project pitch, quick revision sheet.
-6. Show the JSON payload as a draft (fenced ```json). DO NOT execute `./placement record` automatically; the user confirms recording in the dashboard.
+6. Persist your decision directly via the CLI (first check `./placement list` / `./placement get <id>` if updating an existing drive):
+   - New or updated drive: `./placement record --json '<json_payload>'` (automatically updates an existing drive if the same company+role already exists)
+   - Explicit update by ID: `./placement update <id> --json '<json_payload>'`
    Include new tracking fields when known: `source`, `contact_person`, `contact_email`, `follow_up_date`, `rejection_reason`, `round_notes`, `uploaded_files_path`.
-7. Present a markdown evaluation receipt + prep strategy + action checklist + "review and click Record in UI" instruction.
+7. Present a markdown evaluation receipt + prep strategy + action checklist + saved/updated drive ID and report number. Do NOT output a `record_payload` draft or ask the user to confirm in the UI.
 
 ## Quick Commands
 - Launch Web Dashboard + agent server: `./placement web --port 8080`
@@ -29,6 +31,7 @@ When the user runs `agy` in this directory and types `/placement <message>`:
 - List Placements: `./placement list`
 - View a Placement: `./placement get <id>`
 - Update Status: `./placement status <id> <new_status>`
-- Record from JSON: `./placement record --json '<payload>'`
+- Record or update from JSON: `./placement record --json '<payload>'`
+- Update by ID from JSON: `./placement update <id> --json '<payload>'`
 - Sync/check canonical markdown: `./placement sync` / `./placement sync --check`
 - Backup/restore: `./placement export --out backup.zip` / `./placement import --in backup.zip`

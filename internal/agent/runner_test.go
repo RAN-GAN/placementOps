@@ -158,8 +158,8 @@ func TestBuildPromptWithCustomSystemPreamble(t *testing.T) {
 	if !strings.HasPrefix(prompt, "Parse resume only.") {
 		t.Fatalf("expected custom system preamble, got: %s", prompt)
 	}
-	if strings.Contains(prompt, "record_payload") {
-		t.Fatalf("custom preamble should not include placement-notice preamble: %s", prompt)
+	if strings.Contains(prompt, "placement-tracker repository") {
+		t.Fatalf("custom preamble should not include default placement copilot preamble: %s", prompt)
 	}
 	if !strings.Contains(prompt, "data/uploads/resumes/resume.pdf") {
 		t.Fatalf("expected attachment path in prompt: %s", prompt)

@@ -15,9 +15,9 @@ const LABEL = 'block text-[11px] text-ink-3 mb-1';
 const SECTION = 'text-[10px] uppercase tracking-[0.08em] text-ink-4';
 
 const AI_PROMPTS = [
-  { label: 'Evaluate eligibility', text: 'Evaluate my eligibility for this drive and record it.' },
-  { label: 'Extract deadlines', text: 'Extract every deadline, assessment date, and application link from this notice.' },
-  { label: 'Draft prep plan', text: 'Evaluate this drive, then build a focused prep plan for the selection rounds.' },
+  { label: 'Evaluate eligibility', text: 'Evaluate my eligibility for this drive and save it to my tracker.' },
+  { label: 'Extract deadlines', text: 'Extract every deadline, assessment date, and application link from this notice and update my tracker.' },
+  { label: 'Draft prep plan', text: 'Evaluate this drive, save it to my tracker, and build a focused prep plan for the selection rounds.' },
 ];
 
 const DRAFT_KEY = 'placement.addDraft.v1';
@@ -123,7 +123,7 @@ export const AddPlacementModal: React.FC<Props> = ({ onClose, onAdd, onRunAgent 
     e.preventDefault();
     setErrorMsg('');
     if (!agentPrompt.trim() && attachments.length === 0) { setErrorMsg('Paste a notice or attach a document first.'); return; }
-    onRunAgent(agentPrompt.trim() || 'Review the attached recruitment document, evaluate my eligibility, and record it.', attachments);
+    onRunAgent(agentPrompt.trim() || 'Review the attached recruitment document, evaluate my eligibility, and save it to my tracker.', attachments);
     onClose();
   };
 
@@ -210,7 +210,7 @@ export const AddPlacementModal: React.FC<Props> = ({ onClose, onAdd, onRunAgent 
                 ))}
               </div>
               <div className="rounded-card border border-hair bg-[#070709] px-3 py-2.5 text-[11px] leading-relaxed text-ink-3">
-                <span className="text-ink-2">How it works:</span> agy reads <code className="font-mono text-ink-2">profile.json</code>, evaluates eligibility and fit, and proposes a record for you to confirm.
+                <span className="text-ink-2">How it works:</span> agy reads <code className="font-mono text-ink-2">profile.json</code>, evaluates eligibility and fit, and saves or updates the drive in your tracker automatically.
               </div>
             </div>
             <div className="flex-none flex items-center justify-end gap-2 border-t border-hair bg-panel px-4 py-3">

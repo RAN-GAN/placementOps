@@ -27,11 +27,8 @@ const (
 // One worker serves exactly one conversation and runs at most one turn at a
 // time; callers must not invoke runTurn concurrently.
 type Worker struct {
-	cmd         *exec.Cmd
-	stdin       io.WriteCloser
-	shimDir     string
-	cleanupShim func()
-	cleanupOnce sync.Once
+	cmd   *exec.Cmd
+	stdin io.WriteCloser
 
 	mu             sync.Mutex
 	conversationID string
@@ -72,12 +69,6 @@ func newWorker(binary string, cfg PoolConfig, conversationID string) (*Worker, e
 		cwd, _ = os.Getwd()
 	}
 
-	shimDir, cleanupShim, shimErr := makeRecordShim(cwd)
-	if shimErr != nil {
-		shimDir = ""
-		cleanupShim = func() {}
-	}
-
 	args := []string{
 		"--input-format", "stream-json",
 		"--output-format", "stream-json",
@@ -98,37 +89,31 @@ func newWorker(binary string, cfg PoolConfig, conversationID string) (*Worker, e
 
 	cmd := exec.Command(binary, args...)
 	cmd.Dir = cwd
-	cmd.Env = buildAgentEnv(shimDir)
+	cmd.Env = os.Environ()
 
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
-		cleanupShim()
 		return nil, fmt.Errorf("failed to open agy stdin: %w", err)
 	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		cleanupShim()
 		return nil, fmt.Errorf("failed to open agy stdout: %w", err)
 	}
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
-		cleanupShim()
 		return nil, fmt.Errorf("failed to open agy stderr: %w", err)
 	}
 
 	if err := cmd.Start(); err != nil {
-		cleanupShim()
 		return nil, fmt.Errorf("failed to start agy: %w", err)
 	}
 
 	w := &Worker{
-		cmd:         cmd,
-		stdin:       stdin,
-		shimDir:     shimDir,
-		cleanupShim: cleanupShim,
-		readyCh:     make(chan struct{}),
-		exited:      make(chan struct{}),
-		lastUsed:    time.Now(),
+		cmd:      cmd,
+		stdin:    stdin,
+		readyCh:  make(chan struct{}),
+		exited:   make(chan struct{}),
+		lastUsed: time.Now(),
 	}
 	if conversationID != "" {
 		w.conversationID = conversationID
@@ -209,15 +194,6 @@ func (w *Worker) wait() {
 	w.exitErr = err
 	w.mu.Unlock()
 	close(w.exited)
-	w.doCleanup()
-}
-
-func (w *Worker) doCleanup() {
-	w.cleanupOnce.Do(func() {
-		if w.cleanupShim != nil {
-			w.cleanupShim()
-		}
-	})
 }
 
 // runTurn sends one prompt and streams its events until the matching result.
@@ -382,7 +358,6 @@ func (w *Worker) shutdown() {
 		case <-time.After(time.Second):
 		}
 	}
-	w.doCleanup()
 }
 
 // lineRing keeps the last few stderr lines for error reporting.

@@ -1,6 +1,6 @@
 ---
 name: placement
-description: Evaluate and track college placement and campus recruitment notices. Parses unstructured broadcast announcements (WhatsApp, Telegram, emails, portals), checks eligibility against profile.json, computes match score, generates a company-specific prep strategy (company intel, previously asked questions, high-yield plan), and prepares a draft payload for user-confirmed recording in the PLacementOps.
+description: Evaluate and track college placement and campus recruitment notices. Parses unstructured broadcast announcements (WhatsApp, Telegram, emails, portals), checks eligibility against profile.json, computes match score, generates a company-specific prep strategy (company intel, previously asked questions, high-yield plan), and persists or updates entries directly in PLacementOps.
 ---
 
 # Campus Placement Evaluator & Tracker
@@ -12,7 +12,7 @@ This skill evaluates unstructured campus recruitment notices and registers them 
 - Never invent facts. If something is missing/unclear (CTC breakup, deadline timezone, eligibility clause, question patterns), mark it as `Unknown`.
 - Separate **extracted from notice** vs **inferred/researched**.
 - For company research / previously asked questions, prefer verifiable sources (official careers pages, reputable interview reports). If web tools are unavailable, say so and give best-effort prep based on role/company type.
-- Before recording, show the JSON payload you intend to save.
+- Check existing drives (`./placement list`) before recording so updates target the matching drive cleanly.
 
 ## Workflow
 
@@ -97,11 +97,21 @@ Use this JSON shape (omit unknowns or use empty values):
 }
 ```
 
-### Step 6: Draft payload (no auto-persist)
-- NEVER execute `./placement record` or any command that writes placement data.
-- Output the payload as a single fenced JSON block (```json) containing the record object.
-- Tell the user to review/edit it in the dashboard "Review & record payload" panel and click Record.
-- If the user asks to save, remind them to use the UI confirmation button.
+### Step 6: Persist decision automatically
+- Execute the CLI directly to save or update the drive in the tracker (do NOT ask the user to manually review or click Record on a JSON payload):
+
+```bash
+./placement record --json '<serialized_json>'
+```
+
+- If updating a specific drive by ID, you can also run:
+
+```bash
+./placement update <id> --json '<serialized_json>'
+```
+
+- If `./placement` is missing, use `go run ./cmd/placement record --json '<serialized_json>'` (or `update <id>`).
+- Do NOT output a `record_payload` JSON draft block in your reply; summarize what was saved or updated instead.
 
 ### Step 7: Return evaluation receipt
 Return concise markdown with:

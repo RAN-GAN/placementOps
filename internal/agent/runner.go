@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 
@@ -20,15 +19,21 @@ import (
 const systemPreamble = `You are the PlacementOps placement copilot running inside the local placement-tracker repository.
 Follow AGENTS.md and .agents/skills/placement/SKILL.md. Read profile.json before judging eligibility.
 
-IMPORTANT: Draft-only mode. NEVER run ./placement record or any command that persists placements. The user must confirm recording in the UI.
+Apply your decisions directly to the local tracker using the CLI — do NOT ask the user to manually review or confirm a JSON record_payload draft.
+Before creating a new drive, check existing drives with ./placement list (and ./placement get <id> when updating an existing drive).
 
-For a placement notice:
-1) Parse the notice (company/role/tier/CTC/eligibility/deadlines/links/rounds/source/contact).
+For a placement notice or drive update:
+1) Parse the notice or update (company/role/tier/CTC/eligibility/deadlines/links/rounds/source/contact).
 2) Evaluate eligibility against the actual profile (degree/branch/CGPA/year/backlogs). Never invent missing facts; mark Unknown.
 3) Research company + role and previously asked questions/patterns using available web tools when possible. Cite sources; label unverified/common patterns.
 4) Produce a prep strategy: company snapshot, previously asked patterns (OA/tech/HR), high-yield 7-day plan, project pitch, and 30-60 min quick revision sheet.
-5) Output a single fenced JSON block labeled as record_payload (exact schema for placement record) including source/contact/follow_up_date/rejection_reason/round_notes/uploaded_files_path when known. Do not execute record commands.
-6) Ask the user to review/edit the payload in the dashboard and click Record.
+5) Automatically save your decision using the CLI:
+   - New or updated drive: ./placement record --json '<json>' (automatically updates an existing drive if the same company+role already exists)
+   - Update an existing drive by ID: ./placement update <id> --json '<json>'
+   - Status change only: ./placement status <id> <new_status> "<note>"
+   - Notes update only: ./placement notes <id> "<notes>"
+   (If ./placement is unavailable, use go run ./cmd/placement ...)
+6) Return a concise markdown summary of your evaluation, prep plan, and the saved/updated drive (ID and report number). Do NOT output a record_payload JSON draft block.
 
 Use concise markdown.`
 
@@ -164,17 +169,9 @@ func runWithBinary(ctx context.Context, binary string, opts Options, emit func(E
 
 	args := buildArgs(opts, cwd)
 
-	shimDir, cleanupShim, shimErr := makeRecordShim(cwd)
-	if shimErr == nil {
-		defer cleanupShim()
-	}
-
 	cmd := exec.CommandContext(ctx, binary, args...)
 	cmd.Dir = cwd
-	if shimErr != nil {
-		shimDir = ""
-	}
-	cmd.Env = buildAgentEnv(shimDir)
+	cmd.Env = os.Environ()
 
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -240,25 +237,6 @@ func runWithBinary(ctx context.Context, binary string, opts Options, emit func(E
 	return parser.result, nil
 }
 
-// buildAgentEnv returns the process environment for an agy invocation. When a
-// record-shim directory is supplied it is prepended to PATH so a tool call to
-// `placement record` is rejected during agent runs.
-func buildAgentEnv(shimDir string) []string {
-	env := os.Environ()
-	env = append(env, "PLACEMENT_AGENT_DRAFT_ONLY=1")
-	if shimDir == "" {
-		return env
-	}
-	pathEnv := "PATH=" + shimDir + string(os.PathListSeparator) + os.Getenv("PATH")
-	for i, e := range env {
-		if strings.HasPrefix(e, "PATH=") {
-			env[i] = pathEnv
-			return env
-		}
-	}
-	return append(env, pathEnv)
-}
-
 // IsLocalConversationID reports whether the ID was minted by the tracker (for
 // example after a run failed before agy announced a session) instead of by agy.
 // Passing such an ID back with --conversation would fail, so it is omitted.
@@ -299,49 +277,6 @@ type streamParser struct {
 
 func newStreamParser(emit func(Event)) *streamParser {
 	return &streamParser{emit: emit, steps: map[int]string{}}
-}
-
-func makeRecordShim(cwd string) (string, func(), error) {
-	dir, err := os.MkdirTemp("", "placement-shim-*")
-	if err != nil {
-		return "", func() {}, err
-	}
-	self, _ := os.Executable()
-	// find real placement binary
-	real := filepath.Join(cwd, "placement")
-	if runtime.GOOS == "windows" {
-		if _, err := os.Stat(real + ".exe"); err == nil {
-			real = real + ".exe"
-		}
-	}
-	if _, err := os.Stat(real); err != nil {
-		if self != "" {
-			real = self
-		} else {
-			real = "placement"
-		}
-	}
-	cleanup := func() { _ = os.RemoveAll(dir) }
-
-	if runtime.GOOS == "windows" {
-		// Windows: .cmd shim (works via PATHEXT/cmd.exe resolution)
-		cmdScript := fmt.Sprintf("@echo off\r\nif /I \"%%1\"==\"record\" (\r\n  echo ERROR: direct recording is disabled during agent runs. Return a JSON record_payload draft for user confirmation in the UI. 1>&2\r\n  exit /b 2\r\n)\r\n\"%s\" %%*\r\n", real)
-		if err := os.WriteFile(filepath.Join(dir, "placement.cmd"), []byte(cmdScript), 0644); err != nil {
-			os.RemoveAll(dir)
-			return "", func() {}, err
-		}
-		// also a no-ext copy for callers that resolve without extension
-		psScript := fmt.Sprintf("#!/bin/sh\nif [ \"$1\" = \"record\" ]; then echo 'ERROR: direct recording is disabled during agent runs. Return a JSON record_payload draft for user confirmation in the UI.' >&2; exit 2; fi; exec '%s' \"$@\"\n", real)
-		_ = os.WriteFile(filepath.Join(dir, "placement"), []byte(psScript), 0644)
-		return dir, cleanup, nil
-	}
-
-	script := fmt.Sprintf("#!/bin/sh\nif [ \"$1\" = \"record\" ]; then\n  echo 'ERROR: direct recording is disabled during agent runs. Return a JSON record_payload draft for user confirmation in the UI.' >&2\n  exit 2\nfi\nexec %q \"$@\"\n", real)
-	if err := os.WriteFile(filepath.Join(dir, "placement"), []byte(script), 0755); err != nil {
-		os.RemoveAll(dir)
-		return "", func() {}, err
-	}
-	return dir, cleanup, nil
 }
 
 func (p *streamParser) handleLine(line string) {

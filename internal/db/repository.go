@@ -2,8 +2,10 @@ package db
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -90,27 +92,35 @@ func (r *Repository) insertPlacement(p *models.Placement, source string) (*model
 	if p.Source == "" {
 		p.Source = source
 	}
+	p.NeedsReverify = false
+	maxBacklogs := -1
+	if p.MaxActiveBacklogs != nil {
+		maxBacklogs = *p.MaxActiveBacklogs
+	}
+
 	// 2. Insert into SQLite placements table
 	query := `
 	INSERT INTO placements (
 		report_number, company_name, role, job_type, tier, location,
 		ctc, ctc_numeric, stipend, eligibility_verdict, eligibility_reasons,
-		min_cgpa, allowed_branches, graduation_year, match_score,
+		min_cgpa, min_tenth_percentage, min_twelfth_percentage, max_active_backlogs, allowed_degrees,
+		allowed_branches, graduation_year, match_score,
 		matching_skills, missing_skills, prep_insights, selection_rounds,
 		deadline, oa_date, interview_date, apply_url, raw_message,
 		status, notes, source, contact_person, contact_email, follow_up_date, rejection_reason, round_notes,
-		report_path, uploaded_files_path, created_at, updated_at
-	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		needs_reverify, report_path, uploaded_files_path, created_at, updated_at
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`
 	res, err := r.db.Exec(query,
 		p.ReportNumber, p.CompanyName, p.Role, p.JobType, p.Tier, p.Location,
 		p.CTC, p.CTCNumeric, p.Stipend, string(p.EligibilityVerdict), StringSliceToJSON(p.EligibilityReasons),
-		p.MinCGPA, StringSliceToJSON(p.AllowedBranches), p.GraduationYear, p.MatchScore,
+		p.MinCGPA, p.MinTenthPercentage, p.MinTwelfthPercentage, maxBacklogs, StringSliceToJSON(p.AllowedDegrees),
+		StringSliceToJSON(p.AllowedBranches), p.GraduationYear, p.MatchScore,
 		StringSliceToJSON(p.MatchingSkills), StringSliceToJSON(p.MissingSkills),
 		StringSliceToJSON(p.PrepInsights), StringSliceToJSON(p.SelectionRounds),
 		p.Deadline, p.OADate, p.InterviewDate, p.ApplyURL, p.RawMessage,
 		string(p.Status), p.Notes, p.Source, p.ContactPerson, p.ContactEmail, p.FollowUpDate, p.RejectionReason, p.RoundNotes,
-		p.ReportPath, p.UploadedFilesPath, p.CreatedAt, p.UpdatedAt,
+		0, p.ReportPath, p.UploadedFilesPath, p.CreatedAt, p.UpdatedAt,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("failed to insert placement in database: %w", err)
@@ -147,29 +157,34 @@ func (r *Repository) insertPlacement(p *models.Placement, source string) (*model
 	return p, nil
 }
 
-func (r *Repository) GetPlacement(id int64) (*models.Placement, error) {
-	query := `SELECT id, report_number, company_name, role, job_type, tier, location,
+type placementRowScanner interface {
+	Scan(dest ...any) error
+}
+
+const placementSelectCols = `id, report_number, company_name, role, job_type, tier, location,
 		ctc, ctc_numeric, stipend, eligibility_verdict, eligibility_reasons,
-		min_cgpa, allowed_branches, graduation_year, match_score,
+		min_cgpa, min_tenth_percentage, min_twelfth_percentage, max_active_backlogs, allowed_degrees,
+		allowed_branches, graduation_year, match_score,
 		matching_skills, missing_skills, prep_insights, selection_rounds,
 		deadline, oa_date, interview_date, apply_url, raw_message,
 		status, notes, source, contact_person, contact_email, follow_up_date, rejection_reason, round_notes,
-		report_path, uploaded_files_path, created_at, updated_at
-	FROM placements WHERE id = ?`
+		needs_reverify, report_path, uploaded_files_path, created_at, updated_at`
 
+func scanPlacement(s placementRowScanner) (*models.Placement, error) {
 	var p models.Placement
-	var eligReasons, allowedBranches, matchingSkills, missingSkills, prepInsights, selectionRounds string
+	var eligReasons, allowedDegrees, allowedBranches, matchingSkills, missingSkills, prepInsights, selectionRounds string
 	var verdict, status string
+	var maxBacklogs, needsReverify int
 
-	row := r.db.QueryRow(query, id)
-	err := row.Scan(
+	err := s.Scan(
 		&p.ID, &p.ReportNumber, &p.CompanyName, &p.Role, &p.JobType, &p.Tier, &p.Location,
 		&p.CTC, &p.CTCNumeric, &p.Stipend, &verdict, &eligReasons,
-		&p.MinCGPA, &allowedBranches, &p.GraduationYear, &p.MatchScore,
+		&p.MinCGPA, &p.MinTenthPercentage, &p.MinTwelfthPercentage, &maxBacklogs, &allowedDegrees,
+		&allowedBranches, &p.GraduationYear, &p.MatchScore,
 		&matchingSkills, &missingSkills, &prepInsights, &selectionRounds,
 		&p.Deadline, &p.OADate, &p.InterviewDate, &p.ApplyURL, &p.RawMessage,
 		&status, &p.Notes, &p.Source, &p.ContactPerson, &p.ContactEmail, &p.FollowUpDate, &p.RejectionReason, &p.RoundNotes,
-		&p.ReportPath, &p.UploadedFilesPath, &p.CreatedAt, &p.UpdatedAt,
+		&needsReverify, &p.ReportPath, &p.UploadedFilesPath, &p.CreatedAt, &p.UpdatedAt,
 	)
 	if err != nil {
 		return nil, err
@@ -178,24 +193,33 @@ func (r *Repository) GetPlacement(id int64) (*models.Placement, error) {
 	p.EligibilityVerdict = models.EligibilityVerdict(verdict)
 	p.Status = models.PlacementStatus(status)
 	p.EligibilityReasons = JSONToStringSlice(eligReasons)
+	p.AllowedDegrees = JSONToStringSlice(allowedDegrees)
 	p.AllowedBranches = JSONToStringSlice(allowedBranches)
 	p.MatchingSkills = JSONToStringSlice(matchingSkills)
 	p.MissingSkills = JSONToStringSlice(missingSkills)
 	p.PrepInsights = JSONToStringSlice(prepInsights)
 	p.SelectionRounds = JSONToStringSlice(selectionRounds)
+	if maxBacklogs >= 0 {
+		v := maxBacklogs
+		p.MaxActiveBacklogs = &v
+	}
+	p.NeedsReverify = needsReverify != 0
 
 	return &p, nil
 }
 
+func (r *Repository) GetPlacement(id int64) (*models.Placement, error) {
+	row := r.db.QueryRow("SELECT "+placementSelectCols+" FROM placements WHERE id = ?", id)
+	return scanPlacement(row)
+}
+
+func (r *Repository) GetPlacementByReportNumber(reportNumber int) (*models.Placement, error) {
+	row := r.db.QueryRow("SELECT "+placementSelectCols+" FROM placements WHERE report_number = ? ORDER BY id DESC LIMIT 1", reportNumber)
+	return scanPlacement(row)
+}
+
 func (r *Repository) ListPlacements(statusFilter string, search string) ([]models.Placement, error) {
-	query := `SELECT id, report_number, company_name, role, job_type, tier, location,
-		ctc, ctc_numeric, stipend, eligibility_verdict, eligibility_reasons,
-		min_cgpa, allowed_branches, graduation_year, match_score,
-		matching_skills, missing_skills, prep_insights, selection_rounds,
-		deadline, oa_date, interview_date, apply_url, raw_message,
-		status, notes, source, contact_person, contact_email, follow_up_date, rejection_reason, round_notes,
-		report_path, uploaded_files_path, created_at, updated_at
-	FROM placements WHERE 1=1`
+	query := "SELECT " + placementSelectCols + " FROM placements WHERE 1=1"
 
 	var args []interface{}
 	if statusFilter != "" && statusFilter != "All" {
@@ -219,33 +243,11 @@ func (r *Repository) ListPlacements(statusFilter string, search string) ([]model
 
 	var placements []models.Placement
 	for rows.Next() {
-		var p models.Placement
-		var eligReasons, allowedBranches, matchingSkills, missingSkills, prepInsights, selectionRounds string
-		var verdict, status string
-
-		err := rows.Scan(
-			&p.ID, &p.ReportNumber, &p.CompanyName, &p.Role, &p.JobType, &p.Tier, &p.Location,
-			&p.CTC, &p.CTCNumeric, &p.Stipend, &verdict, &eligReasons,
-			&p.MinCGPA, &allowedBranches, &p.GraduationYear, &p.MatchScore,
-			&matchingSkills, &missingSkills, &prepInsights, &selectionRounds,
-			&p.Deadline, &p.OADate, &p.InterviewDate, &p.ApplyURL, &p.RawMessage,
-			&status, &p.Notes, &p.Source, &p.ContactPerson, &p.ContactEmail, &p.FollowUpDate, &p.RejectionReason, &p.RoundNotes,
-			&p.ReportPath, &p.UploadedFilesPath, &p.CreatedAt, &p.UpdatedAt,
-		)
+		p, err := scanPlacement(rows)
 		if err != nil {
 			return nil, err
 		}
-
-		p.EligibilityVerdict = models.EligibilityVerdict(verdict)
-		p.Status = models.PlacementStatus(status)
-		p.EligibilityReasons = JSONToStringSlice(eligReasons)
-		p.AllowedBranches = JSONToStringSlice(allowedBranches)
-		p.MatchingSkills = JSONToStringSlice(matchingSkills)
-		p.MissingSkills = JSONToStringSlice(missingSkills)
-		p.PrepInsights = JSONToStringSlice(prepInsights)
-		p.SelectionRounds = JSONToStringSlice(selectionRounds)
-
-		placements = append(placements, p)
+		placements = append(placements, *p)
 	}
 
 	return placements, nil
@@ -362,15 +364,70 @@ func (r *Repository) GetMetrics() (*models.PlacementMetrics, error) {
 	}
 
 	m := &models.PlacementMetrics{
-		TotalDrives: len(placements),
-		TopSkills:   []models.SkillFrequency{},
+		TotalDrives:   len(placements),
+		TopSkills:     []models.SkillFrequency{},
+		MatchedSkills: []models.SkillFrequency{},
+		MissingSkills: []models.SkillFrequency{},
+		FunnelStages:  []models.FunnelStageMetric{},
 	}
 
-	skillMap := make(map[string]int)
+	type skillAgg struct {
+		label string
+		count int
+	}
+	addSkills := func(target map[string]*skillAgg, items []string) {
+		seen := map[string]bool{}
+		for _, raw := range items {
+			trimmed := strings.TrimSpace(raw)
+			if trimmed == "" {
+				continue
+			}
+			key := strings.ToLower(trimmed)
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			if target[key] == nil {
+				target[key] = &skillAgg{label: trimmed}
+			}
+			target[key].count++
+		}
+	}
+
+	allSkillMap := make(map[string]*skillAgg)
+	matchedSkillMap := make(map[string]*skillAgg)
+	missingSkillMap := make(map[string]*skillAgg)
 	var totalCTC float64
 	var ctcCount int
 
+	stageOrder := map[models.PlacementStatus]int{
+		models.StatusDiscovered: 0,
+		models.StatusApplied:    1,
+		models.StatusOA:         2,
+		models.StatusInterview:  3,
+		models.StatusOffer:      4,
+	}
+	funnelStatuses := []models.PlacementStatus{
+		models.StatusDiscovered,
+		models.StatusApplied,
+		models.StatusOA,
+		models.StatusInterview,
+		models.StatusOffer,
+	}
+
+	// Track per-placement highest stage reached and stage transitions from status_history.
+	reachedByPlacement := make(map[int64]map[models.PlacementStatus]bool, len(placements))
 	for _, p := range placements {
+		reached := map[models.PlacementStatus]bool{models.StatusDiscovered: true}
+		if ord, ok := stageOrder[p.Status]; ok {
+			for st, sOrd := range stageOrder {
+				if sOrd <= ord {
+					reached[st] = true
+				}
+			}
+		}
+		reachedByPlacement[p.ID] = reached
+
 		switch p.Status {
 		case models.StatusApplied:
 			m.AppliedCount++
@@ -396,26 +453,131 @@ func (r *Repository) GetMetrics() (*models.PlacementMetrics, error) {
 			}
 		}
 
-		for _, s := range p.MatchingSkills {
-			skillMap[strings.TrimSpace(s)]++
+		addSkills(matchedSkillMap, p.MatchingSkills)
+		addSkills(missingSkillMap, p.MissingSkills)
+		addSkills(allSkillMap, append(append([]string{}, p.MatchingSkills...), p.MissingSkills...))
+	}
+
+	type historyEvent struct {
+		placementID int64
+		toStatus    models.PlacementStatus
+		changedAt   time.Time
+	}
+	eventsByPlacement := make(map[int64][]historyEvent)
+	if hRows, hErr := r.db.Query(`SELECT placement_id, to_status, changed_at FROM status_history ORDER BY placement_id ASC, changed_at ASC, id ASC`); hErr == nil {
+		defer hRows.Close()
+		for hRows.Next() {
+			var pid int64
+			var toSt string
+			var changedAt time.Time
+			if scanErr := hRows.Scan(&pid, &toSt, &changedAt); scanErr != nil {
+				continue
+			}
+			st := models.PlacementStatus(toSt)
+			if reached, exists := reachedByPlacement[pid]; exists {
+				if ord, ok := stageOrder[st]; ok {
+					for stage, sOrd := range stageOrder {
+						if sOrd <= ord {
+							reached[stage] = true
+						}
+					}
+				}
+			}
+			eventsByPlacement[pid] = append(eventsByPlacement[pid], historyEvent{
+				placementID: pid,
+				toStatus:    st,
+				changedAt:   changedAt,
+			})
 		}
-		for _, s := range p.MissingSkills {
-			skillMap[strings.TrimSpace(s)]++
+	}
+
+	stageDurationsDays := make(map[models.PlacementStatus][]float64)
+	for _, evs := range eventsByPlacement {
+		for i := 0; i+1 < len(evs); i++ {
+			cur := evs[i]
+			next := evs[i+1]
+			if _, ok := stageOrder[cur.toStatus]; !ok {
+				continue
+			}
+			days := next.changedAt.Sub(cur.changedAt).Hours() / 24.0
+			if days < 0 {
+				days = 0
+			}
+			stageDurationsDays[cur.toStatus] = append(stageDurationsDays[cur.toStatus], days)
 		}
+	}
+
+	medianOf := func(vals []float64) *float64 {
+		if len(vals) == 0 {
+			return nil
+		}
+		cp := append([]float64(nil), vals...)
+		sort.Float64s(cp)
+		mid := len(cp) / 2
+		var med float64
+		if len(cp)%2 == 1 {
+			med = cp[mid]
+		} else {
+			med = (cp[mid-1] + cp[mid]) / 2.0
+		}
+		rounded := math.Round(med*10) / 10
+		return &rounded
+	}
+
+	prevCount := len(placements)
+	for idx, stage := range funnelStatuses {
+		count := 0
+		for _, reached := range reachedByPlacement {
+			if reached[stage] {
+				count++
+			}
+		}
+		convTotal := 0.0
+		if len(placements) > 0 {
+			convTotal = math.Round((float64(count)/float64(len(placements)))*1000) / 10
+		}
+		stepConv := 100.0
+		if idx > 0 {
+			if prevCount > 0 {
+				stepConv = math.Round((float64(count)/float64(prevCount))*1000) / 10
+			} else {
+				stepConv = 0
+			}
+		}
+		if len(placements) == 0 {
+			stepConv = 0
+		}
+		m.FunnelStages = append(m.FunnelStages, models.FunnelStageMetric{
+			Stage:             string(stage),
+			ReachedCount:      count,
+			ConversionPct:     convTotal,
+			StepConversionPct: stepConv,
+			MedianDays:        medianOf(stageDurationsDays[stage]),
+		})
+		prevCount = count
 	}
 
 	if ctcCount > 0 {
 		m.AvgCTC = totalCTC / float64(ctcCount)
 	}
 
-	for skill, count := range skillMap {
-		if skill != "" {
-			m.TopSkills = append(m.TopSkills, models.SkillFrequency{
-				Skill: skill,
-				Count: count,
-			})
+	toSortedSlice := func(src map[string]*skillAgg) []models.SkillFrequency {
+		out := make([]models.SkillFrequency, 0, len(src))
+		for _, agg := range src {
+			out = append(out, models.SkillFrequency{Skill: agg.label, Count: agg.count})
 		}
+		sort.Slice(out, func(i, j int) bool {
+			if out[i].Count != out[j].Count {
+				return out[i].Count > out[j].Count
+			}
+			return strings.ToLower(out[i].Skill) < strings.ToLower(out[j].Skill)
+		})
+		return out
 	}
+
+	m.TopSkills = toSortedSlice(allSkillMap)
+	m.MatchedSkills = toSortedSlice(matchedSkillMap)
+	m.MissingSkills = toSortedSlice(missingSkillMap)
 
 	return m, nil
 }
@@ -506,6 +668,18 @@ func (r *Repository) MergeUpdatePlacement(id int64, incoming *models.Placement, 
 	if incoming.MinCGPA > 0 {
 		merged.MinCGPA = incoming.MinCGPA
 	}
+	if incoming.MinTenthPercentage > 0 {
+		merged.MinTenthPercentage = incoming.MinTenthPercentage
+	}
+	if incoming.MinTwelfthPercentage > 0 {
+		merged.MinTwelfthPercentage = incoming.MinTwelfthPercentage
+	}
+	if incoming.MaxActiveBacklogs != nil {
+		merged.MaxActiveBacklogs = incoming.MaxActiveBacklogs
+	}
+	if len(incoming.AllowedDegrees) > 0 {
+		merged.AllowedDegrees = incoming.AllowedDegrees
+	}
 	if len(incoming.AllowedBranches) > 0 {
 		merged.AllowedBranches = incoming.AllowedBranches
 	}
@@ -540,43 +714,59 @@ func (r *Repository) MergeUpdatePlacement(id int64, incoming *models.Placement, 
 	merged.RejectionReason = pick(merged.RejectionReason, incoming.RejectionReason)
 	merged.RoundNotes = pick(merged.RoundNotes, incoming.RoundNotes)
 	merged.UploadedFilesPath = pick(merged.UploadedFilesPath, incoming.UploadedFilesPath)
+	merged.NeedsReverify = false
 
-	statusChanged := false
 	oldStatus := existing.Status
 	if incoming.Status != "" && incoming.Status != existing.Status {
 		// Avoid accidentally resetting a progressed drive back to Discovered
 		// when an AI follow-up payload omits/defaults status.
 		if existing.Status == models.StatusDiscovered || incoming.Status != models.StatusDiscovered || incoming.ID > 0 {
 			merged.Status = incoming.Status
-			statusChanged = true
 		}
 	}
 
+	return r.SaveUpdatedPlacement(id, &merged, oldStatus, source)
+}
+
+// SaveUpdatedPlacement writes a complete placement record update, records any
+// status transition in status_history/status-log.tsv, and refreshes markdown files.
+func (r *Repository) SaveUpdatedPlacement(id int64, p *models.Placement, oldStatus models.PlacementStatus, source string) (*models.Placement, error) {
 	now := time.Now()
-	merged.UpdatedAt = now
+	p.UpdatedAt = now
 
 	reportsDir := filepath.Join(r.baseDir, "reports")
-	if reportPath, err := WriteReportFile(&merged, reportsDir); err == nil {
-		merged.ReportPath = reportPath
+	if reportPath, err := WriteReportFile(p, reportsDir); err == nil {
+		p.ReportPath = reportPath
 	}
 
-	_, err = r.db.Exec(`UPDATE placements SET
+	maxBacklogs := -1
+	if p.MaxActiveBacklogs != nil {
+		maxBacklogs = *p.MaxActiveBacklogs
+	}
+	needsReverifyInt := 0
+	if p.NeedsReverify {
+		needsReverifyInt = 1
+	}
+
+	_, err := r.db.Exec(`UPDATE placements SET
 		company_name=?, role=?, job_type=?, tier=?, location=?,
 		ctc=?, ctc_numeric=?, stipend=?, eligibility_verdict=?, eligibility_reasons=?,
-		min_cgpa=?, allowed_branches=?, graduation_year=?, match_score=?,
+		min_cgpa=?, min_tenth_percentage=?, min_twelfth_percentage=?, max_active_backlogs=?, allowed_degrees=?,
+		allowed_branches=?, graduation_year=?, match_score=?,
 		matching_skills=?, missing_skills=?, prep_insights=?, selection_rounds=?,
 		deadline=?, oa_date=?, interview_date=?, apply_url=?, raw_message=?,
 		status=?, notes=?, source=?, contact_person=?, contact_email=?,
-		follow_up_date=?, rejection_reason=?, round_notes=?, report_path=?, uploaded_files_path=?, updated_at=?
+		follow_up_date=?, rejection_reason=?, round_notes=?, needs_reverify=?, report_path=?, uploaded_files_path=?, updated_at=?
 		WHERE id=?`,
-		merged.CompanyName, merged.Role, merged.JobType, merged.Tier, merged.Location,
-		merged.CTC, merged.CTCNumeric, merged.Stipend, string(merged.EligibilityVerdict), StringSliceToJSON(merged.EligibilityReasons),
-		merged.MinCGPA, StringSliceToJSON(merged.AllowedBranches), merged.GraduationYear, merged.MatchScore,
-		StringSliceToJSON(merged.MatchingSkills), StringSliceToJSON(merged.MissingSkills),
-		StringSliceToJSON(merged.PrepInsights), StringSliceToJSON(merged.SelectionRounds),
-		merged.Deadline, merged.OADate, merged.InterviewDate, merged.ApplyURL, merged.RawMessage,
-		string(merged.Status), merged.Notes, merged.Source, merged.ContactPerson, merged.ContactEmail,
-		merged.FollowUpDate, merged.RejectionReason, merged.RoundNotes, merged.ReportPath, merged.UploadedFilesPath, now, id)
+		p.CompanyName, p.Role, p.JobType, p.Tier, p.Location,
+		p.CTC, p.CTCNumeric, p.Stipend, string(p.EligibilityVerdict), StringSliceToJSON(p.EligibilityReasons),
+		p.MinCGPA, p.MinTenthPercentage, p.MinTwelfthPercentage, maxBacklogs, StringSliceToJSON(p.AllowedDegrees),
+		StringSliceToJSON(p.AllowedBranches), p.GraduationYear, p.MatchScore,
+		StringSliceToJSON(p.MatchingSkills), StringSliceToJSON(p.MissingSkills),
+		StringSliceToJSON(p.PrepInsights), StringSliceToJSON(p.SelectionRounds),
+		p.Deadline, p.OADate, p.InterviewDate, p.ApplyURL, p.RawMessage,
+		string(p.Status), p.Notes, p.Source, p.ContactPerson, p.ContactEmail,
+		p.FollowUpDate, p.RejectionReason, p.RoundNotes, needsReverifyInt, p.ReportPath, p.UploadedFilesPath, now, id)
 	if err != nil {
 		return nil, fmt.Errorf("failed to update placement: %w", err)
 	}
@@ -584,15 +774,15 @@ func (r *Repository) MergeUpdatePlacement(id int64, incoming *models.Placement, 
 	if source == "" {
 		source = "agent"
 	}
-	if statusChanged {
+	if p.Status != "" && oldStatus != "" && p.Status != oldStatus {
 		_, _ = r.db.Exec("INSERT INTO status_history (placement_id, from_status, to_status, changed_at, source, note) VALUES (?, ?, ?, ?, ?, ?)",
-			id, string(oldStatus), string(merged.Status), now, source, "Drive updated")
+			id, string(oldStatus), string(p.Status), now, source, "Drive updated")
 		tsvPath := filepath.Join(r.baseDir, "data", "status-log.tsv")
 		_ = AppendStatusLog(tsvPath, models.StatusLogEntry{
 			ID:          id,
 			PlacementID: id,
 			FromStatus:  string(oldStatus),
-			ToStatus:    string(merged.Status),
+			ToStatus:    string(p.Status),
 			ChangedAt:   now,
 			Source:      source,
 			Note:        "Drive updated",
@@ -603,6 +793,13 @@ func (r *Repository) MergeUpdatePlacement(id int64, incoming *models.Placement, 
 		return nil, err
 	}
 	return r.GetPlacement(id)
+}
+
+// MarkAllPlacementsNeedsReverify flags every tracked placement for eligibility
+// re-verification after candidate academic credentials change.
+func (r *Repository) MarkAllPlacementsNeedsReverify() error {
+	_, err := r.db.Exec(`UPDATE placements SET needs_reverify = 1`)
+	return err
 }
 
 func (r *Repository) SyncCheck() error {

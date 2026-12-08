@@ -73,6 +73,18 @@ func GenerateReportMarkdown(p *models.Placement) string {
 	}
 
 	b.WriteString(fmt.Sprintf("- **Minimum CGPA:** `%.2f`\n", p.MinCGPA))
+	if p.MinTenthPercentage > 0 {
+		b.WriteString(fmt.Sprintf("- **Minimum 10th %%:** `%.1f%%`\n", p.MinTenthPercentage))
+	}
+	if p.MinTwelfthPercentage > 0 {
+		b.WriteString(fmt.Sprintf("- **Minimum 12th %%:** `%.1f%%`\n", p.MinTwelfthPercentage))
+	}
+	if p.MaxActiveBacklogs != nil {
+		b.WriteString(fmt.Sprintf("- **Max Active Backlogs:** `%d`\n", *p.MaxActiveBacklogs))
+	}
+	if len(p.AllowedDegrees) > 0 {
+		b.WriteString(fmt.Sprintf("- **Eligible Degrees:** `%s`\n", strings.Join(p.AllowedDegrees, ", ")))
+	}
 	if len(p.AllowedBranches) > 0 {
 		b.WriteString(fmt.Sprintf("- **Eligible Branches:** `%s`\n", strings.Join(p.AllowedBranches, ", ")))
 	}

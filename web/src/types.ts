@@ -22,6 +22,10 @@ export interface Placement {
   eligibility_verdict: EligibilityVerdict;
   eligibility_reasons: string[];
   min_cgpa: number;
+  min_tenth_percentage?: number;
+  min_twelfth_percentage?: number;
+  max_active_backlogs?: number | null;
+  allowed_degrees?: string[];
   allowed_branches: string[];
   graduation_year: number;
   match_score: number;
@@ -42,6 +46,7 @@ export interface Placement {
   follow_up_date?: string;
   rejection_reason?: string;
   round_notes?: string;
+  needs_reverify?: boolean;
   report_path: string;
   uploaded_files_path?: string;
   created_at: string;
@@ -51,6 +56,14 @@ export interface Placement {
 export interface SkillFrequency {
   skill: string;
   count: number;
+}
+
+export interface FunnelStageMetric {
+  stage: PlacementStatus | string;
+  reached_count: number;
+  conversion_pct: number;
+  step_conversion_pct: number;
+  median_days?: number;
 }
 
 export interface PlacementMetrics {
@@ -64,6 +77,9 @@ export interface PlacementMetrics {
   avg_ctc: number;
   max_ctc: number;
   top_skills: SkillFrequency[];
+  matched_skills?: SkillFrequency[];
+  missing_skills?: SkillFrequency[];
+  funnel_stages?: FunnelStageMetric[];
 }
 
 export interface UploadedFile {

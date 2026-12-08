@@ -134,3 +134,101 @@ func TestPlacementsPostAndPatchUpdateWithoutDuplicateError(t *testing.T) {
 		t.Fatalf("unexpected updated fields: deadline=%q oa=%q status=%q", got.Deadline, got.OADate, got.Status)
 	}
 }
+
+func TestHandleReportContentResolvesIDReportNumberAndDownload(t *testing.T) {
+	srv, _ := newTestServer(t)
+
+	first, err := srv.repo.AddPlacement(&models.Placement{
+		CompanyName: "Alpha Corp",
+		Role:        "SWE",
+	}, "test")
+	if err != nil {
+		t.Fatalf("add first: %v", err)
+	}
+	second, err := srv.repo.AddPlacement(&models.Placement{
+		CompanyName:  "Beta Corp",
+		Role:         "Backend Intern",
+		ReportNumber: 5,
+	}, "test")
+	if err != nil {
+		t.Fatalf("add second: %v", err)
+	}
+	// Delete first so id=1 no longer exists, and second has id=2, report_number=5.
+	if err := srv.repo.DeletePlacement(first.ID); err != nil {
+		t.Fatalf("delete first: %v", err)
+	}
+
+	// 1. Lookup by placement.id
+	recByID := httptest.NewRecorder()
+	srv.handleReportContent(recByID, httptest.NewRequest(http.MethodGet, "/api/reports/"+strconv.FormatInt(second.ID, 10), nil))
+	if recByID.Code != http.StatusOK || !strings.Contains(recByID.Body.String(), "Beta Corp") {
+		t.Fatalf("expected Beta Corp report by id=%d, got %d: %s", second.ID, recByID.Code, recByID.Body.String())
+	}
+
+	// 2. Lookup by report_number fallback & ?by=report_number
+	recByRep := httptest.NewRecorder()
+	srv.handleReportContent(recByRep, httptest.NewRequest(http.MethodGet, "/api/reports/5", nil))
+	if recByRep.Code != http.StatusOK || !strings.Contains(recByRep.Body.String(), "Beta Corp") {
+		t.Fatalf("expected Beta Corp report by report_number=5 fallback, got %d: %s", recByRep.Code, recByRep.Body.String())
+	}
+
+	// 3. Download flag sets attachment header
+	recDL := httptest.NewRecorder()
+	srv.handleReportContent(recDL, httptest.NewRequest(http.MethodGet, "/api/reports/"+strconv.FormatInt(second.ID, 10)+"?download=1", nil))
+	if recDL.Code != http.StatusOK || !strings.Contains(recDL.Header().Get("Content-Disposition"), "attachment;") {
+		t.Fatalf("expected attachment Content-Disposition, got %d headers=%v", recDL.Code, recDL.Header())
+	}
+}
+
+func TestProfileChangeFlagsNeedsReverifyAndPatchClearsFields(t *testing.T) {
+	srv, dir := newTestServer(t)
+
+	initialProfile := `{"name":"Asha","education":{"college":"NIT","degree":"B.Tech","branch":"CSE","branch_code":"CSE","graduation_year":2027,"cgpa":8.5,"active_backlogs":0},"skills":{"languages":["Go"]}}`
+	if err := os.WriteFile(filepath.Join(dir, "profile.json"), []byte(initialProfile), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	saved, err := srv.repo.AddPlacement(&models.Placement{
+		CompanyName:     "Acme",
+		Role:            "SDE",
+		RejectionReason: "Pending",
+		Status:          models.StatusDiscovered,
+	}, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Update CGPA and active_backlogs via PUT /api/profile -> should set needs_reverify on existing placements.
+	updatedProfile := `{"name":"Asha","education":{"college":"NIT","degree":"B.Tech","branch":"CSE","branch_code":"CSE","graduation_year":2027,"cgpa":7.2,"active_backlogs":1},"skills":{"languages":["Go"]}}`
+	profReq := httptest.NewRequest(http.MethodPut, "/api/profile", strings.NewReader(updatedProfile))
+	profRec := httptest.NewRecorder()
+	srv.handleProfile(profRec, profReq)
+	if profRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on PUT /api/profile, got %d: %s", profRec.Code, profRec.Body.String())
+	}
+
+	flagged, err := srv.repo.GetPlacement(saved.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !flagged.NeedsReverify {
+		t.Fatalf("expected placement needs_reverify=true after CGPA/backlog update")
+	}
+
+	// PATCH /api/placements/{id} can clear rejection_reason and clear needs_reverify.
+	patchPayload := `{"company_name":"Acme","role":"SDE","rejection_reason":"","allowed_degrees":["B.Tech"],"min_tenth_percentage":60,"max_active_backlogs":0}`
+	patchReq := httptest.NewRequest(http.MethodPatch, "/api/placements/"+strconv.FormatInt(saved.ID, 10), strings.NewReader(patchPayload))
+	patchRec := httptest.NewRecorder()
+	srv.handlePlacementByID(patchRec, patchReq)
+	if patchRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on PATCH, got %d: %s", patchRec.Code, patchRec.Body.String())
+	}
+
+	cleared, err := srv.repo.GetPlacement(saved.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cleared.NeedsReverify || cleared.RejectionReason != "" || cleared.MinTenthPercentage != 60 || cleared.MaxActiveBacklogs == nil || *cleared.MaxActiveBacklogs != 0 {
+		t.Fatalf("unexpected cleared placement state: %+v", cleared)
+	}
+}

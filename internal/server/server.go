@@ -188,20 +188,8 @@ func (s *Server) handlePlacements(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "invalid request body: "+err.Error(), http.StatusBadRequest)
 			return
 		}
-		if strings.TrimSpace(p.CompanyName) == "" || strings.TrimSpace(p.Role) == "" {
-			http.Error(w, "company_name and role are required", http.StatusBadRequest)
-			return
-		}
-		if p.MatchScore < 0 || p.MatchScore > 100 {
-			http.Error(w, "match_score must be between 0 and 100", http.StatusBadRequest)
-			return
-		}
-		if p.Status != "" && !isValidStatus(p.Status) {
-			http.Error(w, "invalid status", http.StatusBadRequest)
-			return
-		}
-		if p.EligibilityVerdict != "" && !isValidVerdict(p.EligibilityVerdict) {
-			http.Error(w, "invalid eligibility_verdict", http.StatusBadRequest)
+		if msg := validatePlacementPayload(&p); msg != "" {
+			http.Error(w, msg, http.StatusBadRequest)
 			return
 		}
 		if strings.TrimSpace(p.Source) == "" {
@@ -252,28 +240,45 @@ func (s *Server) handlePlacementByID(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusOK, p)
 
 		case http.MethodPatch, http.MethodPut:
-			var p models.Placement
-			if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
+			existing, err := s.repo.GetPlacement(id)
+			if err != nil {
+				http.NotFound(w, r)
+				return
+			}
+			bodyBytes, err := io.ReadAll(io.LimitReader(r.Body, 2<<20))
+			if err != nil {
 				http.Error(w, "invalid request body: "+err.Error(), http.StatusBadRequest)
 				return
 			}
-			if strings.TrimSpace(p.CompanyName) == "" || strings.TrimSpace(p.Role) == "" {
-				http.Error(w, "company_name and role are required", http.StatusBadRequest)
+			var rawFields map[string]json.RawMessage
+			if err := json.Unmarshal(bodyBytes, &rawFields); err != nil {
+				http.Error(w, "invalid request body: "+err.Error(), http.StatusBadRequest)
 				return
 			}
-			if p.Status != "" && !isValidStatus(p.Status) {
-				http.Error(w, "invalid status", http.StatusBadRequest)
+			merged := *existing
+			if err := json.Unmarshal(bodyBytes, &merged); err != nil {
+				http.Error(w, "invalid request body: "+err.Error(), http.StatusBadRequest)
 				return
 			}
-			if p.EligibilityVerdict != "" && !isValidVerdict(p.EligibilityVerdict) {
-				http.Error(w, "invalid eligibility_verdict", http.StatusBadRequest)
+			merged.ID = existing.ID
+			merged.ReportNumber = existing.ReportNumber
+			merged.CreatedAt = existing.CreatedAt
+			if _, hasReverify := rawFields["needs_reverify"]; !hasReverify {
+				merged.NeedsReverify = false
+			}
+			if merged.MaxActiveBacklogs != nil && *merged.MaxActiveBacklogs < 0 {
+				merged.MaxActiveBacklogs = nil
+			}
+			if msg := validatePlacementPayload(&merged); msg != "" {
+				http.Error(w, msg, http.StatusBadRequest)
 				return
 			}
-			if err := s.repo.UpdatePlacementDetails(id, &p); err != nil {
+			saved, err := s.repo.SaveUpdatedPlacement(id, &merged, existing.Status, "web")
+			if err != nil {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}
-			writeJSON(w, http.StatusOK, map[string]string{"status": "updated"})
+			writeJSON(w, http.StatusOK, saved)
 
 		case http.MethodDelete:
 			err := s.repo.DeletePlacement(id)
@@ -440,15 +445,50 @@ func (s *Server) writeProfile(w http.ResponseWriter, r *http.Request) {
 	}
 	pretty.WriteByte('\n')
 
+	var oldProfileBytes []byte
+	if existing, readErr := os.ReadFile(s.profilePath); readErr == nil {
+		oldProfileBytes = existing
+	}
+
 	// Keep one generation of backups next to the live file.
 	if err := writeProfileBytes(s.profilePath, pretty.Bytes()); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 
+	if profileEligibilityChanged(oldProfileBytes, pretty.Bytes()) {
+		_ = s.repo.MarkAllPlacementsNeedsReverify()
+	}
+
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(pretty.Bytes())
+}
+
+func profileEligibilityChanged(oldBytes, newBytes []byte) bool {
+	if len(bytes.TrimSpace(oldBytes)) == 0 {
+		return false
+	}
+	var oldP, newP models.CandidateProfile
+	if err := json.Unmarshal(oldBytes, &oldP); err != nil {
+		return false
+	}
+	if err := json.Unmarshal(newBytes, &newP); err != nil {
+		return false
+	}
+	if oldP.Education.CGPA != newP.Education.CGPA ||
+		oldP.Education.ActiveBacklogs != newP.Education.ActiveBacklogs ||
+		oldP.Education.TenthPercentage != newP.Education.TenthPercentage ||
+		oldP.Education.TwelfthPercentage != newP.Education.TwelfthPercentage ||
+		oldP.Education.GraduationYear != newP.Education.GraduationYear ||
+		!strings.EqualFold(strings.TrimSpace(oldP.Education.Degree), strings.TrimSpace(newP.Education.Degree)) ||
+		!strings.EqualFold(strings.TrimSpace(oldP.Education.Branch), strings.TrimSpace(newP.Education.Branch)) ||
+		!strings.EqualFold(strings.TrimSpace(oldP.Education.BranchCode), strings.TrimSpace(newP.Education.BranchCode)) {
+		return true
+	}
+	oldSkills, _ := json.Marshal(oldP.Skills)
+	newSkills, _ := json.Marshal(newP.Skills)
+	return !bytes.Equal(oldSkills, newSkills)
 }
 
 func writeProfileBytes(profilePath string, pretty []byte) error {
@@ -516,32 +556,56 @@ func validateProfilePayload(obj map[string]json.RawMessage) string {
 }
 
 func (s *Server) handleReportContent(w http.ResponseWriter, r *http.Request) {
-	relPath := strings.TrimPrefix(r.URL.Path, "/api/reports/")
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	relPath := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/reports/"), "/")
 	id, err := strconv.ParseInt(relPath, 10, 64)
-	if err != nil {
+	if err != nil || id <= 0 {
 		http.Error(w, "invalid report id", http.StatusBadRequest)
 		return
 	}
 
-	p, err := s.repo.GetPlacement(id)
+	var p *models.Placement
+	if strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("by")), "report_number") {
+		p, err = s.repo.GetPlacementByReportNumber(int(id))
+	} else {
+		p, err = s.repo.GetPlacement(id)
+		if err != nil {
+			// Fallback to report_number lookup if the caller passed a report number
+			// whose placement id has diverged or was deleted.
+			if byReport, repErr := s.repo.GetPlacementByReportNumber(int(id)); repErr == nil {
+				p = byReport
+				err = nil
+			}
+		}
+	}
 	if err != nil {
 		http.NotFound(w, r)
 		return
 	}
 
+	var content []byte
 	if p.ReportPath != "" {
-		data, err := os.ReadFile(p.ReportPath)
-		if err == nil {
-			w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
-			_, _ = w.Write(data)
-			return
+		if data, readErr := os.ReadFile(p.ReportPath); readErr == nil {
+			content = data
 		}
 	}
+	if content == nil {
+		// Fallback to on-the-fly markdown generator
+		content = []byte(db.GenerateReportMarkdown(p))
+	}
 
-	// Fallback to on-the-fly markdown generator
-	md := db.GenerateReportMarkdown(p)
 	w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
-	_, _ = w.Write([]byte(md))
+	if r.URL.Query().Get("download") == "1" {
+		filename := fmt.Sprintf("report-%03d.md", p.ReportNumber)
+		if p.ReportPath != "" {
+			filename = filepath.Base(p.ReportPath)
+		}
+		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filename))
+	}
+	_, _ = w.Write(content)
 }
 
 func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
@@ -662,6 +726,31 @@ func (s *Server) handleExportCSV(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 	w.Header().Set("Content-Disposition", "attachment; filename=placements-export.csv")
 	_, _ = w.Write(buf.Bytes())
+}
+
+func validatePlacementPayload(p *models.Placement) string {
+	if strings.TrimSpace(p.CompanyName) == "" || strings.TrimSpace(p.Role) == "" {
+		return "company_name and role are required"
+	}
+	if p.MatchScore < 0 || p.MatchScore > 100 {
+		return "match_score must be between 0 and 100"
+	}
+	if p.MinCGPA < 0 || p.MinCGPA > 10 {
+		return "min_cgpa must be between 0 and 10"
+	}
+	if p.MinTenthPercentage < 0 || p.MinTenthPercentage > 100 || p.MinTwelfthPercentage < 0 || p.MinTwelfthPercentage > 100 {
+		return "percentage cutoffs must be between 0 and 100"
+	}
+	if p.MaxActiveBacklogs != nil && *p.MaxActiveBacklogs < 0 {
+		return "max_active_backlogs cannot be negative"
+	}
+	if p.Status != "" && !isValidStatus(p.Status) {
+		return "invalid status"
+	}
+	if p.EligibilityVerdict != "" && !isValidVerdict(p.EligibilityVerdict) {
+		return "invalid eligibility_verdict"
+	}
+	return ""
 }
 
 func isValidStatus(s models.PlacementStatus) bool {

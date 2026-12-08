@@ -509,6 +509,15 @@ func validatePlacementFields(p *models.Placement, requireIdentity bool) error {
 	if p.MinCGPA < 0 || p.MinCGPA > 10 {
 		return fmt.Errorf("min_cgpa must be between 0 and 10")
 	}
+	if p.MinTenthPercentage < 0 || p.MinTenthPercentage > 100 {
+		return fmt.Errorf("min_tenth_percentage must be between 0 and 100")
+	}
+	if p.MinTwelfthPercentage < 0 || p.MinTwelfthPercentage > 100 {
+		return fmt.Errorf("min_twelfth_percentage must be between 0 and 100")
+	}
+	if p.MaxActiveBacklogs != nil && *p.MaxActiveBacklogs < 0 {
+		return fmt.Errorf("max_active_backlogs cannot be negative")
+	}
 	if p.Status != "" {
 		if err := validateStatus(p.Status); err != nil {
 			return err

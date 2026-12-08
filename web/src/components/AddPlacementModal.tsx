@@ -1,13 +1,15 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Placement, EligibilityVerdict, UploadedFile } from '../types';
-import { AlertCircle, Loader2, Plus, Sparkles, UploadCloud, X } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Placement, EligibilityVerdict, UploadedFile, CandidateProfile } from '../types';
+import { AlertCircle, CheckCircle2, Loader2, Plus, Sparkles, UploadCloud, X, XCircle } from 'lucide-react';
 import { uploadFiles } from '../lib/api';
+import { evaluateEligibility, extractSkillsFromNotice, inferTierFromCTC } from '../lib/eligibility';
 import { AttachmentPills } from './AttachmentPills';
 
 interface Props {
   onClose: () => void;
   onAdd: (placement: Partial<Placement>) => Promise<void>;
   onRunAgent: (prompt: string, attachments: UploadedFile[]) => void;
+  profile?: CandidateProfile | null;
 }
 
 const FIELD = 'w-full h-9 px-2.5 rounded-control border border-hair bg-[#08080a] text-[12px] text-ink placeholder:text-ink-4 outline-none transition-colors focus:border-hair-strong focus:bg-[#0b0b0d]';
@@ -26,22 +28,35 @@ function loadDraft() {
   try { return JSON.parse(localStorage.getItem(DRAFT_KEY) || 'null'); } catch { return null; }
 }
 
-export const AddPlacementModal: React.FC<Props> = ({ onClose, onAdd, onRunAgent }) => {
+export const AddPlacementModal: React.FC<Props> = ({ onClose, onAdd, onRunAgent, profile = null }) => {
   const draft = loadDraft();
   const [mode, setMode] = useState<'ai' | 'manual'>(draft?.mode || 'ai');
   const [companyName, setCompanyName] = useState(draft?.companyName || '');
   const [role, setRole] = useState(draft?.role || '');
   const [ctc, setCtc] = useState(draft?.ctc || '');
   const [stipend, setStipend] = useState(draft?.stipend || '');
-  const [tier, setTier] = useState(draft?.tier || 'Core');
+  const [tier, setTier] = useState(draft?.tier || 'Dream');
+  const [tierManual, setTierManual] = useState(false);
   const [jobType, setJobType] = useState(draft?.jobType || 'Full-time');
   const [location, setLocation] = useState(draft?.location || '');
   const [verdict, setVerdict] = useState<EligibilityVerdict>(draft?.verdict || 'ELIGIBLE');
+  const [verdictManual, setVerdictManual] = useState(false);
   const [minCgpa, setMinCgpa] = useState<number>(draft?.minCgpa ?? 0);
-  const [graduationYear, setGraduationYear] = useState<number>(draft?.graduationYear ?? new Date().getFullYear() + 2);
+  const [minTenth, setMinTenth] = useState<number>(draft?.minTenth ?? 0);
+  const [minTwelfth, setMinTwelfth] = useState<number>(draft?.minTwelfth ?? 0);
+  const [maxBacklogs, setMaxBacklogs] = useState<string>(draft?.maxBacklogs ?? '');
+  const [allowedDegrees, setAllowedDegrees] = useState<string>(draft?.allowedDegrees || '');
+  const [allowedBranches, setAllowedBranches] = useState<string>(draft?.allowedBranches || '');
+  const [requiredSkills, setRequiredSkills] = useState<string>(draft?.requiredSkills || '');
+  const [graduationYear, setGraduationYear] = useState<number>(draft?.graduationYear ?? (profile?.education?.graduation_year || new Date().getFullYear() + 1));
   const [matchScore, setMatchScore] = useState<number>(draft?.matchScore ?? 0);
+  const [fitManual, setFitManual] = useState(false);
   const [applyUrl, setApplyUrl] = useState(draft?.applyUrl || '');
   const [deadline, setDeadline] = useState(draft?.deadline || '');
+  const [oaDate, setOaDate] = useState(draft?.oaDate || '');
+  const [interviewDate, setInterviewDate] = useState(draft?.interviewDate || '');
+  const [followUpDate, setFollowUpDate] = useState(draft?.followUpDate || '');
+  const [source, setSource] = useState(draft?.source || '');
   const [rawNotice, setRawNotice] = useState(draft?.rawNotice || '');
   const [errorMsg, setErrorMsg] = useState('');
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
@@ -62,10 +77,60 @@ export const AddPlacementModal: React.FC<Props> = ({ onClose, onAdd, onRunAgent 
   // autosave draft
   useEffect(() => {
     const t = window.setTimeout(() => {
-      localStorage.setItem(DRAFT_KEY, JSON.stringify({ mode, companyName, role, ctc, stipend, tier, jobType, location, verdict, minCgpa, graduationYear, matchScore, applyUrl, deadline, rawNotice, agentPrompt }));
+      localStorage.setItem(DRAFT_KEY, JSON.stringify({
+        mode, companyName, role, ctc, stipend, tier, jobType, location, verdict,
+        minCgpa, minTenth, minTwelfth, maxBacklogs, allowedDegrees, allowedBranches, requiredSkills,
+        graduationYear, matchScore, applyUrl, deadline, oaDate, interviewDate, followUpDate, source, rawNotice, agentPrompt,
+      }));
     }, 300);
     return () => window.clearTimeout(t);
-  }, [mode, companyName, role, ctc, stipend, tier, jobType, location, verdict, minCgpa, graduationYear, matchScore, applyUrl, deadline, rawNotice, agentPrompt]);
+  }, [
+    mode, companyName, role, ctc, stipend, tier, jobType, location, verdict,
+    minCgpa, minTenth, minTwelfth, maxBacklogs, allowedDegrees, allowedBranches, requiredSkills,
+    graduationYear, matchScore, applyUrl, deadline, oaDate, interviewDate, followUpDate, source, rawNotice, agentPrompt,
+  ]);
+
+  const parsedDegrees = useMemo(() => allowedDegrees.split(',').map((s) => s.trim()).filter(Boolean), [allowedDegrees]);
+  const parsedBranches = useMemo(() => allowedBranches.split(',').map((s) => s.trim()).filter(Boolean), [allowedBranches]);
+  const parsedSkills = useMemo(() => requiredSkills.split(',').map((s) => s.trim()).filter(Boolean), [requiredSkills]);
+  const parsedMaxBacklogs = useMemo(() => {
+    const trimmed = maxBacklogs.trim();
+    if (!trimmed) return null;
+    const n = parseInt(trimmed, 10);
+    return Number.isFinite(n) && n >= 0 ? n : null;
+  }, [maxBacklogs]);
+
+  const eligibilityEval = useMemo(() => evaluateEligibility({
+    min_cgpa: minCgpa,
+    min_tenth_percentage: minTenth,
+    min_twelfth_percentage: minTwelfth,
+    max_active_backlogs: parsedMaxBacklogs,
+    graduation_year: graduationYear,
+    allowed_degrees: parsedDegrees,
+    allowed_branches: parsedBranches,
+    required_skills: parsedSkills,
+    raw_notice: rawNotice,
+  }, profile), [minCgpa, minTenth, minTwelfth, parsedMaxBacklogs, graduationYear, parsedDegrees, parsedBranches, parsedSkills, rawNotice, profile]);
+
+  useEffect(() => {
+    if (!verdictManual && profile) {
+      setVerdict(eligibilityEval.verdict);
+    }
+  }, [eligibilityEval.verdict, verdictManual, profile]);
+
+  useEffect(() => {
+    if (!fitManual && profile) {
+      setMatchScore(eligibilityEval.matchScore);
+    }
+  }, [eligibilityEval.matchScore, fitManual, profile]);
+
+  useEffect(() => {
+    if (tierManual) return;
+    const numMatch = ctc.match(/([0-9.]+)/);
+    if (numMatch) {
+      setTier(inferTierFromCTC(parseFloat(numMatch[1])));
+    }
+  }, [ctc, tierManual]);
 
   // duplicate guard
   useEffect(() => {
@@ -90,6 +155,10 @@ export const AddPlacementModal: React.FC<Props> = ({ onClose, onAdd, onRunAgent 
       const m = text.match(/(?:Hiring Alert|Company Name|Company|Drive for|Campus drive for|Recruitment:?)\s*[:\-]?\s*([A-Za-z0-9\s&]+)/i);
       if (m?.[1]) setCompanyName(m[1].trim().split('\n')[0]);
     }
+    if (!role) {
+      const m = text.match(/(?:Role|Position|Profile|Designation)\s*[:\-]\s*([^\n]+)/i);
+      if (m?.[1]) setRole(m[1].trim());
+    }
     if (!ctc) {
       const m = text.match(/(?:CTC|Package|Salary|Compensation)\s*[:\-]?\s*([0-9.]+\s*(?:LPA|L|k|USD|\/month)?)/i);
       if (m?.[1]) setCtc(m[1].trim());
@@ -101,6 +170,29 @@ export const AddPlacementModal: React.FC<Props> = ({ onClose, onAdd, onRunAgent 
     if (!applyUrl) {
       const m = text.match(/https?:\/\/[^\s]+/i);
       if (m?.[0]) setApplyUrl(m[0]);
+    }
+    if (!deadline) {
+      const m = text.match(/(?:Deadline|Last Date|Apply Before|Apply by)\s*[:\-]\s*([^\n]+)/i);
+      if (m?.[1]) setDeadline(m[1].trim());
+    }
+    if (!minCgpa) {
+      const m = text.match(/(?:CGPA|CPI)\s*(?:>=|>|at\s*least|min(?:imum)?|cutoff)?\s*[:\-]?\s*([0-9](?:\.[0-9]+)?)/i);
+      if (m?.[1]) setMinCgpa(parseFloat(m[1]) || 0);
+    }
+    if (!minTenth) {
+      const m = text.match(/(?:10th|SSC|Class\s*X)\s*(?:>=|>|min(?:imum)?)?\s*[:\-]?\s*([0-9]{2}(?:\.[0-9]+)?)\s*%/i);
+      if (m?.[1]) setMinTenth(parseFloat(m[1]) || 0);
+    }
+    if (!minTwelfth) {
+      const m = text.match(/(?:12th|HSC|Class\s*XII)\s*(?:>=|>|min(?:imum)?)?\s*[:\-]?\s*([0-9]{2}(?:\.[0-9]+)?)\s*%/i);
+      if (m?.[1]) setMinTwelfth(parseFloat(m[1]) || 0);
+    }
+    if (!maxBacklogs) {
+      if (/(?:0|no)\s*(?:active\s*)?backlogs?/i.test(text)) setMaxBacklogs('0');
+    }
+    if (!requiredSkills) {
+      const extracted = extractSkillsFromNotice(text);
+      if (extracted.length > 0) setRequiredSkills(extracted.join(', '));
     }
   };
 
@@ -148,8 +240,15 @@ export const AddPlacementModal: React.FC<Props> = ({ onClose, onAdd, onRunAgent 
       await onAdd({
         company_name: companyName.trim(), role: role.trim(), ctc: ctc.trim(), ctc_numeric: ctcNumeric,
         stipend: stipend.trim(), tier, job_type: jobType, location: location.trim() || 'Not specified',
-        eligibility_verdict: verdict, min_cgpa: minCgpa, graduation_year: graduationYear,
-        match_score: Math.min(100, Math.max(0, matchScore)), apply_url: applyUrl.trim(), deadline: deadline.trim(),
+        eligibility_verdict: verdict, eligibility_reasons: eligibilityEval.reasons,
+        min_cgpa: minCgpa, min_tenth_percentage: minTenth, min_twelfth_percentage: minTwelfth,
+        max_active_backlogs: parsedMaxBacklogs, allowed_degrees: parsedDegrees, allowed_branches: parsedBranches,
+        graduation_year: graduationYear,
+        match_score: Math.min(100, Math.max(0, matchScore)),
+        matching_skills: eligibilityEval.matchingSkills, missing_skills: eligibilityEval.missingSkills,
+        apply_url: applyUrl.trim(), deadline: deadline.trim(), oa_date: oaDate.trim(),
+        interview_date: interviewDate.trim(), follow_up_date: followUpDate.trim(),
+        source: source.trim() || 'web_manual',
         raw_message: rawNotice.trim(), status: 'Discovered',
       });
       localStorage.removeItem(DRAFT_KEY);
@@ -275,9 +374,9 @@ export const AddPlacementModal: React.FC<Props> = ({ onClose, onAdd, onRunAgent 
                   <div><label htmlFor="ctc" className={LABEL}>Package / CTC</label><input id="ctc" value={ctc} onChange={(e) => setCtc(e.target.value)} placeholder="e.g. 14 LPA" className={`${FIELD} font-mono`} /></div>
                   <div><label htmlFor="stipend" className={LABEL}>Intern stipend</label><input id="stipend" value={stipend} onChange={(e) => setStipend(e.target.value)} placeholder="e.g. ₹35,000 / mo" className={`${FIELD} font-mono`} /></div>
                   <div>
-                    <label className={LABEL}>Campus tier</label>
+                    <label className={LABEL}>Campus tier {tierManual ? '' : <span className="text-ink-4">(auto)</span>}</label>
                     <div className="relative">
-                      <select value={tier} onChange={(e) => setTier(e.target.value)} className={`${FIELD} appearance-none pr-7 cursor-pointer`}>
+                      <select value={tier} onChange={(e) => { setTierManual(true); setTier(e.target.value); }} className={`${FIELD} appearance-none pr-7 cursor-pointer`}>
                         <option value="Super Dream" className="bg-panel">Super dream (&gt;20 LPA)</option>
                         <option value="Dream" className="bg-panel">Dream (10–20 LPA)</option>
                         <option value="Core" className="bg-panel">Core (6–10 LPA)</option>
@@ -291,14 +390,16 @@ export const AddPlacementModal: React.FC<Props> = ({ onClose, onAdd, onRunAgent 
 
               <div className="space-y-3 pt-3 border-t border-hair">
                 <div className="flex items-center justify-between gap-3">
-                  <div className={SECTION}>Eligibility & fit</div>
-                  <span className="text-[10px] text-ink-4">Set manually; agy can derive this from your profile.</span>
+                  <div className={SECTION}>Eligibility &amp; cutoffs</div>
+                  <span className="text-[10px] text-ink-4">
+                    {profile ? 'Auto-evaluated from profile.json' : 'Load profile.json for auto-checks'}
+                  </span>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
-                    <label className={LABEL}>Verdict</label>
+                    <label className={LABEL}>Verdict {!verdictManual && profile ? <span className="text-ink-4">(auto)</span> : null}</label>
                     <div className="relative">
-                      <select value={verdict} onChange={(e) => setVerdict(e.target.value as EligibilityVerdict)} className={`${FIELD} appearance-none pr-7 cursor-pointer`}>
+                      <select value={verdict} onChange={(e) => { setVerdictManual(true); setVerdict(e.target.value as EligibilityVerdict); }} className={`${FIELD} appearance-none pr-7 cursor-pointer`}>
                         <option value="ELIGIBLE" className="bg-panel">ELIGIBLE</option>
                         <option value="BORDERLINE" className="bg-panel">BORDERLINE</option>
                         <option value="INELIGIBLE" className="bg-panel">INELIGIBLE</option>
@@ -307,12 +408,53 @@ export const AddPlacementModal: React.FC<Props> = ({ onClose, onAdd, onRunAgent 
                     </div>
                   </div>
                   <div><label htmlFor="cgpa" className={LABEL}>Min CGPA cutoff</label><input id="cgpa" type="number" step="0.1" min="0" max="10" value={minCgpa} onChange={(e) => setMinCgpa(parseFloat(e.target.value) || 0)} className={`${FIELD} font-mono`} /></div>
-                  <div><label htmlFor="fit" className={LABEL}>Skill fit %</label><input id="fit" type="number" min="0" max="100" value={matchScore} onChange={(e) => setMatchScore(parseInt(e.target.value, 10) || 0)} className={`${FIELD} font-mono`} /></div>
+                  <div><label htmlFor="fit" className={LABEL}>Skill fit % {!fitManual && profile ? <span className="text-ink-4">(auto)</span> : null}</label><input id="fit" type="number" min="0" max="100" value={matchScore} onChange={(e) => { setFitManual(true); setMatchScore(parseInt(e.target.value, 10) || 0); }} className={`${FIELD} font-mono`} /></div>
+                  <div><label htmlFor="min10" className={LABEL}>Min 10th %</label><input id="min10" type="number" step="0.1" min="0" max="100" value={minTenth} onChange={(e) => setMinTenth(parseFloat(e.target.value) || 0)} className={`${FIELD} font-mono`} /></div>
+                  <div><label htmlFor="min12" className={LABEL}>Min 12th %</label><input id="min12" type="number" step="0.1" min="0" max="100" value={minTwelfth} onChange={(e) => setMinTwelfth(parseFloat(e.target.value) || 0)} className={`${FIELD} font-mono`} /></div>
+                  <div><label htmlFor="maxBacklogs" className={LABEL}>Max backlogs</label><input id="maxBacklogs" type="number" min="0" value={maxBacklogs} onChange={(e) => setMaxBacklogs(e.target.value)} placeholder="Blank = any" className={`${FIELD} font-mono`} /></div>
                 </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div><label htmlFor="degrees" className={LABEL}>Allowed degrees</label><input id="degrees" value={allowedDegrees} onChange={(e) => setAllowedDegrees(e.target.value)} placeholder="e.g. B.Tech, B.E" className={FIELD} /></div>
+                  <div><label htmlFor="branches" className={LABEL}>Allowed branches</label><input id="branches" value={allowedBranches} onChange={(e) => setAllowedBranches(e.target.value)} placeholder="e.g. CSE, IT, ECE" className={FIELD} /></div>
+                </div>
+                <div>
+                  <label htmlFor="reqSkills" className={LABEL}>Required skills (comma-separated, auto-extracted from notice)</label>
+                  <input id="reqSkills" value={requiredSkills} onChange={(e) => setRequiredSkills(e.target.value)} placeholder="e.g. Go, React, PostgreSQL, Docker" className={FIELD} />
+                </div>
+                {profile && (
+                  <div className="rounded-card border border-hair bg-[#070709] p-2.5 space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                      <span className={`font-semibold ${eligibilityEval.verdict === 'ELIGIBLE' ? 'text-ok' : eligibilityEval.verdict === 'BORDERLINE' ? 'text-warn' : 'text-bad'}`}>
+                        {eligibilityEval.verdict}
+                      </span>
+                      <span className="text-ink-4">·</span>
+                      <span className="font-mono text-ink-2">Skill fit {eligibilityEval.matchScore}%</span>
+                      {(verdictManual || fitManual) && (
+                        <button type="button" onClick={() => { setVerdictManual(false); setFitManual(false); }} className="ml-auto text-[10px] text-ink-3 hover:text-white">
+                          Reset to auto
+                        </button>
+                      )}
+                    </div>
+                    {eligibilityEval.checks.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {eligibilityEval.checks.map((c) => (
+                          <span key={c.label} className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] ${
+                            c.status === 'pass' ? 'border-[#1e3b32] bg-[#0a1512] text-[#6ee7b7]' :
+                            c.status === 'fail' ? 'border-[#3b1d1d] bg-[#170d0d] text-bad' :
+                            'border-[#3b3015] bg-[#161208] text-[#fcd34d]'
+                          }`}>
+                            {c.status === 'pass' ? <CheckCircle2 className="h-2.5 w-2.5" /> : <XCircle className="h-2.5 w-2.5" />}
+                            {c.detail}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
 
               <div className="space-y-3 pt-3 border-t border-hair">
-                <div className={SECTION}>Application & schedule</div>
+                <div className={SECTION}>Application &amp; schedule</div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div><label htmlFor="deadline" className={LABEL}>Deadline</label><input id="deadline" value={deadline} onChange={(e) => setDeadline(e.target.value)} placeholder="e.g. 2026-12-10 23:59" className={`${FIELD} font-mono`} /></div>
                   <div>
@@ -320,8 +462,10 @@ export const AddPlacementModal: React.FC<Props> = ({ onClose, onAdd, onRunAgent 
                     <input id="applyUrl" value={applyUrl} onChange={(e) => setApplyUrl(e.target.value)} placeholder="https://..." className={FIELD} />
                     {fieldErrors.applyUrl && <p className="mt-1 text-[11px] text-bad">{fieldErrors.applyUrl}</p>}
                   </div>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div><label htmlFor="oaDate" className={LABEL}>OA date</label><input id="oaDate" value={oaDate} onChange={(e) => setOaDate(e.target.value)} placeholder="e.g. 2026-12-14" className={`${FIELD} font-mono`} /></div>
+                  <div><label htmlFor="interviewDate" className={LABEL}>Interview date</label><input id="interviewDate" value={interviewDate} onChange={(e) => setInterviewDate(e.target.value)} placeholder="e.g. 2026-12-18" className={`${FIELD} font-mono`} /></div>
+                  <div><label htmlFor="followUpDate" className={LABEL}>Follow-up date</label><input id="followUpDate" value={followUpDate} onChange={(e) => setFollowUpDate(e.target.value)} placeholder="e.g. 2026-12-12" className={`${FIELD} font-mono`} /></div>
+                  <div><label htmlFor="source" className={LABEL}>Source</label><input id="source" value={source} onChange={(e) => setSource(e.target.value)} placeholder="WhatsApp, TNP Portal…" className={FIELD} /></div>
                   <div><label htmlFor="gradYear" className={LABEL}>Batch / graduation year</label><input id="gradYear" type="number" value={graduationYear} onChange={(e) => setGraduationYear(parseInt(e.target.value, 10) || new Date().getFullYear())} className={`${FIELD} font-mono`} /></div>
                 </div>
               </div>

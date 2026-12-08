@@ -1,12 +1,18 @@
 import React, { useEffect, useState } from 'react';
 import { Placement, PlacementStatus, EligibilityVerdict } from '../types';
-import { X, ExternalLink, Clock, CheckCircle2, AlertTriangle, XCircle, FileText, Save, Trash2, Copy, Check, History, Loader2 } from 'lucide-react';
+import { Markdown } from '../lib/markdown';
+import {
+  X, ExternalLink, Clock, CheckCircle2, AlertTriangle, XCircle, FileText,
+  Save, Trash2, Copy, Check, History, Loader2, Download, Pencil, Sparkles,
+} from 'lucide-react';
 
 interface Props {
   placement: Placement;
   onClose: () => void;
   onStatusChange: (id: number, status: PlacementStatus) => void;
   onNotesUpdate: (id: number, notes: string) => Promise<void> | void;
+  onUpdateDetails: (id: number, patch: Partial<Placement>) => Promise<void>;
+  onAskAgy: (placement: Placement, mode?: 'assist' | 'reverify') => void;
   onDelete: (id: number) => void;
 }
 
@@ -34,38 +40,152 @@ const Section: React.FC<{ title?: string; className?: string; children: React.Re
   </section>
 );
 
-export const PlacementDetail: React.FC<Props> = ({ placement, onClose, onStatusChange, onNotesUpdate, onDelete }) => {
+const EDIT_FIELD = 'w-full h-8 px-2.5 rounded-control border border-hair bg-[#08080a] text-[12px] text-ink placeholder:text-ink-4 outline-none focus:border-hair-strong';
+const EDIT_LABEL = 'block text-[10px] uppercase tracking-[0.06em] text-ink-4 mb-1';
+
+type EditFormState = {
+  company_name: string;
+  role: string;
+  job_type: string;
+  tier: string;
+  location: string;
+  ctc: string;
+  stipend: string;
+  apply_url: string;
+  deadline: string;
+  oa_date: string;
+  interview_date: string;
+  follow_up_date: string;
+  eligibility_verdict: EligibilityVerdict;
+  match_score: number;
+  min_cgpa: number;
+  min_tenth_percentage: number;
+  min_twelfth_percentage: number;
+  max_active_backlogs: string;
+  graduation_year: number;
+  allowed_degrees: string;
+  allowed_branches: string;
+  source: string;
+  contact_person: string;
+  contact_email: string;
+  uploaded_files_path: string;
+  round_notes: string;
+  rejection_reason: string;
+};
+
+function toEditForm(p: Placement): EditFormState {
+  return {
+    company_name: p.company_name || '',
+    role: p.role || '',
+    job_type: p.job_type || 'Full-time',
+    tier: p.tier || 'Dream',
+    location: p.location || '',
+    ctc: p.ctc || '',
+    stipend: p.stipend || '',
+    apply_url: p.apply_url || '',
+    deadline: p.deadline || '',
+    oa_date: p.oa_date || '',
+    interview_date: p.interview_date || '',
+    follow_up_date: p.follow_up_date || '',
+    eligibility_verdict: p.eligibility_verdict || 'ELIGIBLE',
+    match_score: p.match_score ?? 0,
+    min_cgpa: p.min_cgpa ?? 0,
+    min_tenth_percentage: p.min_tenth_percentage ?? 0,
+    min_twelfth_percentage: p.min_twelfth_percentage ?? 0,
+    max_active_backlogs: p.max_active_backlogs !== undefined && p.max_active_backlogs !== null ? String(p.max_active_backlogs) : '',
+    graduation_year: p.graduation_year ?? 0,
+    allowed_degrees: (p.allowed_degrees || []).join(', '),
+    allowed_branches: (p.allowed_branches || []).join(', '),
+    source: p.source || '',
+    contact_person: p.contact_person || '',
+    contact_email: p.contact_email || '',
+    uploaded_files_path: p.uploaded_files_path || '',
+    round_notes: p.round_notes || '',
+    rejection_reason: p.rejection_reason || '',
+  };
+}
+
+function splitCsv(s: string): string[] {
+  return s.split(',').map((item) => item.trim()).filter(Boolean);
+}
+
+export const PlacementDetail: React.FC<Props> = ({ placement, onClose, onStatusChange, onNotesUpdate, onUpdateDetails, onAskAgy, onDelete }) => {
   const [notes, setNotes] = useState(placement.notes || '');
   const [savedNotes, setSavedNotes] = useState(placement.notes || '');
   const [isSavingNotes, setIsSavingNotes] = useState(false);
   const [saveError, setSaveError] = useState('');
   const [copiedNotice, setCopiedNotice] = useState(false);
-  const [activeTab, setActiveTab] = useState<'overview' | 'prep' | 'history' | 'raw'>('overview');
+  const [copiedReport, setCopiedReport] = useState(false);
+  const [activeTab, setActiveTab] = useState<'overview' | 'prep' | 'report' | 'history' | 'raw'>('overview');
   const [history, setHistory] = useState<HistoryRow[] | null>(null);
   const [historyErr, setHistoryErr] = useState('');
+  const [reportMarkdown, setReportMarkdown] = useState<string | null>(null);
+  const [reportErr, setReportErr] = useState('');
+  const [editing, setEditing] = useState(false);
+  const [editForm, setEditForm] = useState<EditFormState>(() => toEditForm(placement));
+  const [isSavingDetails, setIsSavingDetails] = useState(false);
+  const [editError, setEditError] = useState('');
 
   useEffect(() => { setNotes(placement.notes || ''); setSavedNotes(placement.notes || ''); setSaveError(''); }, [placement.id, placement.notes]);
 
   useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    setEditForm(toEditForm(placement));
+    setEditError('');
+  }, [placement]);
+
+  useEffect(() => {
+    setEditing(false);
+    setHistory(null);
+    setHistoryErr('');
+    setReportMarkdown(null);
+    setReportErr('');
+    setCopiedReport(false);
+  }, [placement.id]);
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (editing) { setEditing(false); return; }
+      onClose();
+    };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [onClose]);
+  }, [onClose, editing]);
 
   useEffect(() => {
     if (activeTab !== 'history' || history !== null) return;
+    let cancelled = false;
     (async () => {
       try {
         const res = await fetch(`/api/placements/${placement.id}/history`);
         if (!res.ok) throw new Error(await res.text());
         const data = await res.json();
-        setHistory(Array.isArray(data) ? data : (data.history || []));
+        if (!cancelled) setHistory(Array.isArray(data) ? data : (data.history || []));
       } catch (e: any) {
-        setHistoryErr(e?.message || 'Could not load history.');
-        setHistory([]);
+        if (!cancelled) {
+          setHistoryErr(e?.message || 'Could not load history.');
+          setHistory([]);
+        }
       }
     })();
+    return () => { cancelled = true; };
   }, [activeTab, history, placement.id]);
+
+  useEffect(() => {
+    if (activeTab !== 'report' || reportMarkdown !== null || reportErr) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch(`/api/reports/${placement.id}`);
+        if (!res.ok) throw new Error((await res.text()).trim() || `HTTP ${res.status}`);
+        const md = await res.text();
+        if (!cancelled) setReportMarkdown(md);
+      } catch (e: any) {
+        if (!cancelled) setReportErr(e?.message || 'Could not load evaluation report.');
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [activeTab, reportMarkdown, reportErr, placement.id]);
 
   const dirty = notes !== savedNotes;
 
@@ -89,6 +209,65 @@ export const PlacementDetail: React.FC<Props> = ({ placement, onClose, onStatusC
     setTimeout(() => setCopiedNotice(false), 2000);
   };
 
+  const copyReport = async () => {
+    if (!reportMarkdown) return;
+    await navigator.clipboard.writeText(reportMarkdown);
+    setCopiedReport(true);
+    setTimeout(() => setCopiedReport(false), 2000);
+  };
+
+  const handleSaveDetails = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editForm.company_name.trim() || !editForm.role.trim()) {
+      setEditError('Company name and role are required.');
+      return;
+    }
+    setIsSavingDetails(true);
+    setEditError('');
+    try {
+      const numMatch = editForm.ctc.match(/([0-9.]+)/);
+      const ctcNumeric = numMatch ? parseFloat(numMatch[1]) : 0;
+      const maxBacklogsTrim = editForm.max_active_backlogs.trim();
+      const maxBacklogs = maxBacklogsTrim === '' ? null : Math.max(0, parseInt(maxBacklogsTrim, 10) || 0);
+      await onUpdateDetails(placement.id, {
+        company_name: editForm.company_name.trim(),
+        role: editForm.role.trim(),
+        job_type: editForm.job_type.trim(),
+        tier: editForm.tier.trim(),
+        location: editForm.location.trim(),
+        ctc: editForm.ctc.trim(),
+        ctc_numeric: ctcNumeric,
+        stipend: editForm.stipend.trim(),
+        apply_url: editForm.apply_url.trim(),
+        deadline: editForm.deadline.trim(),
+        oa_date: editForm.oa_date.trim(),
+        interview_date: editForm.interview_date.trim(),
+        follow_up_date: editForm.follow_up_date.trim(),
+        eligibility_verdict: editForm.eligibility_verdict,
+        match_score: Math.min(100, Math.max(0, Number(editForm.match_score) || 0)),
+        min_cgpa: Math.max(0, Math.min(10, Number(editForm.min_cgpa) || 0)),
+        min_tenth_percentage: Math.max(0, Math.min(100, Number(editForm.min_tenth_percentage) || 0)),
+        min_twelfth_percentage: Math.max(0, Math.min(100, Number(editForm.min_twelfth_percentage) || 0)),
+        max_active_backlogs: maxBacklogs,
+        graduation_year: Number(editForm.graduation_year) || 0,
+        allowed_degrees: splitCsv(editForm.allowed_degrees),
+        allowed_branches: splitCsv(editForm.allowed_branches),
+        source: editForm.source.trim(),
+        contact_person: editForm.contact_person.trim(),
+        contact_email: editForm.contact_email.trim(),
+        uploaded_files_path: editForm.uploaded_files_path.trim(),
+        round_notes: editForm.round_notes.trim(),
+        rejection_reason: editForm.rejection_reason.trim(),
+        needs_reverify: false,
+      });
+      setEditing(false);
+    } catch (err: any) {
+      setEditError(err?.message || 'Failed to update drive details.');
+    } finally {
+      setIsSavingDetails(false);
+    }
+  };
+
   const verdict = VERDICT[placement.eligibility_verdict];
   const fit = Math.min(100, Math.max(0, placement.match_score || 0));
 
@@ -97,7 +276,26 @@ export const PlacementDetail: React.FC<Props> = ({ placement, onClose, onStatusC
     { label: 'Intern stipend', value: placement.stipend || 'None', tone: 'text-ink' },
     { label: 'Location', value: placement.location || '—', tone: 'text-ink-2' },
     { label: 'Cutoff CGPA', value: placement.min_cgpa > 0 ? placement.min_cgpa.toFixed(2) : 'None', tone: 'text-ink' },
+    {
+      label: '10th / 12th %',
+      value: (placement.min_tenth_percentage || 0) > 0 || (placement.min_twelfth_percentage || 0) > 0
+        ? `${placement.min_tenth_percentage || 0}% / ${placement.min_twelfth_percentage || 0}%`
+        : 'None',
+      tone: 'text-ink',
+    },
+    {
+      label: 'Max backlogs',
+      value: placement.max_active_backlogs !== undefined && placement.max_active_backlogs !== null
+        ? String(placement.max_active_backlogs)
+        : 'Any',
+      tone: 'text-ink',
+    },
     { label: 'Batch year', value: String(placement.graduation_year || '—'), tone: 'text-ink' },
+    { label: 'Deadline', value: placement.deadline || '—', tone: 'text-ink-2' },
+    { label: 'OA date', value: placement.oa_date || '—', tone: 'text-ink-2' },
+    { label: 'Interview date', value: placement.interview_date || '—', tone: 'text-ink-2' },
+    { label: 'Follow-up', value: placement.follow_up_date || '—', tone: 'text-ink-2' },
+    { label: 'Source', value: placement.source || '—', tone: 'text-ink-3' },
   ];
 
   return (
@@ -113,6 +311,10 @@ export const PlacementDetail: React.FC<Props> = ({ placement, onClose, onStatusC
               {placement.job_type && <span className="text-ink-4"> · {placement.job_type}</span>}
             </div>
           </div>
+          <button type="button" onClick={() => setEditing((v) => !v)} title="Edit details" aria-label="Edit details"
+            className={`inline-flex items-center gap-1 h-8 px-2.5 rounded-control border text-[12px] transition-colors ${editing ? 'border-hair-strong bg-[#141416] text-white' : 'border-hair text-ink-2 hover:text-white hover:border-hair-strong'}`}>
+            <Pencil className="w-3.5 h-3.5" /><span className="hidden sm:inline">{editing ? 'Cancel edit' : 'Edit details'}</span>
+          </button>
           <button onClick={() => onDelete(placement.id)} title="Delete record" aria-label="Delete record"
             className="grid place-items-center h-8 w-8 rounded-control text-ink-3 hover:text-bad hover:bg-[#1a1a1d] transition-colors">
             <Trash2 className="w-4 h-4" />
@@ -135,12 +337,14 @@ export const PlacementDetail: React.FC<Props> = ({ placement, onClose, onStatusC
             </span>
           </label>
           <div className="ml-auto flex items-center gap-2">
-            {placement.report_number > 0 && (
-              <a href={`/api/reports/${placement.report_number}`} target="_blank" rel="noreferrer"
-                className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-control border border-hair text-[12px] text-ink-2 hover:border-hair-strong hover:text-white">
-                Open report
-              </a>
-            )}
+            <button type="button" onClick={() => onAskAgy(placement, placement.needs_reverify ? 'reverify' : 'assist')}
+              className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-control border border-hair text-[12px] text-ink-2 hover:border-hair-strong hover:text-white transition-colors">
+              <Sparkles className="w-3 h-3" />Ask agy
+            </button>
+            <button type="button" onClick={() => { setEditing(false); setActiveTab('report'); }}
+              className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-control border text-[12px] transition-colors ${activeTab === 'report' && !editing ? 'border-hair-strong bg-[#141416] text-white' : 'border-hair text-ink-2 hover:border-hair-strong hover:text-white'}`}>
+              <FileText className="w-3 h-3" />Open report
+            </button>
             {placement.apply_url && (
               <a href={placement.apply_url} target="_blank" rel="noreferrer"
                 className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-control border border-hair-strong bg-[#141416] text-[12px] text-ink hover:bg-[#1a1a1d] hover:text-white transition-colors">
@@ -150,10 +354,98 @@ export const PlacementDetail: React.FC<Props> = ({ placement, onClose, onStatusC
           </div>
         </div>
 
+        {editing ? (
+          <form onSubmit={handleSaveDetails} className="flex-1 min-h-0 flex flex-col">
+            <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-4">
+              {editError && (
+                <div className="rounded-control border border-[#3b1d1d] bg-[#170d0d] px-3 py-2 text-[12px] text-bad">{editError}</div>
+              )}
+
+              <Section title="Role & compensation">
+                <div className="p-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div><label className={EDIT_LABEL}>Company name *</label><input value={editForm.company_name} onChange={(e) => setEditForm({ ...editForm, company_name: e.target.value })} className={EDIT_FIELD} /></div>
+                  <div><label className={EDIT_LABEL}>Role *</label><input value={editForm.role} onChange={(e) => setEditForm({ ...editForm, role: e.target.value })} className={EDIT_FIELD} /></div>
+                  <div><label className={EDIT_LABEL}>Job type</label><input value={editForm.job_type} onChange={(e) => setEditForm({ ...editForm, job_type: e.target.value })} className={EDIT_FIELD} /></div>
+                  <div>
+                    <label className={EDIT_LABEL}>Tier</label>
+                    <select value={editForm.tier} onChange={(e) => setEditForm({ ...editForm, tier: e.target.value })} className={EDIT_FIELD}>
+                      <option value="Super Dream" className="bg-panel">Super Dream</option>
+                      <option value="Dream" className="bg-panel">Dream</option>
+                      <option value="Core" className="bg-panel">Core</option>
+                      <option value="Mass" className="bg-panel">Mass</option>
+                    </select>
+                  </div>
+                  <div><label className={EDIT_LABEL}>Location</label><input value={editForm.location} onChange={(e) => setEditForm({ ...editForm, location: e.target.value })} className={EDIT_FIELD} /></div>
+                  <div><label className={EDIT_LABEL}>CTC / package</label><input value={editForm.ctc} onChange={(e) => setEditForm({ ...editForm, ctc: e.target.value })} className={`${EDIT_FIELD} font-mono`} /></div>
+                  <div><label className={EDIT_LABEL}>Intern stipend</label><input value={editForm.stipend} onChange={(e) => setEditForm({ ...editForm, stipend: e.target.value })} className={`${EDIT_FIELD} font-mono`} /></div>
+                  <div><label className={EDIT_LABEL}>Apply URL</label><input value={editForm.apply_url} onChange={(e) => setEditForm({ ...editForm, apply_url: e.target.value })} className={EDIT_FIELD} /></div>
+                </div>
+              </Section>
+
+              <Section title="Schedule & tracking">
+                <div className="p-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div><label className={EDIT_LABEL}>Deadline</label><input value={editForm.deadline} onChange={(e) => setEditForm({ ...editForm, deadline: e.target.value })} placeholder="YYYY-MM-DD HH:MM" className={`${EDIT_FIELD} font-mono`} /></div>
+                  <div><label className={EDIT_LABEL}>OA date</label><input value={editForm.oa_date} onChange={(e) => setEditForm({ ...editForm, oa_date: e.target.value })} placeholder="YYYY-MM-DD" className={`${EDIT_FIELD} font-mono`} /></div>
+                  <div><label className={EDIT_LABEL}>Interview date</label><input value={editForm.interview_date} onChange={(e) => setEditForm({ ...editForm, interview_date: e.target.value })} placeholder="YYYY-MM-DD" className={`${EDIT_FIELD} font-mono`} /></div>
+                  <div><label className={EDIT_LABEL}>Follow-up date</label><input value={editForm.follow_up_date} onChange={(e) => setEditForm({ ...editForm, follow_up_date: e.target.value })} placeholder="YYYY-MM-DD" className={`${EDIT_FIELD} font-mono`} /></div>
+                  <div><label className={EDIT_LABEL}>Source</label><input value={editForm.source} onChange={(e) => setEditForm({ ...editForm, source: e.target.value })} placeholder="WhatsApp, TNP Portal…" className={EDIT_FIELD} /></div>
+                  <div><label className={EDIT_LABEL}>Uploaded files path</label><input value={editForm.uploaded_files_path} onChange={(e) => setEditForm({ ...editForm, uploaded_files_path: e.target.value })} placeholder="data/uploads/..." className={`${EDIT_FIELD} font-mono`} /></div>
+                  <div><label className={EDIT_LABEL}>Contact person</label><input value={editForm.contact_person} onChange={(e) => setEditForm({ ...editForm, contact_person: e.target.value })} className={EDIT_FIELD} /></div>
+                  <div><label className={EDIT_LABEL}>Contact email</label><input value={editForm.contact_email} onChange={(e) => setEditForm({ ...editForm, contact_email: e.target.value })} className={EDIT_FIELD} /></div>
+                </div>
+              </Section>
+
+              <Section title="Eligibility & cutoffs">
+                <div className="p-3 grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className={EDIT_LABEL}>Verdict</label>
+                    <select value={editForm.eligibility_verdict} onChange={(e) => setEditForm({ ...editForm, eligibility_verdict: e.target.value as EligibilityVerdict })} className={EDIT_FIELD}>
+                      <option value="ELIGIBLE" className="bg-panel">ELIGIBLE</option>
+                      <option value="BORDERLINE" className="bg-panel">BORDERLINE</option>
+                      <option value="INELIGIBLE" className="bg-panel">INELIGIBLE</option>
+                    </select>
+                  </div>
+                  <div><label className={EDIT_LABEL}>Match score %</label><input type="number" min="0" max="100" value={editForm.match_score} onChange={(e) => setEditForm({ ...editForm, match_score: parseInt(e.target.value, 10) || 0 })} className={`${EDIT_FIELD} font-mono`} /></div>
+                  <div><label className={EDIT_LABEL}>Batch year</label><input type="number" value={editForm.graduation_year} onChange={(e) => setEditForm({ ...editForm, graduation_year: parseInt(e.target.value, 10) || 0 })} className={`${EDIT_FIELD} font-mono`} /></div>
+                  <div><label className={EDIT_LABEL}>Min CGPA</label><input type="number" step="0.1" min="0" max="10" value={editForm.min_cgpa} onChange={(e) => setEditForm({ ...editForm, min_cgpa: parseFloat(e.target.value) || 0 })} className={`${EDIT_FIELD} font-mono`} /></div>
+                  <div><label className={EDIT_LABEL}>Min 10th %</label><input type="number" step="0.1" min="0" max="100" value={editForm.min_tenth_percentage} onChange={(e) => setEditForm({ ...editForm, min_tenth_percentage: parseFloat(e.target.value) || 0 })} className={`${EDIT_FIELD} font-mono`} /></div>
+                  <div><label className={EDIT_LABEL}>Min 12th %</label><input type="number" step="0.1" min="0" max="100" value={editForm.min_twelfth_percentage} onChange={(e) => setEditForm({ ...editForm, min_twelfth_percentage: parseFloat(e.target.value) || 0 })} className={`${EDIT_FIELD} font-mono`} /></div>
+                  <div><label className={EDIT_LABEL}>Max backlogs</label><input type="number" min="0" value={editForm.max_active_backlogs} onChange={(e) => setEditForm({ ...editForm, max_active_backlogs: e.target.value })} placeholder="Blank = any" className={`${EDIT_FIELD} font-mono`} /></div>
+                  <div className="sm:col-span-2"><label className={EDIT_LABEL}>Allowed degrees (comma-separated)</label><input value={editForm.allowed_degrees} onChange={(e) => setEditForm({ ...editForm, allowed_degrees: e.target.value })} placeholder="B.Tech, B.E, M.Tech" className={EDIT_FIELD} /></div>
+                  <div className="sm:col-span-3"><label className={EDIT_LABEL}>Allowed branches (comma-separated)</label><input value={editForm.allowed_branches} onChange={(e) => setEditForm({ ...editForm, allowed_branches: e.target.value })} placeholder="CSE, IT, ECE" className={EDIT_FIELD} /></div>
+                </div>
+              </Section>
+
+              <Section title="Round & outcome notes">
+                <div className="p-3 space-y-3">
+                  <div>
+                    <label className={EDIT_LABEL}>Round notes</label>
+                    <textarea rows={2} value={editForm.round_notes} onChange={(e) => setEditForm({ ...editForm, round_notes: e.target.value })}
+                      placeholder="Shortlist updates, interview feedback, slot timings…"
+                      className="w-full rounded-control border border-hair bg-[#08080a] p-2.5 text-[12px] text-ink placeholder:text-ink-4 outline-none focus:border-hair-strong" />
+                  </div>
+                  <div>
+                    <label className={EDIT_LABEL}>Rejection reason</label>
+                    <input value={editForm.rejection_reason} onChange={(e) => setEditForm({ ...editForm, rejection_reason: e.target.value })} placeholder="If closed/rejected, record reason…" className={EDIT_FIELD} />
+                  </div>
+                </div>
+              </Section>
+            </div>
+            <div className="flex-none flex items-center justify-end gap-2 border-t border-hair bg-panel px-4 py-3">
+              <button type="button" onClick={() => setEditing(false)} className="h-8 rounded-control border border-hair px-3 text-[12px] text-ink-2 hover:border-hair-strong hover:text-white">Cancel</button>
+              <button type="submit" disabled={isSavingDetails} className="inline-flex items-center gap-1.5 h-8 rounded-control bg-[#ededed] px-3 text-[12px] font-semibold text-black hover:bg-white disabled:opacity-40">
+                {isSavingDetails ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+                {isSavingDetails ? 'Saving…' : 'Save changes'}
+              </button>
+            </div>
+          </form>
+        ) : (
+        <>
         <div className="flex-none flex items-stretch gap-4 px-4 border-b border-hair bg-panel">
           {([
             { id: 'overview', label: 'Overview' },
             { id: 'prep', label: `Prep (${placement.prep_insights?.length || 0})` },
+            { id: 'report', label: 'Report' },
             { id: 'history', label: 'History' },
             { id: 'raw', label: 'Raw notice' },
           ] as const).map((t) => (
@@ -167,6 +459,25 @@ export const PlacementDetail: React.FC<Props> = ({ placement, onClose, onStatusC
         <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-3">
           {activeTab === 'overview' && (
             <>
+              {placement.needs_reverify && (
+                <div className="rounded-card border border-[#3b3015] bg-[#161208] px-3 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-[12px] text-warn">
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                    <span>Profile updated — re-verify eligibility and skill match for this drive.</span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button type="button" onClick={() => onAskAgy(placement, 'reverify')}
+                      className="inline-flex items-center gap-1 h-7 px-2.5 rounded-control border border-[#4a3512] bg-[#1f190b] text-[11px] font-medium text-[#fcd34d] hover:text-white">
+                      <Sparkles className="w-3 h-3" />Re-verify with agy
+                    </button>
+                    <button type="button" onClick={() => void onUpdateDetails(placement.id, { company_name: placement.company_name, role: placement.role, needs_reverify: false })}
+                      className="h-7 px-2 rounded-control text-[11px] text-ink-3 hover:text-white">
+                      Dismiss
+                    </button>
+                  </div>
+                </div>
+              )}
+
               <div className={`rounded-card border border-hair border-l-2 ${verdict.accent} ${verdict.tint} p-3`}>
                 <div className={`flex items-center gap-2 text-[12px] font-semibold tracking-[0.02em] ${verdict.text}`}>
                   <verdict.Icon className="w-4 h-4" />{verdict.label.toUpperCase()}
@@ -187,8 +498,42 @@ export const PlacementDetail: React.FC<Props> = ({ placement, onClose, onStatusC
                     <div className={`mt-1 font-mono text-[12px] truncate ${a.tone}`} title={a.value}>{a.value}</div>
                   </div>
                 ))}
-
               </div>
+
+              {((placement.allowed_degrees?.length ?? 0) > 0 || (placement.allowed_branches?.length ?? 0) > 0 ||
+                placement.contact_person || placement.contact_email || placement.round_notes || placement.rejection_reason || placement.uploaded_files_path) && (
+                <Section title="Eligibility & tracking details">
+                  <div className="p-3 space-y-2.5 text-[12px]">
+                    {(placement.allowed_degrees?.length ?? 0) > 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-[11px] text-ink-4 mr-1">Degrees:</span>
+                        {placement.allowed_degrees!.map((d) => <span key={d} className="px-1.5 py-0.5 rounded border border-hair bg-card text-[11px] text-ink-2">{d}</span>)}
+                      </div>
+                    )}
+                    {(placement.allowed_branches?.length ?? 0) > 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-[11px] text-ink-4 mr-1">Branches:</span>
+                        {placement.allowed_branches.map((b) => <span key={b} className="px-1.5 py-0.5 rounded border border-hair bg-card text-[11px] text-ink-2">{b}</span>)}
+                      </div>
+                    )}
+                    {(placement.contact_person || placement.contact_email) && (
+                      <div className="text-ink-2">
+                        <span className="text-ink-4">Contact: </span>
+                        {[placement.contact_person, placement.contact_email].filter(Boolean).join(' · ')}
+                      </div>
+                    )}
+                    {placement.round_notes && (
+                      <div className="text-ink-2 whitespace-pre-wrap"><span className="text-ink-4">Round notes: </span>{placement.round_notes}</div>
+                    )}
+                    {placement.rejection_reason && (
+                      <div className="text-bad"><span className="text-ink-4">Rejection reason: </span>{placement.rejection_reason}</div>
+                    )}
+                    {placement.uploaded_files_path && (
+                      <div className="font-mono text-[11px] text-ink-3 break-all"><span className="text-ink-4">Attachment: </span>{placement.uploaded_files_path}</div>
+                    )}
+                  </div>
+                </Section>
+              )}
 
               <Section>
                 <div className="p-3 space-y-3">
@@ -246,6 +591,48 @@ export const PlacementDetail: React.FC<Props> = ({ placement, onClose, onStatusC
                 </ul>
               ) : (
                 <div className="px-3 py-10 text-center text-[12px] text-ink-4">No preparation insights recorded for this drive.</div>
+              )}
+            </Section>
+          )}
+
+          {activeTab === 'report' && (
+            <Section>
+              <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-b border-hair">
+                <h4 className="text-[12px] font-semibold text-ink">Evaluation report · #{String(placement.report_number).padStart(3, '0')}</h4>
+                <div className="flex items-center gap-1.5">
+                  {reportMarkdown && (
+                    <button type="button" onClick={copyReport}
+                      className="inline-flex items-center gap-1.5 h-7 px-2 rounded-control border border-hair text-[11px] text-ink-2 hover:text-white hover:border-hair-strong transition-colors">
+                      {copiedReport ? <Check className="w-3 h-3 text-ok" /> : <Copy className="w-3 h-3" />}
+                      {copiedReport ? 'Copied' : 'Copy'}
+                    </button>
+                  )}
+                  <a href={`/api/reports/${placement.id}?download=1`} download
+                    className="inline-flex items-center gap-1.5 h-7 px-2 rounded-control border border-hair text-[11px] text-ink-2 hover:text-white hover:border-hair-strong transition-colors">
+                    <Download className="w-3 h-3" />Download .md
+                  </a>
+                  <a href={`/api/reports/${placement.id}`} target="_blank" rel="noreferrer"
+                    className="inline-flex items-center gap-1 h-7 px-2 rounded-control border border-hair text-[11px] text-ink-3 hover:text-white hover:border-hair-strong transition-colors">
+                    Raw <ExternalLink className="w-2.5 h-2.5" />
+                  </a>
+                </div>
+              </div>
+              {reportErr ? (
+                <div className="px-3 py-8 text-center space-y-3">
+                  <div className="text-[12px] text-bad">{reportErr}</div>
+                  <a href={`/api/reports/${placement.id}?download=1`} download
+                    className="inline-flex items-center gap-1.5 h-8 px-3 rounded-control border border-hair text-[12px] text-ink-2 hover:text-white hover:border-hair-strong">
+                    <Download className="w-3.5 h-3.5" />Download raw report (.md)
+                  </a>
+                </div>
+              ) : reportMarkdown === null ? (
+                <div className="px-3 py-10 flex items-center justify-center gap-2 text-[12px] text-ink-4">
+                  <Loader2 className="w-4 h-4 animate-spin" />Loading report…
+                </div>
+              ) : (
+                <div className="p-3.5">
+                  <Markdown content={reportMarkdown} />
+                </div>
               )}
             </Section>
           )}
@@ -323,6 +710,8 @@ export const PlacementDetail: React.FC<Props> = ({ placement, onClose, onStatusC
             <span className="font-mono">updated {placement.updated_at?.slice(0, 16).replace('T',' ') || '—'}</span>
           </div>
         </div>
+        </>
+        )}
       </div>
     </div>
   );

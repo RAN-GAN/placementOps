@@ -223,6 +223,11 @@ export const KanbanBoard: React.FC<Props> = ({ placements, allPlacements, filter
                             </>
                           )}
                         </div>
+                        {p.needs_reverify && (
+                          <div className="mt-1.5 inline-flex items-center gap-1 rounded border border-[#3b3015] bg-[#161208] px-1.5 py-0.5 text-[10px] text-warn">
+                            Profile updated — re-verify
+                          </div>
+                        )}
 
                         {hasFooter && (
                           <div className="mt-2 flex items-center gap-2">

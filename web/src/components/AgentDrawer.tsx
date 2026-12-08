@@ -31,6 +31,7 @@ export interface AgentRequest {
   id: number;
   prompt: string;
   attachments: UploadedFile[];
+  freshConversation?: boolean;
 }
 
 interface AgentDrawerProps {
@@ -350,26 +351,29 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, request, onClose
 
     if (!loadedRef.current) {
       loadedRef.current = true;
-      const stored = localStorage.getItem(STORAGE_KEY);
-      if (stored) {
-        void loadConversation(stored);
-      } else {
-        fetchAgentConversations(1)
-          .then((conversations) => {
-            if (!cancelled && conversations.length > 0) {
-              void loadConversation(conversations[0].id);
-            }
-          })
-          .catch(() => {
-            // A first-run chat simply starts empty.
-          });
+      const startingFresh = Boolean(request && lastRequestRef.current !== request.id && request.freshConversation);
+      if (!startingFresh) {
+        const stored = localStorage.getItem(STORAGE_KEY);
+        if (stored) {
+          void loadConversation(stored);
+        } else {
+          fetchAgentConversations(1)
+            .then((conversations) => {
+              if (!cancelled && conversations.length > 0) {
+                void loadConversation(conversations[0].id);
+              }
+            })
+            .catch(() => {
+              // A first-run chat simply starts empty.
+            });
+        }
       }
     }
 
     return () => {
       cancelled = true;
     };
-  }, [open, loadConversation, refreshConversations]);
+  }, [open, request, loadConversation, refreshConversations]);
 
   useEffect(() => {
     const container = scrollRef.current;
@@ -404,16 +408,27 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, request, onClose
   }, []);
 
   const send = useCallback(
-    async (prompt: string, attachments: UploadedFile[]) => {
+    async (prompt: string, attachments: UploadedFile[], options?: { fresh?: boolean }) => {
       const text = prompt.trim();
-      if ((!text && attachments.length === 0) || isStreaming) return;
+      const fresh = Boolean(options?.fresh);
+      if (!text && attachments.length === 0) return;
+      if (isStreaming && !fresh) return;
+
+      if (fresh) {
+        abortRef.current?.abort();
+        localStorage.removeItem(STORAGE_KEY);
+        setConversationId(null);
+        activeConversationIdRef.current = null;
+        setHistoryOpen(false);
+      }
+
+      const targetConversationId = fresh ? undefined : conversationId || undefined;
 
       setError('');
       setIsStreaming(true);
       stepTextsRef.current = {};
       stickToBottomRef.current = true;
-      setItems((previous) => [
-        ...previous,
+      const newTurnItems: ChatItem[] = [
         {
           key: `user-${Date.now()}`,
           role: 'user',
@@ -421,7 +436,8 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, request, onClose
           attachments,
         },
         { key: STREAM_KEY, role: 'assistant', content: '', streaming: true, activity: 'Thinking…' },
-      ]);
+      ];
+      setItems((previous) => (fresh ? newTurnItems : [...previous, ...newTurnItems]));
       setInput('');
       setPending([]);
 
@@ -432,12 +448,13 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, request, onClose
         await streamAgent(
           {
             prompt: text,
-            conversation_id: conversationId || undefined,
+            conversation_id: targetConversationId,
             attachments,
           },
           {
             signal: controller.signal,
             onEvent: (event, data) => {
+              if (abortRef.current !== controller) return;
               switch (event) {
                 case 'conversation': {
                   const id = typeof data?.id === 'string' ? data.id : '';
@@ -507,20 +524,24 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, request, onClose
           },
         );
       } catch (err) {
-        if ((err as Error)?.name === 'AbortError') {
-          finalizeStreaming((item) => ({
-            ...item,
-            content: item.content || '_Stopped._',
-            streaming: false,
-          }));
-        } else {
-          setError(errorMessage(err));
-          finalizeStreaming((item) => ({ ...item, streaming: false }));
+        if (abortRef.current === controller) {
+          if ((err as Error)?.name === 'AbortError') {
+            finalizeStreaming((item) => ({
+              ...item,
+              content: item.content || '_Stopped._',
+              streaming: false,
+            }));
+          } else {
+            setError(errorMessage(err));
+            finalizeStreaming((item) => ({ ...item, streaming: false }));
+          }
         }
       } finally {
-        abortRef.current = null;
-        setIsStreaming(false);
-        void refreshConversations();
+        if (abortRef.current === controller) {
+          abortRef.current = null;
+          setIsStreaming(false);
+          void refreshConversations();
+        }
       }
     },
     [conversationId, finalizeStreaming, isStreaming, onPipelineRefresh, refreshConversations, updateStreaming],
@@ -530,7 +551,7 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, request, onClose
     if (!open || !request) return;
     if (lastRequestRef.current === request.id) return;
     lastRequestRef.current = request.id;
-    void send(request.prompt, request.attachments);
+    void send(request.prompt, request.attachments, { fresh: request.freshConversation });
   }, [open, request, send]);
 
   const handleFiles = async (files: FileList | null) => {

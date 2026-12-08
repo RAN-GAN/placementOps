@@ -58,6 +58,10 @@ func (d *DB) migrate() error {
 		eligibility_verdict TEXT DEFAULT 'ELIGIBLE',
 		eligibility_reasons TEXT DEFAULT '[]',
 		min_cgpa REAL DEFAULT 0.0,
+		min_tenth_percentage REAL DEFAULT 0.0,
+		min_twelfth_percentage REAL DEFAULT 0.0,
+		max_active_backlogs INTEGER DEFAULT -1,
+		allowed_degrees TEXT DEFAULT '[]',
 		allowed_branches TEXT DEFAULT '[]',
 		graduation_year INTEGER DEFAULT 0,
 		match_score INTEGER DEFAULT 0,
@@ -78,6 +82,7 @@ func (d *DB) migrate() error {
 		follow_up_date TEXT DEFAULT '',
 		rejection_reason TEXT DEFAULT '',
 		round_notes TEXT DEFAULT '',
+		needs_reverify INTEGER DEFAULT 0,
 		report_path TEXT DEFAULT '',
 		uploaded_files_path TEXT DEFAULT '',
 		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
@@ -161,6 +166,11 @@ func (d *DB) migrate() error {
 		"follow_up_date TEXT DEFAULT ''",
 		"rejection_reason TEXT DEFAULT ''",
 		"round_notes TEXT DEFAULT ''",
+		"min_tenth_percentage REAL DEFAULT 0.0",
+		"min_twelfth_percentage REAL DEFAULT 0.0",
+		"max_active_backlogs INTEGER DEFAULT -1",
+		"allowed_degrees TEXT DEFAULT '[]'",
+		"needs_reverify INTEGER DEFAULT 0",
 	} {
 		if _, err := d.Exec("ALTER TABLE placements ADD COLUMN " + col); err != nil &&
 			!strings.Contains(strings.ToLower(err.Error()), "duplicate column name") {

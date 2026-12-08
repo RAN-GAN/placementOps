@@ -204,3 +204,78 @@ func TestRepository_UpsertAndUpdatePlacement(t *testing.T) {
 		t.Fatalf("expected status history entry for update, got len=%d err=%v", len(history), err)
 	}
 }
+
+func TestRepository_MetricsFunnelVelocityAndSkillSplit(t *testing.T) {
+	tempDir := t.TempDir()
+	database, err := db.Open(filepath.Join(tempDir, "test.db"))
+	if err != nil {
+		t.Fatalf("failed to open database: %v", err)
+	}
+	defer database.Close()
+
+	repo := db.NewRepository(database, tempDir)
+	maxB := 0
+	p1, err := repo.AddPlacement(&models.Placement{
+		CompanyName:          "Acme",
+		Role:                 "SDE",
+		MinCGPA:              7.5,
+		MinTenthPercentage:   60,
+		MinTwelfthPercentage: 65,
+		MaxActiveBacklogs:    &maxB,
+		AllowedDegrees:       []string{"B.Tech", "B.E"},
+		MatchingSkills:       []string{"Python", "Go"},
+		MissingSkills:        []string{"Docker", "docker"},
+		Status:               models.StatusDiscovered,
+	}, "test")
+	if err != nil {
+		t.Fatalf("add p1: %v", err)
+	}
+	if p1.MaxActiveBacklogs == nil || *p1.MaxActiveBacklogs != 0 || p1.MinTenthPercentage != 60 || len(p1.AllowedDegrees) != 2 {
+		t.Fatalf("cutoff fields not persisted: %+v", p1)
+	}
+
+	// Move p1: Discovered -> Applied -> OA Scheduled -> Rejected
+	if err := repo.UpdateStatus(p1.ID, models.StatusApplied, "applied", "user"); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.UpdateStatus(p1.ID, models.StatusOA, "oa", "user"); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.UpdateStatus(p1.ID, models.StatusRejected, "rejected after OA", "user"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Add second drive with overlapping case-different skill
+	_, err = repo.AddPlacement(&models.Placement{
+		CompanyName:    "Beta",
+		Role:           "Backend",
+		MatchingSkills: []string{"python"},
+		MissingSkills:  []string{"Kubernetes"},
+		Status:         models.StatusDiscovered,
+	}, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	metrics, err := repo.GetMetrics()
+	if err != nil {
+		t.Fatalf("GetMetrics: %v", err)
+	}
+
+	// Stage-reached funnel should count p1 as having reached Applied and OA Scheduled despite later rejection.
+	stageCounts := map[string]int{}
+	for _, st := range metrics.FunnelStages {
+		stageCounts[st.Stage] = st.ReachedCount
+	}
+	if stageCounts["Discovered"] != 2 || stageCounts["Applied"] != 1 || stageCounts["OA Scheduled"] != 1 || stageCounts["Interview"] != 0 {
+		t.Fatalf("unexpected funnel stage counts: %+v", stageCounts)
+	}
+
+	// Matched vs Missing skills should be split and case-normalized (Python + python -> 2, Docker + docker -> 1).
+	if len(metrics.MatchedSkills) != 2 || metrics.MatchedSkills[0].Count != 2 {
+		t.Fatalf("expected case-normalized matched skills with count 2, got %+v", metrics.MatchedSkills)
+	}
+	if len(metrics.MissingSkills) != 2 || metrics.MissingSkills[0].Count != 1 {
+		t.Fatalf("expected deduplicated missing skills, got %+v", metrics.MissingSkills)
+	}
+}

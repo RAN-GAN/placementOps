@@ -22,11 +22,41 @@ const ratio = (value: number, total: number) => (total > 0 ? Math.min(100, (valu
 
 export const AnalyticsView: React.FC<Props> = ({ metrics, profile, placements = [], onEditProfile }) => {
   const total = metrics.total_drives;
-  const appliedRate = pctOf(metrics.applied_count, total);
-  const oaRate = pctOf(metrics.oa_count, metrics.applied_count);
-  const interviewRate = pctOf(metrics.interview_count, metrics.oa_count);
-  const offerRate = pctOf(metrics.offer_count, metrics.interview_count);
-  const endToEnd = total > 0 ? ((metrics.offer_count / total) * 100).toFixed(1) : '0.0';
+
+  const stageLabel: Record<string, string> = {
+    Discovered: 'Drives evaluated',
+    Applied: 'Applications submitted',
+    'OA Scheduled': 'Online assessments',
+    Interview: 'Interview rounds',
+    Offer: 'Offers secured',
+  };
+
+  const funnel = useMemo(() => {
+    if (metrics.funnel_stages && metrics.funnel_stages.length > 0) {
+      return metrics.funnel_stages;
+    }
+    return [
+      { stage: 'Discovered', reached_count: total, conversion_pct: total > 0 ? 100 : 0, step_conversion_pct: total > 0 ? 100 : 0 },
+      { stage: 'Applied', reached_count: metrics.applied_count, conversion_pct: ratio(metrics.applied_count, total), step_conversion_pct: ratio(metrics.applied_count, total) },
+      { stage: 'OA Scheduled', reached_count: metrics.oa_count, conversion_pct: ratio(metrics.oa_count, total), step_conversion_pct: ratio(metrics.oa_count, metrics.applied_count) },
+      { stage: 'Interview', reached_count: metrics.interview_count, conversion_pct: ratio(metrics.interview_count, total), step_conversion_pct: ratio(metrics.interview_count, metrics.oa_count) },
+      { stage: 'Offer', reached_count: metrics.offer_count, conversion_pct: ratio(metrics.offer_count, total), step_conversion_pct: ratio(metrics.offer_count, metrics.interview_count) },
+    ];
+  }, [metrics, total]);
+
+  const stageCount = (name: string, fallback: number) =>
+    funnel.find((f) => f.stage === name)?.reached_count ?? fallback;
+
+  const reachedApplied = stageCount('Applied', metrics.applied_count);
+  const reachedOA = stageCount('OA Scheduled', metrics.oa_count);
+  const reachedInterview = stageCount('Interview', metrics.interview_count);
+  const reachedOffer = stageCount('Offer', metrics.offer_count);
+
+  const appliedRate = pctOf(reachedApplied, total);
+  const oaRate = pctOf(reachedOA, reachedApplied);
+  const interviewRate = pctOf(reachedInterview, reachedOA);
+  const offerRate = pctOf(reachedOffer, reachedInterview);
+  const endToEnd = total > 0 ? ((reachedOffer / total) * 100).toFixed(1) : '0.0';
 
   // Honest package stats: offers vs advertised
   const offerPkgs = placements.filter((p) => p.status === 'Offer' && (p.ctc_numeric || 0) > 0).map((p) => p.ctc_numeric);
@@ -35,27 +65,23 @@ export const AnalyticsView: React.FC<Props> = ({ metrics, profile, placements = 
 
   const kpis = [
     { label: 'Total drives', value: String(total), sub: `${metrics.eligible_count} eligible` },
-    { label: 'Applied', value: String(metrics.applied_count), sub: `${appliedRate} of drives` },
-    { label: 'Assessments', value: String(metrics.oa_count), sub: metrics.applied_count > 0 ? `${oaRate} of applied` : 'no applications yet' },
-    { label: 'Interviews', value: String(metrics.interview_count), sub: metrics.oa_count > 0 ? `${interviewRate} of assessments` : 'no assessments yet' },
-    { label: 'Offers', value: String(metrics.offer_count), sub: metrics.interview_count > 0 ? `${offerRate} of interviews` : 'no interviews yet', accent: 'text-ok' },
+    { label: 'Applied', value: String(reachedApplied), sub: `${appliedRate} of drives` },
+    { label: 'Assessments', value: String(reachedOA), sub: reachedApplied > 0 ? `${oaRate} of applied` : 'no applications yet' },
+    { label: 'Interviews', value: String(reachedInterview), sub: reachedOA > 0 ? `${interviewRate} of assessments` : 'no assessments yet' },
+    { label: 'Offers', value: String(reachedOffer), sub: reachedInterview > 0 ? `${offerRate} of interviews` : 'no interviews yet', accent: 'text-ok' },
     { label: 'Offer package', value: offerAvg > 0 ? offerAvg.toFixed(1) : '—', unit: offerAvg > 0 ? 'LPA' : undefined, sub: offerAvg > 0 ? `avg of ${offerPkgs.length} offer${offerPkgs.length === 1 ? '' : 's'} · peak ${offerMax.toFixed(1)}` : 'no offers yet' },
   ];
 
-  const steps = [
-    { label: 'Drives evaluated', value: total },
-    { label: 'Applications submitted', value: metrics.applied_count },
-    { label: 'Online assessments', value: metrics.oa_count },
-    { label: 'Interview rounds', value: metrics.interview_count },
-    { label: 'Offers secured', value: metrics.offer_count },
-  ];
-
-  const sortedSkills = useMemo(() => [...(metrics.top_skills ?? [])].sort((a, b) => b.count - a.count), [metrics.top_skills]);
-  const maxSkill = sortedSkills[0]?.count ?? 1;
+  const matchedSkills = useMemo(() => [...(metrics.matched_skills ?? [])].sort((a, b) => b.count - a.count), [metrics.matched_skills]);
+  const missingSkills = useMemo(() => [...(metrics.missing_skills ?? [])].sort((a, b) => b.count - a.count), [metrics.missing_skills]);
+  const maxMatched = matchedSkills[0]?.count ?? 1;
+  const maxMissing = missingSkills[0]?.count ?? 1;
 
   const degree = profile?.education?.degree ?? '';
   const branch = profile?.education?.branch ?? '';
   const showBranch = branch.length > 0 && !degree.toLowerCase().includes(branch.toLowerCase());
+  const cgpaTone = !profile ? 'text-ink' : profile.education.cgpa >= 7.5 ? 'text-ok' : profile.education.cgpa >= 6.0 ? 'text-warn' : 'text-bad';
+  const backlogTone = !profile ? 'text-ink' : profile.education.active_backlogs > 0 ? 'text-bad' : 'text-ok';
 
   return (
     <div className="flex-1 min-h-0 flex flex-col w-full">
@@ -79,42 +105,44 @@ export const AnalyticsView: React.FC<Props> = ({ metrics, profile, placements = 
 
         <div className="grid grid-cols-1 lg:grid-cols-[1.35fr_1fr] gap-4 items-start">
           <div className="rounded-lg border border-hair bg-panel">
-            <PanelHead title="Recruitment funnel" sub="snapshot by current stage" />
+            <PanelHead title="Recruitment funnel & velocity" sub="stage-reached from status history" />
             <div className="px-4 pt-1 pb-4">
-              {steps.map((s, i) => {
-                const last = i === steps.length - 1;
+              {funnel.map((s, i) => {
+                const last = i === funnel.length - 1;
+                const med = typeof s.median_days === 'number' ? `${s.median_days.toFixed(1)}d med` : '—';
                 return (
-                  <div key={s.label}>
-                    <div className="grid grid-cols-[20px_1fr_44px_52px] gap-2 items-center pt-2.5">
+                  <div key={s.stage}>
+                    <div className="grid grid-cols-[20px_1fr_44px_52px_68px] gap-2 items-center pt-2.5">
                       <span className="font-mono text-[10px] text-ink-4">{String(i + 1).padStart(2, '0')}</span>
-                      <span className={`text-[12px] ${last ? 'text-[#a7f3d0]' : 'text-ink-2'}`}>{s.label}</span>
-                      <span className={`text-right font-mono text-[12px] ${last ? 'text-ok' : 'text-ink'}`}>{s.value}</span>
-                      <span className={`text-right font-mono text-[11px] ${last ? 'text-ok' : 'text-ink-4'}`}>{pctOf(s.value, total)}</span>
+                      <span className={`text-[12px] truncate ${last ? 'text-[#a7f3d0]' : 'text-ink-2'}`}>{stageLabel[s.stage] || s.stage}</span>
+                      <span className={`text-right font-mono text-[12px] ${last ? 'text-ok' : 'text-ink'}`}>{s.reached_count}</span>
+                      <span className={`text-right font-mono text-[11px] ${last ? 'text-ok' : 'text-ink-4'}`}>{pctOf(s.reached_count, total)}</span>
+                      <span className="text-right font-mono text-[10px] text-ink-3" title="Median days spent in this stage before advancing">{med}</span>
                     </div>
                     <div className="h-[4px] bg-[#1a1a1d] rounded-full mt-1.5 overflow-hidden">
-                      <div className={`h-full rounded-full ${last ? 'bg-ok' : 'bg-[#6b6b6b]'}`} style={{ width: `${last ? Math.max(ratio(s.value, total), s.value > 0 ? 1.5 : 0) : ratio(s.value, total)}%` }} />
+                      <div className={`h-full rounded-full ${last ? 'bg-ok' : 'bg-[#6b6b6b]'}`} style={{ width: `${last ? Math.max(ratio(s.reached_count, total), s.reached_count > 0 ? 1.5 : 0) : ratio(s.reached_count, total)}%` }} />
                     </div>
                   </div>
                 );
               })}
               <div className="flex items-center justify-between mt-4 pt-3 border-t border-hair text-[12px] text-ink-3">
-                <span>End-to-end conversion</span>
+                <span>End-to-end conversion (stage-reached)</span>
                 <span className="font-mono text-ink">{endToEnd}%</span>
               </div>
-              <p className="mt-2 text-[11px] text-ink-4">Note: this is a current-status snapshot. A drive that reached Offer and later moved to Closed is counted as Closed.</p>
+              <p className="mt-2 text-[11px] text-ink-4">Counts every drive that reached each stage in status history, even if later closed. Median days reflect completed stage transitions.</p>
             </div>
           </div>
 
           <div className="rounded-lg border border-hair bg-panel">
-            <PanelHead title="Candidate standing" right={<button type="button" onClick={onEditProfile} className="ml-auto inline-flex items-center gap-1 font-mono text-[10px] text-ok hover:text-white" title="Edit profile.json"><Pencil className="h-2.5 w-2.5" />profile.json</button>} />
+            <PanelHead title="Candidate standing" right={<button type="button" onClick={onEditProfile} className="ml-auto inline-flex items-center gap-1 font-mono text-[10px] text-ink-2 hover:text-white" title="Edit profile.json"><Pencil className="h-2.5 w-2.5" />profile.json</button>} />
             {profile ? (
               <div className="px-4 py-3">
                 <div className="text-[14px] font-semibold text-ink">{profile.name}</div>
                 <div className="text-[12px] text-ink-3 mt-0.5">{profile.education.college}</div>
                 <div className="font-mono text-[11px] text-ink-4 mt-1 leading-relaxed">{degree}{showBranch && ` · ${branch}`}</div>
                 <div className="grid grid-cols-3 border-y border-hair mt-3 divide-x divide-hair">
-                  <div className="py-3"><div className="text-[10px] uppercase tracking-[0.08em] text-ink-4">CGPA</div><div className="mt-1 font-mono text-[18px] font-semibold text-ok">{profile.education.cgpa.toFixed(2)}</div></div>
-                  <div className="py-3 pl-4"><div className="text-[10px] uppercase tracking-[0.08em] text-ink-4">Backlogs</div><div className="mt-1 font-mono text-[18px] font-semibold text-ok">{profile.education.active_backlogs}</div></div>
+                  <div className="py-3"><div className="text-[10px] uppercase tracking-[0.08em] text-ink-4">CGPA</div><div className={`mt-1 font-mono text-[18px] font-semibold ${cgpaTone}`}>{profile.education.cgpa.toFixed(2)}</div></div>
+                  <div className="py-3 pl-4"><div className="text-[10px] uppercase tracking-[0.08em] text-ink-4">Backlogs</div><div className={`mt-1 font-mono text-[18px] font-semibold ${backlogTone}`}>{profile.education.active_backlogs}</div></div>
                   <div className="py-3 pl-4"><div className="text-[10px] uppercase tracking-[0.08em] text-ink-4">Batch</div><div className="mt-1 font-mono text-[18px] font-semibold text-ink">{profile.education.graduation_year}</div></div>
                 </div>
               </div>
@@ -124,23 +152,44 @@ export const AnalyticsView: React.FC<Props> = ({ metrics, profile, placements = 
           </div>
         </div>
 
-        <div className="rounded-lg border border-hair bg-panel">
-          <PanelHead title="Most demanded skills" sub={`across ${total} evaluated ${total === 1 ? 'drive' : 'drives'}`} />
-          {sortedSkills.length > 0 ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-x-6 px-4 pb-3">
-              {sortedSkills.slice(0, 16).map((s) => (
-                <div key={s.skill} className="flex items-center gap-2 py-2 border-b border-[#141417] text-[12px] text-ink-2">
-                  <span className="truncate flex-1">{s.skill}</span>
-                  <span className="w-10 h-[3px] bg-[#202024] shrink-0 overflow-hidden rounded-full">
-                    <span className="block h-[3px] bg-[#6b6b6b] rounded-full" style={{ width: `${ratio(s.count, maxSkill)}%` }} />
-                  </span>
-                  <span className="w-5 text-right font-mono text-[11px] text-ink-4">{s.count}</span>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <div className="px-4 py-10 text-center text-[12px] text-ink-4">No skills recorded yet.</div>
-          )}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div className="rounded-lg border border-hair bg-panel">
+            <PanelHead title="Matched skills" sub={`${matchedSkills.length} unique across ${total} drives`} />
+            {matchedSkills.length > 0 ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 px-4 pb-3">
+                {matchedSkills.slice(0, 12).map((s) => (
+                  <div key={s.skill} className="flex items-center gap-2 py-2 border-b border-[#141417] text-[12px] text-ink-2">
+                    <span className="truncate flex-1">{s.skill}</span>
+                    <span className="w-10 h-[3px] bg-[#202024] shrink-0 overflow-hidden rounded-full">
+                      <span className="block h-[3px] bg-ok rounded-full" style={{ width: `${ratio(s.count, maxMatched)}%` }} />
+                    </span>
+                    <span className="w-5 text-right font-mono text-[11px] text-ink-4">{s.count}</span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="px-4 py-10 text-center text-[12px] text-ink-4">No matched skills recorded yet.</div>
+            )}
+          </div>
+
+          <div className="rounded-lg border border-hair bg-panel">
+            <PanelHead title="Missing skills / focus areas" sub={`${missingSkills.length} unique across ${total} drives`} />
+            {missingSkills.length > 0 ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 px-4 pb-3">
+                {missingSkills.slice(0, 12).map((s) => (
+                  <div key={s.skill} className="flex items-center gap-2 py-2 border-b border-[#141417] text-[12px] text-ink-2">
+                    <span className="truncate flex-1">{s.skill}</span>
+                    <span className="w-10 h-[3px] bg-[#202024] shrink-0 overflow-hidden rounded-full">
+                      <span className="block h-[3px] bg-warn rounded-full" style={{ width: `${ratio(s.count, maxMissing)}%` }} />
+                    </span>
+                    <span className="w-5 text-right font-mono text-[11px] text-ink-4">{s.count}</span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="px-4 py-10 text-center text-[12px] text-ink-4">No missing skills recorded yet.</div>
+            )}
+          </div>
         </div>
       </div>
     </div>

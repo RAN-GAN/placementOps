@@ -200,6 +200,43 @@ function AppInner() {
     setProfile(saved);
     setOnboardingStatus((prev) => (prev ? { ...prev, profile_exists: true, profile_complete: true } : prev));
     push('Profile saved to profile.json.', 'success');
+    void fetchData(true);
+  };
+
+  const handleUpdatePlacement = async (id: number, patch: Partial<Placement>) => {
+    const res = await fetch(`/api/placements/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(patch),
+    });
+    if (!res.ok) {
+      throw new Error((await res.text()).trim() || 'Could not update drive.');
+    }
+    const updated = (await res.json()) as Placement;
+    setPlacements((prev) => prev.map((p) => (p.id === id ? updated : p)));
+    push('Drive updated.', 'success');
+    void fetchData(true);
+  };
+
+  const handleAskAgyForDrive = (p: Placement, mode: 'assist' | 'reverify' = 'assist') => {
+    const num = `#${String(p.report_number).padStart(3, '0')}`;
+    const details = [
+      `Drive: ${num} ${p.company_name} — ${p.role} (id=${p.id})`,
+      `Status: ${p.status} | Verdict: ${p.eligibility_verdict} | Fit: ${p.match_score}%`,
+      p.ctc ? `CTC: ${p.ctc}` : '',
+      p.min_cgpa > 0 ? `Min CGPA: ${p.min_cgpa}` : '',
+      p.deadline ? `Deadline: ${p.deadline}` : '',
+      p.oa_date ? `OA: ${p.oa_date}` : '',
+      p.interview_date ? `Interview: ${p.interview_date}` : '',
+      p.selection_rounds?.length ? `Rounds: ${p.selection_rounds.join(' → ')}` : '',
+    ].filter(Boolean).join('\n');
+
+    const prompt = mode === 'reverify'
+      ? `My profile.json was updated. Re-verify my eligibility, match score, and missing skills for this existing drive (id=${p.id}) and update it via ./placement update ${p.id} --json '...'.\n\n${details}`
+      : `Help me with this drive (id=${p.id}). Read ./placement get ${p.id} and profile.json first, then answer my questions or help me prepare/update it.\n\n${details}`;
+
+    setAgentRequest({ id: Date.now(), prompt, attachments: [], freshConversation: true });
+    setAssistantOpen(true);
   };
 
   const handleAddPlacement = async (placementData: Partial<Placement>) => {
@@ -218,7 +255,7 @@ function AppInner() {
   };
 
   const handleRunAgent = (prompt: string, attachments: UploadedFile[]) => {
-    setAgentRequest({ id: Date.now(), prompt, attachments });
+    setAgentRequest({ id: Date.now(), prompt, attachments, freshConversation: true });
     setAssistantOpen(true);
   };
 
@@ -444,6 +481,8 @@ function AppInner() {
           onClose={route.closeDrive}
           onStatusChange={handleStatusChange}
           onNotesUpdate={handleNotesUpdate}
+          onUpdateDetails={handleUpdatePlacement}
+          onAskAgy={handleAskAgyForDrive}
           onDelete={handleDelete}
         />
       )}
@@ -462,7 +501,7 @@ function AppInner() {
       )}
 
       {route.modal === 'add' && (
-        <AddPlacementModal onClose={route.closeAdd} onAdd={handleAddPlacement} onRunAgent={handleRunAgent} />
+        <AddPlacementModal onClose={route.closeAdd} onAdd={handleAddPlacement} onRunAgent={handleRunAgent} profile={profile} />
       )}
     </div>
   );

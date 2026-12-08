@@ -181,6 +181,9 @@ export const TableView: React.FC<Props> = ({ placements, allCount, filters, onFi
                     <span className={`inline-flex items-center gap-1.5 text-[12px] ${verdict.className}`}>
                       <span className={`w-1.5 h-1.5 rounded-full ${verdict.dot}`} />{verdict.label}
                     </span>
+                    {p.needs_reverify && (
+                      <div className="mt-0.5 text-[10px] text-warn">Profile updated — re-verify</div>
+                    )}
                   </td>
                   <td className="h-[52px] px-3">
                     <div className="flex items-center gap-2">

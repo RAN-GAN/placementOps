@@ -27,12 +27,15 @@ type PreferencesProfile struct {
 }
 
 type SkillsProfile struct {
-	Languages      []string `json:"languages"`
-	Frontend       []string `json:"frontend"`
-	Backend        []string `json:"backend"`
-	Databases      []string `json:"databases"`
-	ToolsAndDevOps []string `json:"tools_and_devops"`
-	CoreCS         []string `json:"core_cs"`
+	Languages         []string `json:"languages"`
+	Frontend          []string `json:"frontend"`
+	Backend           []string `json:"backend"`
+	Databases         []string `json:"databases"`
+	ToolsAndDevOps    []string `json:"tools_and_devops"`
+	CoreCS            []string `json:"core_cs"`
+	SystemsNetworking []string `json:"systems_networking,omitempty"`
+	AI                []string `json:"ai,omitempty"`
+	Security          []string `json:"security,omitempty"`
 }
 
 type ProjectProfile struct {
@@ -78,6 +81,7 @@ type CandidateProfile struct {
 	Projects            []ProjectProfile    `json:"projects"`
 	Experience          []ExperienceProfile `json:"experience,omitempty"`
 	Certifications      []string            `json:"certifications,omitempty"`
+	Achievements        []string            `json:"achievements,omitempty"`
 	Resume              *ResumeMeta         `json:"resume,omitempty"`
 	OnboardingCompleted bool                `json:"onboarding_completed,omitempty"`
 }

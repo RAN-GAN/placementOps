@@ -3,7 +3,9 @@ import {
   AgentMessage,
   AgentStatus,
   OnboardingStatus,
+  ResumeBundle,
   ResumeMeta,
+  ResumeRecord,
   UploadedFile,
 } from '../types';
 
@@ -120,6 +122,127 @@ export async function streamAgent(payload: AgentStreamPayload, handlers: AgentSt
     signal: handlers.signal,
   });
 
+  await consumeSSEStream(res, handlers);
+}
+
+export async function fetchResumes(placementId?: number): Promise<ResumeRecord[]> {
+  const qs = placementId ? `?placement_id=${placementId}` : '';
+  const res = await fetch(`/api/resumes${qs}`);
+  if (!res.ok) throw await errorFromResponse(res);
+  return (await res.json()) as ResumeRecord[];
+}
+
+export async function fetchLatestResume(): Promise<ResumeBundle | null> {
+  const res = await fetch('/api/resumes/latest');
+  if (res.status === 404) return null;
+  if (!res.ok) throw await errorFromResponse(res);
+  return (await res.json()) as ResumeBundle;
+}
+
+export async function fetchResume(id: number): Promise<ResumeBundle> {
+  const res = await fetch(`/api/resumes/${id}`);
+  if (!res.ok) throw await errorFromResponse(res);
+  return (await res.json()) as ResumeBundle;
+}
+
+export async function createResume(payload: {
+  mode: 'profile' | 'template' | 'clone' | 'raw';
+  name?: string;
+  placement_id?: number | null;
+  is_master?: boolean;
+  clone_from_id?: number;
+  source_content?: string;
+  tailor_notes?: string;
+}): Promise<ResumeBundle> {
+  const res = await fetch('/api/resumes', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw await errorFromResponse(res);
+  return (await res.json()) as ResumeBundle;
+}
+
+export async function updateResume(
+  id: number,
+  payload: {
+    name?: string;
+    source_content?: string;
+    tailor_notes?: string;
+    is_master?: boolean;
+    compile_status?: string;
+    compile_log?: string;
+    page_count?: number;
+  },
+): Promise<ResumeBundle> {
+  const res = await fetch(`/api/resumes/${id}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw await errorFromResponse(res);
+  return (await res.json()) as ResumeBundle;
+}
+
+export async function uploadResumePDF(id: number, pdfBytes: Uint8Array, pageCount: number): Promise<ResumeRecord> {
+  const body = new Blob([pdfBytes.slice()], { type: 'application/pdf' });
+  const res = await fetch(`/api/resumes/${id}/pdf?page_count=${encodeURIComponent(String(pageCount))}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/pdf' },
+    body,
+  });
+  if (!res.ok) throw await errorFromResponse(res);
+  return (await res.json()) as ResumeRecord;
+}
+
+export async function deleteResumeRecord(id: number): Promise<void> {
+  const res = await fetch(`/api/resumes/${id}`, { method: 'DELETE' });
+  if (!res.ok) throw await errorFromResponse(res);
+}
+
+export async function markResumeAssistantApplied(resumeId: number, msgId: number): Promise<void> {
+  const res = await fetch(`/api/resumes/${resumeId}/assistant/${msgId}/apply`, { method: 'POST' });
+  if (!res.ok) throw await errorFromResponse(res);
+}
+
+export async function streamResumeAssistant(
+  resumeId: number,
+  payload: { prompt: string; source_content: string },
+  handlers: AgentStreamHandlers,
+): Promise<void> {
+  const res = await fetch(`/api/resumes/${resumeId}/assistant`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+    signal: handlers.signal,
+  });
+  await consumeSSEStream(res, handlers);
+}
+
+export async function streamImportResumeFromProfile(
+  payload: { attachment?: UploadedFile; raw_source?: string; name?: string; set_as_master?: boolean },
+  handlers: AgentStreamHandlers,
+): Promise<void> {
+  const res = await fetch('/api/resumes/import-from-profile', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+    signal: handlers.signal,
+  });
+  await consumeSSEStream(res, handlers);
+}
+
+export async function streamTailorPlacementResume(
+  placementId: number,
+  payload: { custom_instructions?: string },
+  handlers: AgentStreamHandlers,
+): Promise<void> {
+  const res = await fetch(`/api/placements/${placementId}/tailor-resume`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+    signal: handlers.signal,
+  });
   await consumeSSEStream(res, handlers);
 }
 

@@ -216,3 +216,39 @@ export interface CandidateProfile {
   onboarding_completed?: boolean;
   [key: string]: unknown;
 }
+
+export interface ResumeRecord {
+  id: number;
+  placement_id?: number | null;
+  company_name?: string;
+  role?: string;
+  name: string;
+  slug: string;
+  is_master: boolean;
+  template_id: string;
+  source_path: string;
+  pdf_path: string;
+  page_count: number;
+  compile_status: string;
+  compile_log: string;
+  tailor_notes: string;
+  last_compiled_at?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ResumeAssistantMessage {
+  id: number;
+  resume_id: number;
+  role: 'user' | 'assistant' | string;
+  content: string;
+  proposed_source: string;
+  applied: boolean;
+  created_at: string;
+}
+
+export interface ResumeBundle {
+  resume: ResumeRecord;
+  source_content: string;
+  assistant_messages: ResumeAssistantMessage[];
+}

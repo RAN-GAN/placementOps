@@ -375,7 +375,7 @@ func (s *Server) handleOnboardingParseResume(w http.ResponseWriter, r *http.Requ
 	w.Header().Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)
 
-	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Minute)
+	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Minute)
 	defer cancel()
 
 	runKey := "onboarding-parse"
@@ -399,13 +399,19 @@ func (s *Server) handleOnboardingParseResume(w http.ResponseWriter, r *http.Requ
 	rootDir := filepath.Dir(s.profilePath)
 
 	prompt := fmt.Sprintf("Parse the attached resume (%s) and return the extracted JSON matching the profile.json schema, along with missing_fields and extraction_notes.", attachments[0].Name)
+	agyAttachments := attachments
+	if extracted := s.extractAttachmentText(attachments[0]); extracted != "" {
+		prompt = fmt.Sprintf("Extracted text from %s (do NOT invoke file/shell tools unless needed):\n```\n%s\n```\n\nReturn the extracted JSON matching the profile.json schema, along with missing_fields and extraction_notes.", attachments[0].Name, truncateText(extracted, 18000))
+		agyAttachments = nil
+	}
 
-	result, runErr := agent.Run(ctx, agent.Options{
+	opts := agent.Options{
 		Prompt:         prompt,
 		SystemPreamble: resumeParsePreamble,
 		Cwd:            rootDir,
-		Attachments:    attachments,
-	}, func(event agent.Event) {
+		Attachments:    agyAttachments,
+	}
+	emit := func(event agent.Event) {
 		switch event.Kind {
 		case "text":
 			stepTexts[event.StepIndex] = event.Text
@@ -427,7 +433,14 @@ func (s *Server) handleOnboardingParseResume(w http.ResponseWriter, r *http.Requ
 			lastError = event.Message
 			sse.Send("error", map[string]string{"message": event.Message})
 		}
-	})
+	}
+	var result *agent.Result
+	var runErr error
+	if s.agentPool != nil {
+		result, runErr = s.agentPool.RunTurn(ctx, opts, emit)
+	} else {
+		result, runErr = agent.Run(ctx, opts, emit)
+	}
 
 	finalText := ""
 	if result != nil {

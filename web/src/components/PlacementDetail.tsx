@@ -1,9 +1,15 @@
-import React, { useEffect, useState } from 'react';
-import { Placement, PlacementStatus, EligibilityVerdict } from '../types';
+import React, { useEffect, useRef, useState } from 'react';
+import { Placement, PlacementStatus, EligibilityVerdict, ResumeRecord } from '../types';
 import { Markdown } from '../lib/markdown';
 import {
+  fetchResumes,
+  streamTailorPlacementResume,
+  uploadResumePDF,
+} from '../lib/api';
+import { compileToPDF } from '../lib/typstCompiler';
+import {
   X, ExternalLink, Clock, CheckCircle2, AlertTriangle, XCircle, FileText,
-  Save, Trash2, Copy, Check, History, Loader2, Download, Pencil, Sparkles,
+  Save, Trash2, Copy, Check, History, Loader2, Download, Pencil, Sparkles, FileCode2,
 } from 'lucide-react';
 
 interface Props {
@@ -13,6 +19,7 @@ interface Props {
   onNotesUpdate: (id: number, notes: string) => Promise<void> | void;
   onUpdateDetails: (id: number, patch: Partial<Placement>) => Promise<void>;
   onAskAgy: (placement: Placement, mode?: 'assist' | 'reverify') => void;
+  onOpenResume?: (resumeId: number) => void;
   onDelete: (id: number) => void;
 }
 
@@ -109,7 +116,7 @@ function splitCsv(s: string): string[] {
   return s.split(',').map((item) => item.trim()).filter(Boolean);
 }
 
-export const PlacementDetail: React.FC<Props> = ({ placement, onClose, onStatusChange, onNotesUpdate, onUpdateDetails, onAskAgy, onDelete }) => {
+export const PlacementDetail: React.FC<Props> = ({ placement, onClose, onStatusChange, onNotesUpdate, onUpdateDetails, onAskAgy, onOpenResume, onDelete }) => {
   const [notes, setNotes] = useState(placement.notes || '');
   const [savedNotes, setSavedNotes] = useState(placement.notes || '');
   const [isSavingNotes, setIsSavingNotes] = useState(false);
@@ -125,6 +132,11 @@ export const PlacementDetail: React.FC<Props> = ({ placement, onClose, onStatusC
   const [editForm, setEditForm] = useState<EditFormState>(() => toEditForm(placement));
   const [isSavingDetails, setIsSavingDetails] = useState(false);
   const [editError, setEditError] = useState('');
+  const [tailoredResume, setTailoredResume] = useState<ResumeRecord | null>(null);
+  const [tailoring, setTailoring] = useState(false);
+  const [tailorStatus, setTailorStatus] = useState('');
+  const [tailorError, setTailorError] = useState('');
+  const tailorAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => { setNotes(placement.notes || ''); setSavedNotes(placement.notes || ''); setSaveError(''); }, [placement.id, placement.notes]);
 
@@ -140,6 +152,25 @@ export const PlacementDetail: React.FC<Props> = ({ placement, onClose, onStatusC
     setReportMarkdown(null);
     setReportErr('');
     setCopiedReport(false);
+    setTailoredResume(null);
+    setTailoring(false);
+    setTailorStatus('');
+    setTailorError('');
+    tailorAbortRef.current?.abort();
+
+    let cancelled = false;
+    void fetchResumes(placement.id)
+      .then((list) => {
+        if (!cancelled && Array.isArray(list) && list.length > 0) {
+          setTailoredResume(list[0]);
+        }
+      })
+      .catch(() => undefined);
+
+    return () => {
+      cancelled = true;
+      tailorAbortRef.current?.abort();
+    };
   }, [placement.id]);
 
   useEffect(() => {
@@ -214,6 +245,74 @@ export const PlacementDetail: React.FC<Props> = ({ placement, onClose, onStatusC
     await navigator.clipboard.writeText(reportMarkdown);
     setCopiedReport(true);
     setTimeout(() => setCopiedReport(false), 2000);
+  };
+
+  const handleGenerateTailoredPDF = async () => {
+    if (tailoring) return;
+    setTailoring(true);
+    setTailorError('');
+    setTailorStatus('Tailoring resume with agy…');
+    setActiveTab('overview');
+
+    const ac = new AbortController();
+    tailorAbortRef.current = ac;
+
+    let generatedResume: ResumeRecord | null = null;
+    let generatedSource = '';
+
+    try {
+      await streamTailorPlacementResume(
+        placement.id,
+        {},
+        {
+          signal: ac.signal,
+          onEvent: (event, data) => {
+            if (event === 'status' && data?.message) {
+              setTailorStatus(String(data.message));
+            } else if (event === 'tool' && data?.name) {
+              setTailorStatus(`agy running ${String(data.name)}…`);
+            } else if (event === 'text') {
+              setTailorStatus('Composing tailored Typst resume…');
+            } else if (event === 'tailored_resume' && data?.resume) {
+              generatedResume = data.resume as ResumeRecord;
+              generatedSource = String(data.source_content || '');
+              setTailoredResume(generatedResume);
+            } else if (event === 'error' && data?.message) {
+              setTailorError(String(data.message));
+            } else if (event === 'done' && data?.status === 'error' && data?.error) {
+              setTailorError(String(data.error));
+            }
+          },
+        },
+      );
+
+      if (generatedResume && generatedSource.trim()) {
+        setTailorStatus('Compiling PDF in browser…');
+        try {
+          const pdfRes = await compileToPDF(generatedSource);
+          const updated = await uploadResumePDF(
+            (generatedResume as ResumeRecord).id,
+            pdfRes.pdf,
+            pdfRes.pageCount,
+          );
+          setTailoredResume(updated);
+        } catch (compileErr: any) {
+          setTailorError(
+            `Typst compiled with warning — open in Resume Editor to adjust: ${
+              compileErr?.message || 'compile failed'
+            }`,
+          );
+        }
+      }
+    } catch (err: any) {
+      if (err?.name !== 'AbortError') {
+        setTailorError(err?.message || 'Failed to tailor resume.');
+      }
+    } finally {
+      tailorAbortRef.current = null;
+      setTailoring(false);
+      setTailorStatus('');
+    }
   };
 
   const handleSaveDetails = async (e: React.FormEvent) => {
@@ -336,7 +435,16 @@ export const PlacementDetail: React.FC<Props> = ({ placement, onClose, onStatusC
               <span aria-hidden className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[10px] text-ink-3">▾</span>
             </span>
           </label>
-          <div className="ml-auto flex items-center gap-2">
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={tailoring}
+              onClick={() => void handleGenerateTailoredPDF()}
+              className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-control border border-white/20 bg-[#ededed] text-[12px] font-semibold text-black hover:bg-white disabled:opacity-50 transition-colors"
+            >
+              {tailoring ? <Loader2 className="w-3 h-3 animate-spin" /> : <FileCode2 className="w-3 h-3" />}
+              <span>{tailoring ? 'Tailoring…' : 'Generate Tailored PDF'}</span>
+            </button>
             <button type="button" onClick={() => onAskAgy(placement, placement.needs_reverify ? 'reverify' : 'assist')}
               className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-control border border-hair text-[12px] text-ink-2 hover:border-hair-strong hover:text-white transition-colors">
               <Sparkles className="w-3 h-3" />Ask agy
@@ -534,6 +642,94 @@ export const PlacementDetail: React.FC<Props> = ({ placement, onClose, onStatusC
                   </div>
                 </Section>
               )}
+
+              <Section title="Tailored Resume">
+                <div className="p-3 space-y-2.5">
+                  {tailoring && (
+                    <div className="flex items-center gap-2 rounded-control border border-hair-strong bg-card px-2.5 py-2 text-[12px] text-ink-2">
+                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                      <span className="truncate">{tailorStatus || 'Generating tailored resume…'}</span>
+                    </div>
+                  )}
+
+                  {tailorError && (
+                    <div className="rounded-control border border-[#3b1d1d] bg-[#170d0d] px-2.5 py-2 text-[11px] text-bad">
+                      {tailorError}
+                    </div>
+                  )}
+
+                  {tailoredResume ? (
+                    <div className="space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-[12px] font-medium text-ink truncate">
+                            {tailoredResume.name}
+                          </div>
+                          <div className="mt-0.5 flex items-center gap-2 font-mono text-[10px] text-ink-4">
+                            <span className={tailoredResume.page_count === 1 ? 'text-ok' : tailoredResume.page_count > 1 ? 'text-warn' : 'text-ink-3'}>
+                              {tailoredResume.page_count > 0 ? `${tailoredResume.page_count} page${tailoredResume.page_count === 1 ? '' : 's'}` : tailoredResume.compile_status}
+                            </span>
+                            {tailoredResume.last_compiled_at && (
+                              <span>· compiled {tailoredResume.last_compiled_at.slice(0, 16).replace('T', ' ')}</span>
+                            )}
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {tailoredResume.pdf_path && (
+                            <a
+                              href={`/api/resumes/${tailoredResume.id}/pdf?download=1&t=${Date.now()}`}
+                              download
+                              className="inline-flex h-7 items-center gap-1 rounded-control bg-[#ededed] px-2.5 text-[11px] font-semibold text-black hover:bg-white"
+                            >
+                              <Download className="w-3 h-3" />
+                              Download PDF
+                            </a>
+                          )}
+                          {onOpenResume && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenResume(tailoredResume.id)}
+                              className="inline-flex h-7 items-center gap-1 rounded-control border border-hair-strong bg-card px-2.5 text-[11px] text-ink hover:bg-card-hover"
+                            >
+                              <FileCode2 className="w-3 h-3" />
+                              Open in Resume Editor
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            disabled={tailoring}
+                            onClick={() => void handleGenerateTailoredPDF()}
+                            className="inline-flex h-7 items-center gap-1 rounded-control border border-hair px-2 text-[11px] text-ink-3 hover:border-hair-strong hover:text-ink disabled:opacity-40"
+                          >
+                            Regenerate
+                          </button>
+                        </div>
+                      </div>
+                      {tailoredResume.tailor_notes && (
+                        <div className="rounded-control border border-hair bg-card px-2.5 py-2 text-[11px] leading-relaxed text-ink-3 whitespace-pre-wrap">
+                          {tailoredResume.tailor_notes}
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    !tailoring && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-ink-3">
+                        <span>
+                          Selects top matching projects from your Master Resume & cv.md and compiles a 1-page PDF.
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void handleGenerateTailoredPDF()}
+                          className="inline-flex h-7 items-center gap-1.5 rounded-control border border-hair-strong bg-card px-2.5 text-[11px] font-medium text-ink hover:bg-card-hover"
+                        >
+                          <Sparkles className="w-3 h-3" />
+                          Generate Tailored PDF
+                        </button>
+                      </div>
+                    )
+                  )}
+                </div>
+              </Section>
 
               <Section>
                 <div className="p-3 space-y-3">

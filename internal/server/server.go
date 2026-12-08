@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"mime"
 	"mime/multipart"
 	"net/http"
 	"os"
@@ -32,9 +33,10 @@ type Server struct {
 	profilePath string
 	port        int
 	host        string
-	mu           sync.Mutex
-	agentCancels map[string]context.CancelFunc
-	agentPool    *agent.Pool
+	mu            sync.Mutex
+	agentCancels  map[string]context.CancelFunc
+	agentPool     *agent.Pool
+	resumeConvIDs map[int64]string
 }
 
 func NewServer(repo *db.Repository, profilePath string, host string, port int) *Server {
@@ -56,8 +58,9 @@ func NewServer(repo *db.Repository, profilePath string, host string, port int) *
 		profilePath: profilePath,
 		host:        host,
 		port:        port,
-		agentCancels: map[string]context.CancelFunc{},
-		agentPool:    pool,
+		agentCancels:  map[string]context.CancelFunc{},
+		agentPool:     pool,
+		resumeConvIDs: map[int64]string{},
 	}
 }
 
@@ -69,6 +72,7 @@ func (s *Server) Close() {
 }
 
 func (s *Server) Start() error {
+	_ = mime.AddExtensionType(".wasm", "application/wasm")
 	mux := http.NewServeMux()
 
 	// API Routes
@@ -90,6 +94,8 @@ func (s *Server) Start() error {
 	mux.HandleFunc("/api/agent/cancel", s.handleAgentCancel)
 	mux.HandleFunc("/api/agent/conversations", s.handleAgentConversations)
 	mux.HandleFunc("/api/agent/conversations/", s.handleAgentConversationByID)
+	mux.HandleFunc("/api/resumes", s.handleResumes)
+	mux.HandleFunc("/api/resumes/", s.handleResumeRoutes)
 
 	// Embedded SPA Static Files
 	embeddedSub, err := fs.Sub(distFS, "dist")
@@ -351,6 +357,9 @@ func (s *Server) handlePlacementByID(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, http.StatusOK, history)
+
+	case "tailor-resume":
+		s.handleTailorPlacementResume(w, r, id)
 
 	default:
 		http.NotFound(w, r)

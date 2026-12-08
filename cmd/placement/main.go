@@ -85,6 +85,7 @@ func ensureDataLayout(root string) error {
 		filepath.Join(root, "data"),
 		filepath.Join(root, "data", "uploads"),
 		filepath.Join(root, "reports"),
+		filepath.Join(root, "resumes"),
 	}
 	for _, d := range dirs {
 		if err := os.MkdirAll(d, 0755); err != nil {
@@ -567,6 +568,8 @@ func runDoctor(rootDir, dbPath, profilePath string) {
 	check("reports/", err == nil, filepath.Join(rootDir, "reports"))
 	_, err = os.Stat(filepath.Join(rootDir, "data", "uploads"))
 	check("data/uploads/", err == nil, filepath.Join(rootDir, "data", "uploads"))
+	_, err = os.Stat(filepath.Join(rootDir, "resumes"))
+	check("resumes/", err == nil, filepath.Join(rootDir, "resumes"))
 
 	// agy check
 	agy := strings.TrimSpace(os.Getenv("AGY_BIN"))
@@ -648,6 +651,14 @@ func exportBundle(rootDir, outPath string) error {
 		return nil
 	})
 	_ = filepath.Walk(filepath.Join(rootDir, "data", "uploads"), func(path string, info os.FileInfo, err error) error {
+		if err != nil || info == nil || info.IsDir() {
+			return nil
+		}
+		rel, _ := filepath.Rel(rootDir, path)
+		paths = append(paths, rel)
+		return nil
+	})
+	_ = filepath.Walk(filepath.Join(rootDir, "resumes"), func(path string, info os.FileInfo, err error) error {
 		if err != nil || info == nil || info.IsDir() {
 			return nil
 		}

@@ -152,6 +152,37 @@ func (d *DB) migrate() error {
 		updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
 	);
 	CREATE INDEX IF NOT EXISTS idx_agent_drafts_conversation ON agent_drafts(conversation_id);
+
+	CREATE TABLE IF NOT EXISTS resumes (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		placement_id INTEGER REFERENCES placements(id) ON DELETE SET NULL,
+		name TEXT NOT NULL,
+		slug TEXT NOT NULL UNIQUE,
+		is_master INTEGER NOT NULL DEFAULT 0,
+		template_id TEXT NOT NULL DEFAULT 'ats-classic',
+		source_path TEXT NOT NULL,
+		pdf_path TEXT NOT NULL DEFAULT '',
+		page_count INTEGER NOT NULL DEFAULT 0,
+		compile_status TEXT NOT NULL DEFAULT 'idle',
+		compile_log TEXT NOT NULL DEFAULT '',
+		tailor_notes TEXT NOT NULL DEFAULT '',
+		last_compiled_at DATETIME,
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+		updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+	);
+	CREATE INDEX IF NOT EXISTS idx_resumes_placement ON resumes(placement_id);
+	CREATE INDEX IF NOT EXISTS idx_resumes_updated ON resumes(updated_at DESC);
+
+	CREATE TABLE IF NOT EXISTS resume_assistant_messages (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		resume_id INTEGER NOT NULL REFERENCES resumes(id) ON DELETE CASCADE,
+		role TEXT NOT NULL,
+		content TEXT NOT NULL DEFAULT '',
+		proposed_source TEXT NOT NULL DEFAULT '',
+		applied INTEGER NOT NULL DEFAULT 0,
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+	);
+	CREATE INDEX IF NOT EXISTS idx_resume_assistant_resume ON resume_assistant_messages(resume_id);
 	`
 	if _, err := d.Exec(schema); err != nil {
 		return err

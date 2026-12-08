@@ -158,7 +158,7 @@ func (s *Server) handleAgentStream(w http.ResponseWriter, r *http.Request) {
 	title := conversationTitle(req.Prompt)
 
 	// P3.2: timeout + cancel support
-	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Minute)
 	defer cancel()
 	runKey := strings.TrimSpace(req.ConversationID)
 	if runKey == "" { runKey = fmt.Sprintf("pending-%d", time.Now().UnixNano()) }

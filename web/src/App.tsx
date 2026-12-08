@@ -9,6 +9,7 @@ import { PlacementDetail } from './components/PlacementDetail';
 import { AddPlacementModal } from './components/AddPlacementModal';
 import { ProfileEditor } from './components/ProfileEditor';
 import { OnboardingView } from './components/OnboardingView';
+import { ResumeEditorView } from './components/ResumeEditorView';
 import { AgentDrawer, AgentRequest } from './components/AgentDrawer';
 import { ToastProvider, useToast } from './ui/Toast';
 import { ConfirmDialog } from './ui/ConfirmDialog';
@@ -16,13 +17,14 @@ import { useHashRoute, applyFilters, ViewId } from './lib/useFilters';
 import { fetchOnboardingStatus } from './lib/api';
 import {
   Kanban, Table2, BarChart3, Plus, RefreshCw, Sparkles,
-  Target, Search, X, Command, Pencil, Compass,
+  Target, Search, X, Command, Pencil, Compass, FileCode2,
 } from 'lucide-react';
 
 const NAV: { id: ViewId; label: string; Icon: typeof Kanban }[] = [
   { id: 'pipeline', label: 'Pipeline', Icon: Kanban },
   { id: 'table', label: 'Table', Icon: Table2 },
   { id: 'insights', label: 'Insights', Icon: BarChart3 },
+  { id: 'resumes', label: 'Resume Editor', Icon: FileCode2 },
   { id: 'onboarding', label: 'Setup', Icon: Compass },
 ];
 
@@ -118,6 +120,7 @@ function AppInner() {
           if (k === 'p') route.navigate('pipeline');
           if (k === 'b') route.navigate('table');
           if (k === 'i') route.navigate('insights');
+          if (k === 'r') route.navigate('resumes');
           window.removeEventListener('keydown', handler, true);
         };
         window.addEventListener('keydown', handler, true);
@@ -265,6 +268,7 @@ function AppInner() {
       { id: 'a-pipeline', label: 'Go to Pipeline', run: () => route.navigate('pipeline') },
       { id: 'a-table', label: 'Go to Table', run: () => route.navigate('table') },
       { id: 'a-insights', label: 'Go to Insights', run: () => route.navigate('insights') },
+      { id: 'a-resumes', label: 'Go to Resume Editor', run: () => route.navigate('resumes') },
       { id: 'a-add', label: 'Add a drive', run: () => route.openAdd() },
       { id: 'a-onboarding', label: 'Run onboarding / Import resume', run: () => route.navigate('onboarding') },
       { id: 'a-profile', label: 'Edit profile', run: () => (profile ? setProfileOpen(true) : route.navigate('onboarding')) },
@@ -430,10 +434,17 @@ function AppInner() {
               onEditProfile={() => (profile ? setProfileOpen(true) : route.navigate('onboarding'))}
             />
           )}
+          {route.view === 'resumes' && (
+            <ResumeEditorView
+              requestedResumeId={route.resumeId}
+              placements={placements}
+              onboardingStatus={onboardingStatus}
+            />
+          )}
         </main>
 
         {/* Mobile bottom nav */}
-        <nav className="lg:hidden flex-none border-t border-hair bg-panel grid grid-cols-4" aria-label="Primary">
+        <nav className="lg:hidden flex-none border-t border-hair bg-panel grid grid-cols-5" aria-label="Primary">
           {NAV.map(({ id, label, Icon }) => {
             const active = route.view === id;
             return (
@@ -483,6 +494,7 @@ function AppInner() {
           onNotesUpdate={handleNotesUpdate}
           onUpdateDetails={handleUpdatePlacement}
           onAskAgy={handleAskAgyForDrive}
+          onOpenResume={(resumeId) => route.openResume(resumeId)}
           onDelete={handleDelete}
         />
       )}

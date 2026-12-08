@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Placement } from '../types';
 
-export type ViewId = 'pipeline' | 'table' | 'insights' | 'onboarding';
+export type ViewId = 'pipeline' | 'table' | 'insights' | 'resumes' | 'onboarding';
 export type SortKey = 'recent' | 'deadline' | 'fit' | 'package' | 'company';
 
 export interface Filters {
@@ -13,7 +13,7 @@ export interface Filters {
 
 const DEFAULT: Filters = { q: '', verdict: 'ALL', status: 'ALL', sort: 'recent' };
 
-function parseHash(): { view: ViewId; driveId: number | null; modal: string | null; filters: Filters } {
+function parseHash(): { view: ViewId; driveId: number | null; resumeId: number | null; modal: string | null; filters: Filters } {
   const raw = window.location.hash.replace(/^#/, '');
   const [pathPart, queryPart] = raw.split('?');
   const path = (pathPart || '').toLowerCase();
@@ -21,13 +21,16 @@ function parseHash(): { view: ViewId; driveId: number | null; modal: string | nu
   // also support legacy ?id= in hash
   const idMatch = raw.match(/[?&]id=(\d+)/);
   const driveId = idMatch ? parseInt(idMatch[1], 10) : (params.get('drive') ? parseInt(params.get('drive')!, 10) : null);
+  const resumeParam = params.get('resume');
+  const resumeId = resumeParam ? parseInt(resumeParam, 10) : null;
   const modal = raw.includes('modal=add') ? 'add' : params.get('modal');
 
   let view: ViewId = 'pipeline';
   if (path.includes('onboarding') || path === 'setup') view = 'onboarding';
+  else if (path.includes('resume')) view = 'resumes';
   else if (path.includes('pipeline') || path === 'kanban' || path === '') view = 'pipeline';
   else if (path.includes('table')) view = 'table';
-  else if (path.includes('insights') || path.includes('analytics')) view = 'insights';
+  else if (path.includes('insights') || path === 'analytics') view = 'insights';
   else if (path.includes('today')) view = 'pipeline';
 
   const filters: Filters = {
@@ -36,16 +39,17 @@ function parseHash(): { view: ViewId; driveId: number | null; modal: string | nu
     status: params.get('status') || 'ALL',
     sort: (params.get('sort') as SortKey) || 'recent',
   };
-  return { view, driveId, modal, filters };
+  return { view, driveId, resumeId: resumeId && Number.isFinite(resumeId) ? resumeId : null, modal, filters };
 }
 
-function buildHash(view: ViewId, filters: Filters, driveId?: number | null, modal?: string | null): string {
+function buildHash(view: ViewId, filters: Filters, driveId?: number | null, modal?: string | null, resumeId?: number | null): string {
   const params = new URLSearchParams();
   if (filters.q) params.set('q', filters.q);
   if (filters.verdict !== 'ALL') params.set('verdict', filters.verdict);
   if (filters.status !== 'ALL') params.set('status', filters.status);
   if (filters.sort !== 'recent') params.set('sort', filters.sort);
   if (driveId) params.set('drive', String(driveId));
+  if (resumeId) params.set('resume', String(resumeId));
   if (modal) params.set('modal', modal);
   const qs = params.toString();
   return `#${view}${qs ? `?${qs}` : ''}`;
@@ -60,9 +64,9 @@ export function useHashRoute() {
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
 
-  const navigate = useCallback((view: ViewId, filters?: Partial<Filters>, opts?: { driveId?: number | null; modal?: string | null; replace?: boolean }) => {
+  const navigate = useCallback((view: ViewId, filters?: Partial<Filters>, opts?: { driveId?: number | null; resumeId?: number | null; modal?: string | null; replace?: boolean }) => {
     const nextFilters = { ...(filters ? { ...DEFAULT, ...state.filters, ...filters } : state.filters) };
-    const hash = buildHash(view, nextFilters, opts?.driveId ?? null, opts?.modal ?? null);
+    const hash = buildHash(view, nextFilters, opts?.driveId ?? null, opts?.modal ?? null, opts?.resumeId ?? null);
     if (opts?.replace) {
       history.replaceState(null, '', hash);
       setState(parseHash());
@@ -72,8 +76,8 @@ export function useHashRoute() {
   }, [state.filters]);
 
   const setFilters = useCallback((patch: Partial<Filters>) => {
-    navigate(state.view, patch, { driveId: state.driveId, modal: state.modal, replace: true });
-  }, [navigate, state.view, state.driveId, state.modal]);
+    navigate(state.view, patch, { driveId: state.driveId, resumeId: state.resumeId, modal: state.modal, replace: true });
+  }, [navigate, state.view, state.driveId, state.resumeId, state.modal]);
 
   const openDrive = useCallback((id: number) => {
     navigate(state.view, state.filters, { driveId: id, modal: null });
@@ -83,10 +87,14 @@ export function useHashRoute() {
     navigate(state.view, state.filters, { driveId: null, modal: null, replace: true });
   }, [navigate, state.view, state.filters]);
 
+  const openResume = useCallback((resumeId?: number | null) => {
+    navigate('resumes', state.filters, { driveId: null, resumeId: resumeId ?? null, modal: null });
+  }, [navigate, state.filters]);
+
   const openAdd = useCallback(() => navigate(state.view, state.filters, { driveId: state.driveId, modal: 'add' }), [navigate, state.view, state.filters, state.driveId]);
   const closeAdd = useCallback(() => navigate(state.view, state.filters, { driveId: state.driveId, modal: null, replace: true }), [navigate, state.view, state.filters, state.driveId]);
 
-  return { ...state, navigate, setFilters, openDrive, closeDrive, openAdd, closeAdd };
+  return { ...state, navigate, setFilters, openDrive, closeDrive, openResume, openAdd, closeAdd };
 }
 
 export function applyFilters(placements: Placement[], filters: Filters): Placement[] {

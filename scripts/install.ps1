@@ -44,8 +44,9 @@ function Invoke-NativeStream([scriptblock]$Command) {
     $prev = $ErrorActionPreference
     $ErrorActionPreference = "Continue"
     try {
-        & $Command
-        return $LASTEXITCODE
+        $global:LASTEXITCODE = 0
+        & $Command | Out-Host
+        return [int]$LASTEXITCODE
     } finally {
         $ErrorActionPreference = $prev
     }
@@ -250,7 +251,7 @@ function Install-HostPlacementBinary {
         }
     }
 
-    docker build --target host-binaries --build-arg HOST_OS=windows --build-arg HOST_ARCH=amd64 --build-arg "VERSION=$buildVersion" -t placement-host-bin .
+    docker build --target host-binaries --build-arg HOST_OS=windows --build-arg HOST_ARCH=amd64 --build-arg "VERSION=$buildVersion" -t placement-host-bin . | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "Docker build for host binary failed." }
 
     # Stop any running bridge/placement.exe holding the destination binary locked on Windows.
@@ -258,7 +259,7 @@ function Install-HostPlacementBinary {
 
     $cid = (docker create placement-host-bin).Trim()
     try {
-        docker cp "${cid}:/host-bin/placement-windows-amd64.exe" $destBin
+        docker cp "${cid}:/host-bin/placement-windows-amd64.exe" $destBin | Out-Host
         if ($LASTEXITCODE -ne 0) { throw "Failed to copy placement.exe from Docker image." }
     } finally {
         Invoke-NativeQuiet { docker rm -f $cid } | Out-Null

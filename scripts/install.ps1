@@ -199,7 +199,13 @@ function Install-HostPlacementBinary {
     New-Item -ItemType Directory -Force -Path $destDir | Out-Null
     $destBin = Join-Path $destDir "placement.exe"
 
-    docker build --target host-binaries --build-arg HOST_OS=windows --build-arg HOST_ARCH=amd64 -t placement-host-bin .
+    $buildVersion = "dev"
+    if ((Get-Command git -ErrorAction SilentlyContinue) -and (Test-Path ".git")) {
+        $tag = (git describe --tags --exact-match 2>$null)
+        if ($LASTEXITCODE -eq 0 -and $tag) { $buildVersion = $tag.Trim() }
+    }
+
+    docker build --target host-binaries --build-arg HOST_OS=windows --build-arg HOST_ARCH=amd64 --build-arg "VERSION=$buildVersion" -t placement-host-bin .
     if ($LASTEXITCODE -ne 0) { throw "Docker build for host binary failed." }
 
     $cid = (docker create placement-host-bin).Trim()

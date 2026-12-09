@@ -23,6 +23,7 @@ import (
 	"placement-tracker/internal/agent"
 	"placement-tracker/internal/db"
 	"placement-tracker/internal/models"
+	"placement-tracker/internal/updater"
 )
 
 //go:embed dist/*
@@ -456,6 +457,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"ok":               dbOK,
 		"db_ok":            dbOK,
 		"placements_count": count,
+		"version":          updater.Version,
 		"time":             time.Now().Format(time.RFC3339),
 	})
 }

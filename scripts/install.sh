@@ -266,9 +266,15 @@ install_host_placement_binary() {
   local dest_bin="$dest_dir/placement"
   mkdir -p "$dest_dir"
 
+  local build_version="dev"
+  if command -v git >/dev/null 2>&1 && [ -d .git ]; then
+    build_version="$(git describe --tags --exact-match 2>/dev/null || echo dev)"
+  fi
+
   docker_cmd build --target host-binaries \
     --build-arg "HOST_OS=${OS}" \
     --build-arg "HOST_ARCH=${ARCH}" \
+    --build-arg "VERSION=${build_version}" \
     -t placement-host-bin .
 
   local cid

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 	"placement-tracker/internal/db"
 	"placement-tracker/internal/models"
 	"placement-tracker/internal/server"
+	"placement-tracker/internal/updater"
 )
 
 func defaultDataDir() string {
@@ -126,6 +128,8 @@ Commands:
   doctor               Check local setup (profile, db, data files, agy, bridge)
   export               Export data bundle (profile+db+data+reports+uploads) as zip
   import               Import data bundle zip into data dir
+  self-update          Check for and install the latest release from GitHub
+  version              Show current placement binary version
   help                 Show help information
 
 Flags for 'web':
@@ -153,13 +157,18 @@ Environment:
   PLACEMENT_DATA_DIR   Override data directory (default: project root or ~/.placement-tracker)
   PLACEMENT_HOST       Default host for 'web'
   PLACEMENT_PORT       Default port for 'web'
-  PLACEMENT_API_URL    Route CLI mutations/queries through running PlacementOps HTTP API
-  AGY_BRIDGE_URL       Route container agent calls through host agy bridge
-  AGY_BRIDGE_TOKEN     Bearer token for host agy bridge
-  AGY_BIN / AGY_PATH   Override path to agy CLI`)
+  PLACEMENT_API_URL        Route CLI mutations/queries through running PlacementOps HTTP API
+  PLACEMENT_NO_AUTO_UPDATE Set to 1/true to disable background auto-updates in web/bridge
+  PLACEMENT_UPDATE_INTERVAL Auto-update check interval (e.g. 6h, default: 6h)
+  PLACEMENT_UPDATE_REPO    Override GitHub owner/repo for updates (default: RAN-GAN/placementOps)
+  AGY_BRIDGE_URL           Route container agent calls through host agy bridge
+  AGY_BRIDGE_TOKEN         Bearer token for host agy bridge
+  AGY_BIN / AGY_PATH       Override path to agy CLI`)
 }
 
 func main() {
+	updater.CleanupOldBinary("")
+
 	if len(os.Args) < 2 {
 		printUsage()
 		os.Exit(0)
@@ -186,6 +195,12 @@ func main() {
 	switch command {
 	case "help":
 		printUsage()
+		return
+	case "version", "--version", "-v":
+		fmt.Printf("placement version %s\n", updater.Version)
+		return
+	case "self-update":
+		runSelfUpdate(cmdArgs)
 		return
 	case "doctor":
 		_ = ensureDataLayout(rootDir)
@@ -252,17 +267,49 @@ func main() {
 		_ = fs.Parse(cmdArgs)
 
 		srv := server.NewServer(repo, profilePath, *host, *port)
+		var updateReady atomic.Bool
+		updateCtx, cancelUpdate := context.WithCancel(context.Background())
+		defer cancelUpdate()
+
+		autoUpdater := updater.NewAutoUpdater(updater.AutoUpdateConfig{
+			CurrentVersion:  updater.Version,
+			RequireChecksum: true,
+			InitialDelay:    updater.DefaultInitialDelay,
+			CheckInterval:   updater.IntervalFromEnv(),
+			OnLog: func(format string, args ...any) {
+				fmt.Printf("[updater] "+format+"\n", args...)
+			},
+			OnUpdateInstalled: func(res *updater.CheckResult) {
+				fmt.Printf("🔄 Update %s installed; restarting web server...\n", res.LatestVersion)
+				updateReady.Store(true)
+				srv.Close()
+			},
+		})
+		go autoUpdater.RunLoop(updateCtx)
+
 		sigCh := make(chan os.Signal, 1)
 		signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
 		go func() {
 			<-sigCh
+			cancelUpdate()
 			srv.Close()
+			_ = database.Close()
 			os.Exit(0)
 		}()
 		if err := srv.Start(); err != nil {
+			cancelUpdate()
 			fmt.Fprintf(os.Stderr, "Server error: %v\n", err)
 			srv.Close()
 			os.Exit(1)
+		}
+		cancelUpdate()
+		if updateReady.Load() {
+			srv.Close()
+			_ = database.Close()
+			if err := updater.Relaunch(updater.RestartOptions{}); err != nil {
+				fmt.Fprintf(os.Stderr, "Failed to relaunch after update: %v\n", err)
+				os.Exit(1)
+			}
 		}
 
 	case "record":
@@ -568,6 +615,7 @@ func validateStatus(s models.PlacementStatus) error {
 func runDoctor(rootDir, dbPath, profilePath string) {
 	fmt.Println("PLacementOps doctor")
 	fmt.Println("========================")
+	fmt.Printf("Version : %s\n", updater.Version)
 	fmt.Printf("Data dir: %s\n", rootDir)
 
 	check := func(name string, ok bool, detail string) {
@@ -701,6 +749,26 @@ func runBridge(defaultDataDir string, cmdArgs []string) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	var updateReady atomic.Bool
+	updateCtx, cancelUpdate := context.WithCancel(context.Background())
+	defer cancelUpdate()
+
+	autoUpdater := updater.NewAutoUpdater(updater.AutoUpdateConfig{
+		CurrentVersion:  updater.Version,
+		RequireChecksum: true,
+		InitialDelay:    updater.DefaultInitialDelay,
+		CheckInterval:   updater.IntervalFromEnv(),
+		OnLog: func(format string, args ...any) {
+			fmt.Printf("[updater] "+format+"\n", args...)
+		},
+		OnUpdateInstalled: func(res *updater.CheckResult) {
+			fmt.Printf("🔄 Update %s installed; restarting bridge...\n", res.LatestVersion)
+			updateReady.Store(true)
+			stop()
+		},
+	})
+	go autoUpdater.RunLoop(updateCtx)
+
 	fmt.Printf("🌉 PlacementOps agy bridge listening on http://%s:%d\n", *host, *port)
 	fmt.Printf("   Data dir: %s | API URL: %s\n", resolvedDir, *apiURL)
 	if *token == "" {
@@ -714,9 +782,75 @@ func runBridge(defaultDataDir string, cmdArgs []string) {
 		APIURL:  *apiURL,
 		Token:   *token,
 	}); err != nil {
+		cancelUpdate()
 		fmt.Fprintf(os.Stderr, "Bridge error: %v\n", err)
 		os.Exit(1)
 	}
+	cancelUpdate()
+	if updateReady.Load() {
+		if err := updater.Relaunch(updater.RestartOptions{}); err != nil {
+			fmt.Fprintf(os.Stderr, "Failed to relaunch after update: %v\n", err)
+			os.Exit(1)
+		}
+	}
+}
+
+func runSelfUpdate(cmdArgs []string) {
+	fs := flag.NewFlagSet("self-update", flag.ExitOnError)
+	checkOnly := fs.Bool("check", false, "Only check for updates without installing")
+	force := fs.Bool("force", false, "Allow updating even when running a dev build")
+	prerelease := fs.Bool("prerelease", false, "Include prerelease versions")
+	_ = fs.Parse(cmdArgs)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+
+	if *checkOnly {
+		checker := updater.NewChecker(updater.CheckerConfig{
+			IncludePrerelease: *prerelease,
+			AllowDev:          *force,
+		})
+		checkRes, err := checker.Check(ctx, updater.Version)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Update check failed: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Printf("Current version: %s\n", checkRes.CurrentVersion)
+		fmt.Printf("Latest release : %s\n", checkRes.LatestVersion)
+		if checkRes.UpdateAvailable {
+			fmt.Println("Status         : update available")
+		} else if checkRes.IsDevBuild {
+			fmt.Println("Status         : dev build (pass --force to replace with release)")
+		} else {
+			fmt.Println("Status         : up to date")
+		}
+		return
+	}
+
+	au := updater.NewAutoUpdater(updater.AutoUpdateConfig{
+		CurrentVersion:    updater.Version,
+		IncludePrerelease: *prerelease,
+		AllowDev:          *force,
+		RequireChecksum:   true,
+	})
+	res, err := au.CheckAndInstall(ctx)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Self-update failed: %v\n", err)
+		os.Exit(1)
+	}
+	if res != nil && res.Installed {
+		fmt.Printf("✓ Updated placement %s -> %s (user data untouched)\n", res.Check.CurrentVersion, res.Check.LatestVersion)
+		return
+	}
+	if res != nil && res.Check != nil && res.Check.IsDevBuild {
+		fmt.Printf("Running dev build (%s); pass --force to replace with %s\n", res.Check.CurrentVersion, res.Check.LatestVersion)
+		return
+	}
+	if res != nil && res.Skipped != "" {
+		fmt.Printf("Skipped: %s\n", res.Skipped)
+		return
+	}
+	fmt.Printf("✓ Already up to date (%s)\n", updater.Version)
 }
 
 func isRemoteCapableCommand(command string) bool {

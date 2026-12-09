@@ -17,25 +17,27 @@ COPY --from=web-builder /src/internal/server/dist ./internal/server/dist
 
 ARG TARGETOS=linux
 ARG TARGETARCH=amd64
+ARG VERSION=dev
 RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
-    go build -trimpath -ldflags="-s -w" -o /out/placement ./cmd/placement
+    go build -trimpath -ldflags="-s -w -X placement-tracker/internal/updater.Version=${VERSION}" -o /out/placement ./cmd/placement
 
 # Optional stage for extracting native host binaries without Go/Node on host
 FROM go-builder AS host-binaries
 ARG HOST_OS=""
 ARG HOST_ARCH=""
+ARG VERSION=dev
 RUN mkdir -p /host-bin && \
     if [ -n "${HOST_OS}" ] && [ -n "${HOST_ARCH}" ]; then \
       ext=""; [ "${HOST_OS}" = "windows" ] && ext=".exe"; \
       CGO_ENABLED=0 GOOS=${HOST_OS} GOARCH=${HOST_ARCH} \
-        go build -trimpath -ldflags="-s -w" -o "/host-bin/placement-${HOST_OS}-${HOST_ARCH}${ext}" ./cmd/placement; \
+        go build -trimpath -ldflags="-s -w -X placement-tracker/internal/updater.Version=${VERSION}" -o "/host-bin/placement-${HOST_OS}-${HOST_ARCH}${ext}" ./cmd/placement; \
       cp "/host-bin/placement-${HOST_OS}-${HOST_ARCH}${ext}" "/host-bin/placement${ext}"; \
     else \
-      CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o /host-bin/placement-linux-amd64 ./cmd/placement && \
-      CGO_ENABLED=0 GOOS=linux   GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o /host-bin/placement-linux-arm64 ./cmd/placement && \
-      CGO_ENABLED=0 GOOS=darwin  GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o /host-bin/placement-darwin-amd64 ./cmd/placement && \
-      CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o /host-bin/placement-darwin-arm64 ./cmd/placement && \
-      CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o /host-bin/placement-windows-amd64.exe ./cmd/placement; \
+      CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -trimpath -ldflags="-s -w -X placement-tracker/internal/updater.Version=${VERSION}" -o /host-bin/placement-linux-amd64 ./cmd/placement && \
+      CGO_ENABLED=0 GOOS=linux   GOARCH=arm64 go build -trimpath -ldflags="-s -w -X placement-tracker/internal/updater.Version=${VERSION}" -o /host-bin/placement-linux-arm64 ./cmd/placement && \
+      CGO_ENABLED=0 GOOS=darwin  GOARCH=amd64 go build -trimpath -ldflags="-s -w -X placement-tracker/internal/updater.Version=${VERSION}" -o /host-bin/placement-darwin-amd64 ./cmd/placement && \
+      CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -trimpath -ldflags="-s -w -X placement-tracker/internal/updater.Version=${VERSION}" -o /host-bin/placement-darwin-arm64 ./cmd/placement && \
+      CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w -X placement-tracker/internal/updater.Version=${VERSION}" -o /host-bin/placement-windows-amd64.exe ./cmd/placement; \
     fi
 
 # Stage 3: Minimal runtime image

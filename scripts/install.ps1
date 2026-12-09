@@ -25,6 +25,44 @@ function Write-Warn([string]$Message) {
     Write-Host "[warn] $Message" -ForegroundColor Yellow
 }
 
+function Invoke-NativeQuiet([scriptblock]$Command) {
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $output = & $Command 2>&1
+        $code = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prev
+    }
+    return @{
+        ExitCode = $code
+        Output   = $output
+    }
+}
+
+function Invoke-NativeStream([scriptblock]$Command) {
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        & $Command
+        return $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prev
+    }
+}
+
+function Stop-PlacementBridgeProcess([string]$PlacementExe) {
+    try {
+        $task = Get-ScheduledTask -TaskName "PlacementOpsBridge" -ErrorAction SilentlyContinue
+        if ($task -and $task.State -eq "Running") {
+            Stop-ScheduledTask -TaskName "PlacementOpsBridge" -ErrorAction SilentlyContinue
+        }
+    } catch {}
+    Get-Process -Name "placement" -ErrorAction SilentlyContinue |
+        Where-Object { -not $PlacementExe -or $_.Path -eq $PlacementExe } |
+        Stop-Process -Force -ErrorAction SilentlyContinue
+}
+
 function Ensure-Git {
     if (Get-Command git -ErrorAction SilentlyContinue) { return }
     Write-Step "Installing Git..."
@@ -62,14 +100,14 @@ function Resolve-Repo {
     $script:RepoDir = $DefaultInstallDir
     if (Test-Path (Join-Path $script:RepoDir ".git")) {
         Write-Step "Updating existing checkout in $script:RepoDir..."
-        $dirty = git -C $script:RepoDir status --porcelain 2>$null
-        if (-not $dirty) {
-            git -C $script:RepoDir pull --ff-only
-            if ($LASTEXITCODE -ne 0) { Write-Warn "Could not fast-forward $script:RepoDir; using existing files." }
+        $dirtyRes = Invoke-NativeQuiet { git -C $script:RepoDir status --porcelain }
+        if (-not $dirtyRes.Output) {
+            $pullRes = Invoke-NativeQuiet { git -C $script:RepoDir pull --ff-only }
+            if ($pullRes.ExitCode -ne 0) { Write-Warn "Could not fast-forward $script:RepoDir; using existing files." }
         } else {
             Write-Info "Local changes present in $script:RepoDir; skipping git pull."
         }
-    } elseif ((Test-Path $script:RepoDir) -and (Get-ChildItem -Force $script:RepoDir -ErrorAction SilentlyContinue).Count -gt 0) {
+    } elseif ((Test-Path $script:RepoDir) -and @(Get-ChildItem -Force $script:RepoDir -ErrorAction SilentlyContinue).Count -gt 0) {
         throw "Target directory $script:RepoDir already exists and is not a git repo. Set `$env:PLACEMENT_INSTALL_DIR to another path."
     } else {
         Write-Step "Cloning PlacementOps into $script:RepoDir..."
@@ -79,8 +117,7 @@ function Resolve-Repo {
     Set-Location $script:RepoDir
 }
 
-function Resolve-Repo
-Ensure-Docker {
+function Ensure-Docker {
     Write-Step "Checking Docker & Docker Compose..."
     $dockerCmd = Get-Command docker -ErrorAction SilentlyContinue
     if (-not $dockerCmd) {
@@ -96,8 +133,8 @@ Ensure-Docker {
         $env:Path = [Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [Environment]::GetEnvironmentVariable("Path", "User")
     }
 
-    docker info *> $null
-    if ($LASTEXITCODE -ne 0) {
+    $dockerCheck = Invoke-NativeQuiet { docker info }
+    if ($dockerCheck.ExitCode -ne 0) {
         $desktopExe = Join-Path $env:ProgramFiles "Docker\Docker\Docker Desktop.exe"
         if (Test-Path $desktopExe) {
             Write-Info "Starting Docker Desktop..."
@@ -111,18 +148,18 @@ Ensure-Docker {
         while ($waited -lt 120) {
             Start-Sleep -Seconds 3
             $waited += 3
-            docker info *> $null
-            if ($LASTEXITCODE -eq 0) { break }
+            $dockerCheck = Invoke-NativeQuiet { docker info }
+            if ($dockerCheck.ExitCode -eq 0) { break }
         }
-        docker info *> $null
-        if ($LASTEXITCODE -ne 0) {
+        $dockerCheck = Invoke-NativeQuiet { docker info }
+        if ($dockerCheck.ExitCode -ne 0) {
             Write-Warn "Docker daemon did not become ready within 120s. If WSL2 / Hyper-V was just enabled, reboot Windows, start Docker Desktop, and re-run scripts\install.ps1."
             exit 1
         }
     }
 
-    docker compose version *> $null
-    if ($LASTEXITCODE -ne 0) {
+    $composeCheck = Invoke-NativeQuiet { docker compose version }
+    if ($composeCheck.ExitCode -ne 0) {
         throw "'docker compose' is unavailable. Update Docker Desktop and re-run."
     }
     Write-Info "Docker is ready."
@@ -147,14 +184,20 @@ function Test-AgyAuth([string]$AgyBin) {
     if (-not (Test-Path $authDir)) { return $false }
     $files = Get-ChildItem -Path $authDir -Recurse -File -ErrorAction SilentlyContinue
     if (-not $files -or $files.Count -eq 0) { return $false }
+    $outTmp = Join-Path $env:TEMP "agy-check.out"
+    $errTmp = Join-Path $env:TEMP "agy-check.err"
+    $p = $null
     try {
-        $p = Start-Process -FilePath $AgyBin -ArgumentList "models" -NoNewWindow -PassThru -RedirectStandardOutput "$env:TEMP\agy-check.out" -RedirectStandardError "$env:TEMP\agy-check.err"
-        if ($p.WaitForExit(8000) -and $p.ExitCode -eq 0) {
+        $p = Start-Process -FilePath $AgyBin -ArgumentList "models" -NoNewWindow -PassThru -RedirectStandardOutput $outTmp -RedirectStandardError $errTmp
+        if ($p -and $p.WaitForExit(8000) -and $p.ExitCode -eq 0) {
             return $true
         }
-        if (-not $p.HasExited) { $p.Kill() }
-    } catch {}
-    return ($files | Where-Object { $_.Name -match "json|token|cred" }).Count -gt 0
+        if ($p -and -not $p.HasExited) { $p.Kill() }
+    } catch {} finally {
+        if ($p) { $p.Dispose() }
+        Remove-Item -Path $outTmp, $errTmp -Force -ErrorAction SilentlyContinue
+    }
+    return @($files | Where-Object { $_.Name -match "json|token|cred" }).Count -gt 0
 }
 
 function Ensure-Agy {
@@ -201,19 +244,24 @@ function Install-HostPlacementBinary {
 
     $buildVersion = "dev"
     if ((Get-Command git -ErrorAction SilentlyContinue) -and (Test-Path ".git")) {
-        $tag = (git describe --tags --exact-match 2>$null)
-        if ($LASTEXITCODE -eq 0 -and $tag) { $buildVersion = $tag.Trim() }
+        $tagRes = Invoke-NativeQuiet { git describe --tags --exact-match }
+        if ($tagRes.ExitCode -eq 0 -and $tagRes.Output) {
+            $buildVersion = ($tagRes.Output | Select-Object -First 1).ToString().Trim()
+        }
     }
 
     docker build --target host-binaries --build-arg HOST_OS=windows --build-arg HOST_ARCH=amd64 --build-arg "VERSION=$buildVersion" -t placement-host-bin .
     if ($LASTEXITCODE -ne 0) { throw "Docker build for host binary failed." }
+
+    # Stop any running bridge/placement.exe holding the destination binary locked on Windows.
+    Stop-PlacementBridgeProcess -PlacementExe $destBin
 
     $cid = (docker create placement-host-bin).Trim()
     try {
         docker cp "${cid}:/host-bin/placement-windows-amd64.exe" $destBin
         if ($LASTEXITCODE -ne 0) { throw "Failed to copy placement.exe from Docker image." }
     } finally {
-        docker rm -f $cid *> $null
+        Invoke-NativeQuiet { docker rm -f $cid } | Out-Null
     }
 
     $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
@@ -230,15 +278,21 @@ function Install-HostPlacementBinary {
 }
 
 function Test-PortFree([int]$Port) {
-    $own = docker ps --format "{{.Names}} {{.Ports}}" 2>$null | Select-String "placement-tracker.*:${Port}->8080"
-    if ($own) { return $true }
+    $psRes = Invoke-NativeQuiet { docker ps --format "{{.Names}} {{.Ports}}" }
+    if ($psRes.ExitCode -eq 0 -and ($psRes.Output | Select-String "placement-tracker.*:${Port}->8080")) {
+        return $true
+    }
+    $listener = $null
     try {
-        $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, $Port)
+        $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Any, $Port)
         $listener.Start()
-        $listener.Stop()
         return $true
     } catch {
         return $false
+    } finally {
+        if ($listener) {
+            try { $listener.Stop() } catch {}
+        }
     }
 }
 
@@ -251,24 +305,32 @@ function Get-ExistingEnvVar([string]$Key) {
 
 function New-RandomToken {
     $bytes = New-Object byte[] 32
-    [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+    $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+    try {
+        $rng.GetBytes($bytes)
+    } finally {
+        $rng.Dispose()
+    }
     return ([System.BitConverter]::ToString($bytes) -replace "-", "").ToLowerInvariant()
 }
 
 function Write-EnvFile([int]$Port, [string]$Token) {
     $tz = Get-ExistingEnvVar "TZ"
     if (-not $tz) { $tz = "UTC" }
-    @"
-PLACEMENT_DOMAIN=placement.localhost
-PLACEMENT_PORT=$Port
-PLACEMENT_DATA_DIR=./placement-data
-AGY_BRIDGE_URL=http://host.docker.internal:8091
-AGY_BRIDGE_PORT=8091
-AGY_BRIDGE_TOKEN=$Token
-PUID=1000
-PGID=1000
-TZ=$tz
-"@ | Set-Content -Path ".env" -Encoding UTF8
+    $content = @(
+        "PLACEMENT_DOMAIN=placement.localhost",
+        "PLACEMENT_PORT=$Port",
+        "PLACEMENT_DATA_DIR=./placement-data",
+        "AGY_BRIDGE_URL=http://host.docker.internal:8091",
+        "AGY_BRIDGE_PORT=8091",
+        "AGY_BRIDGE_TOKEN=$Token",
+        "PUID=1000",
+        "PGID=1000",
+        "TZ=$tz",
+        ""
+    ) -join "`n"
+    $utf8NoBom = New-Object System.Text.UTF8Encoding $false
+    [System.IO.File]::WriteAllText((Join-Path (Get-Location).Path ".env"), $content, $utf8NoBom)
 }
 
 function Start-ContainerWithFallback {
@@ -286,13 +348,13 @@ function Start-ContainerWithFallback {
         }
         Write-EnvFile -Port $candidate -Token $token
         Write-Info "Trying port $candidate..."
-        docker compose up -d --build
-        if ($LASTEXITCODE -eq 0) {
+        $upCode = Invoke-NativeStream { docker compose up -d --build }
+        if ($upCode -eq 0) {
             Write-Info "Container running on port $candidate"
             return @{ Port = $candidate; Token = $token }
         }
         Write-Warn "Failed to bind port $candidate (may be reserved by Hyper-V/WinNAT); trying fallback..."
-        docker compose down *> $null
+        Invoke-NativeQuiet { docker compose down } | Out-Null
     }
     throw "Could not bind any of ports 80, 8080, or 1708."
 }
@@ -323,14 +385,15 @@ function Install-BridgeTask([string]$PlacementExe, [int]$Port, [string]$Token) {
     $argList = "bridge --host 0.0.0.0 --port 8091 --data-dir `"$dataDir`" --api-url `"$apiUrl`" --token `"$Token`""
 
     $action = New-ScheduledTaskAction -Execute $PlacementExe -Argument $argList -WorkingDirectory $dataDir
-    $trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
+    $currentUser = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+    $trigger = New-ScheduledTaskTrigger -AtLogOn -User $currentUser
     $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
 
     Unregister-ScheduledTask -TaskName "PlacementOpsBridge" -Confirm:$false -ErrorAction SilentlyContinue
     Register-ScheduledTask -TaskName "PlacementOpsBridge" -Action $action -Trigger $trigger -Settings $settings -Description "PlacementOps Host agy Bridge" | Out-Null
 
     # Stop any existing bridge process before starting
-    Get-Process -Name "placement" -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $PlacementExe } | Stop-Process -Force -ErrorAction SilentlyContinue
+    Stop-PlacementBridgeProcess -PlacementExe $PlacementExe
     Start-ScheduledTask -TaskName "PlacementOpsBridge"
     Write-Info "Registered and started scheduled task: PlacementOpsBridge"
 }
@@ -381,11 +444,11 @@ Write-Host "  Host CLI      : $placementExe"
 Write-Host ""
 if (-not $env:PLACEMENT_NO_OPEN) {
     Write-Info "Opening $url in your browser..."
-    try { Start-Process $url | Out-Null } catch {}
+    try { Start-Process $url } catch {}
 }
 Write-Host ""
 Write-Host "  To migrate existing data from a local checkout:"
-Write-Host "    .\placement.exe export --out backup.zip"
+Write-Host "    placement export --out backup.zip"
 Write-Host "    placement --data-dir `"$(Join-Path $RepoDir 'placement-data')`" import --in backup.zip"
 Write-Host "    docker compose restart"
 Write-Host ""

@@ -118,6 +118,49 @@ function Resolve-Repo {
     Set-Location $script:RepoDir
 }
 
+function Set-DockerSettingsKeys([string]$FilePath) {
+    try {
+        $dir = Split-Path -Parent $FilePath
+        if (-not (Test-Path $dir)) {
+            New-Item -ItemType Directory -Force -Path $dir | Out-Null
+        }
+        $obj = $null
+        if (Test-Path $FilePath) {
+            $raw = [System.IO.File]::ReadAllText($FilePath)
+            if ($raw -and $raw.Trim()) {
+                $obj = $raw | ConvertFrom-Json
+            }
+        }
+        if (-not $obj) {
+            $obj = New-Object PSObject
+        }
+        $obj | Add-Member -NotePropertyName "autoStart" -NotePropertyValue $true -Force
+        $obj | Add-Member -NotePropertyName "openUIOnStartupDisabled" -NotePropertyValue $true -Force
+        $json = ($obj | ConvertTo-Json -Depth 16) + "`n"
+        $utf8NoBom = New-Object System.Text.UTF8Encoding $false
+        [System.IO.File]::WriteAllText($FilePath, $json, $utf8NoBom)
+        return $true
+    } catch {
+        Write-Warn "Could not update ${FilePath}: $($_.Exception.Message)"
+        return $false
+    }
+}
+
+function Enable-DockerSilentAutoStart {
+    if (-not $env:APPDATA) { return }
+    $dockerCfgDir = Join-Path $env:APPDATA "Docker"
+    $storePath = Join-Path $dockerCfgDir "settings-store.json"
+    $legacyPath = Join-Path $dockerCfgDir "settings.json"
+
+    $updated = Set-DockerSettingsKeys -FilePath $storePath
+    if (Test-Path $legacyPath) {
+        Set-DockerSettingsKeys -FilePath $legacyPath | Out-Null
+    }
+    if ($updated) {
+        Write-Info "Configured Docker Desktop for silent system-tray startup and auto-start on login."
+    }
+}
+
 function Ensure-Docker {
     Write-Step "Checking Docker & Docker Compose..."
     $dockerCmd = Get-Command docker -ErrorAction SilentlyContinue
@@ -138,8 +181,9 @@ function Ensure-Docker {
     if ($dockerCheck.ExitCode -ne 0) {
         $desktopExe = Join-Path $env:ProgramFiles "Docker\Docker\Docker Desktop.exe"
         if (Test-Path $desktopExe) {
-            Write-Info "Starting Docker Desktop..."
-            Start-Process $desktopExe
+            Enable-DockerSilentAutoStart
+            Write-Info "Starting Docker Desktop quietly in system tray..."
+            Start-Process -FilePath $desktopExe -WindowStyle Minimized
         } else {
             Write-Warn "Docker Desktop executable not found at $desktopExe. If you just installed Docker Desktop / WSL2 for the first time, sign out or reboot Windows, open Docker Desktop once, then re-run scripts\install.ps1."
             exit 1
@@ -156,6 +200,16 @@ function Ensure-Docker {
         if ($dockerCheck.ExitCode -ne 0) {
             Write-Warn "Docker daemon did not become ready within 120s. If WSL2 / Hyper-V was just enabled, reboot Windows, start Docker Desktop, and re-run scripts\install.ps1."
             exit 1
+        }
+    } elseif ($env:APPDATA) {
+        $storePath = Join-Path $env:APPDATA "Docker\settings-store.json"
+        if (Test-Path $storePath) {
+            try {
+                $cfg = ([System.IO.File]::ReadAllText($storePath)) | ConvertFrom-Json
+                if ($cfg -and $cfg.autoStart -ne $true) {
+                    Write-Info "Tip: Enable 'Start Docker Desktop when you sign in' (and uncheck 'Open Docker Dashboard when Docker Desktop starts') in Docker Desktop Settings -> General so PlacementOps runs silently after reboot."
+                }
+            } catch {}
         }
     }
 

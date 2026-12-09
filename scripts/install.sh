@@ -119,6 +119,42 @@ dc_cmd() {
   fi
 }
 
+enable_macos_docker_silent_autostart() {
+  local group_dir="$HOME/Library/Group Containers/group.com.docker"
+  local store_file="$group_dir/settings-store.json"
+  local legacy_file="$group_dir/settings.json"
+
+  if ! command -v python3 >/dev/null 2>&1; then
+    return 0
+  fi
+
+  mkdir -p "$group_dir"
+  python3 - "$store_file" "$legacy_file" <<'PY' >/dev/null 2>&1 || true
+import json, os, sys
+
+def patch(path, create_if_missing):
+    if not os.path.exists(path) and not create_if_missing:
+        return
+    data = {}
+    if os.path.exists(path):
+        with open(path, "r", encoding="utf-8") as f:
+            raw = f.read().strip()
+            if raw:
+                data = json.loads(raw)
+    if not isinstance(data, dict):
+        data = {}
+    data["autoStart"] = True
+    data["openUIOnStartupDisabled"] = True
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2)
+        f.write("\n")
+
+patch(sys.argv[1], True)
+patch(sys.argv[2], False)
+PY
+  info "Configured Docker Desktop for silent menu-bar startup and auto-start on login."
+}
+
 ensure_docker() {
   log "Checking Docker & Docker Compose..."
   if ! command -v docker >/dev/null 2>&1; then
@@ -166,8 +202,9 @@ ensure_docker() {
     fi
   else
     if ! docker info >/dev/null 2>&1; then
-      info "Launching Docker Desktop..."
-      open -a Docker || true
+      enable_macos_docker_silent_autostart
+      info "Launching Docker Desktop quietly in menu bar..."
+      open -g -j -a Docker >/dev/null 2>&1 || open -g -a Docker >/dev/null 2>&1 || open -a Docker || true
       local waited=0
       while ! docker info >/dev/null 2>&1; do
         if [ "$waited" -ge 90 ]; then
@@ -177,6 +214,13 @@ ensure_docker() {
         sleep 3
         waited=$((waited + 3))
       done
+    else
+      local store_file="$HOME/Library/Group Containers/group.com.docker/settings-store.json"
+      if [ -f "$store_file" ] && command -v python3 >/dev/null 2>&1; then
+        if ! python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d.get("autoStart") is True else 1)' "$store_file" 2>/dev/null; then
+          info "Tip: Enable 'Start Docker Desktop when you sign in' (and uncheck 'Open Docker Dashboard when Docker Desktop starts') in Docker Desktop Settings -> General so PlacementOps runs silently after reboot."
+        fi
+      fi
     fi
   fi
 

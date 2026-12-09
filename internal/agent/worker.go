@@ -89,7 +89,7 @@ func newWorker(binary string, cfg PoolConfig, conversationID string) (*Worker, e
 
 	cmd := exec.Command(binary, args...)
 	cmd.Dir = cwd
-	cmd.Env = os.Environ()
+	cmd.Env = mergeEnv(os.Environ(), cfg.ExtraEnv)
 
 	stdin, err := cmd.StdinPipe()
 	if err != nil {

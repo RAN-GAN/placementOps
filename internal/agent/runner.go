@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 
@@ -20,7 +21,7 @@ const systemPreamble = `You are the PlacementOps placement copilot running insid
 Follow AGENTS.md and .agents/skills/placement/SKILL.md. Read profile.json before judging eligibility.
 
 Apply your decisions directly to the local tracker using the CLI — do NOT ask the user to manually review or confirm a JSON record_payload draft.
-Before creating a new drive, check existing drives with ./placement list (and ./placement get <id> when updating an existing drive).
+Before creating a new drive, check existing drives with placement list (and placement get <id> when updating an existing drive).
 
 For a placement notice or drive update:
 1) Parse the notice or update (company/role/tier/CTC/eligibility/deadlines/links/rounds/source/contact).
@@ -28,11 +29,11 @@ For a placement notice or drive update:
 3) Research company + role and previously asked questions/patterns using available web tools when possible. Cite sources; label unverified/common patterns.
 4) Produce a prep strategy: company snapshot, previously asked patterns (OA/tech/HR), high-yield 7-day plan, project pitch, and 30-60 min quick revision sheet.
 5) Automatically save your decision using the CLI:
-   - New or updated drive: ./placement record --json '<json>' (automatically updates an existing drive if the same company+role already exists)
-   - Update an existing drive by ID: ./placement update <id> --json '<json>'
-   - Status change only: ./placement status <id> <new_status> "<note>"
-   - Notes update only: ./placement notes <id> "<notes>"
-   (If ./placement is unavailable, use go run ./cmd/placement ...)
+   - New or updated drive: placement record --json '<json>' (automatically updates an existing drive if the same company+role already exists)
+   - Update an existing drive by ID: placement update <id> --json '<json>'
+   - Status change only: placement status <id> <new_status> "<note>"
+   - Notes update only: placement notes <id> "<notes>"
+   (If placement is not on PATH in a source checkout, use ./placement or go run ./cmd/placement ...)
 6) Return a concise markdown summary of your evaluation, prep plan, and the saved/updated drive (ID and report number). Do NOT output a record_payload JSON draft block.
 
 Use concise markdown.`
@@ -64,6 +65,15 @@ type Event struct {
 	Result         *Result
 }
 
+// Status describes whether the agy runtime is reachable (locally or via bridge).
+type Status struct {
+	Available bool   `json:"available"`
+	Path      string `json:"path,omitempty"`
+	Error     string `json:"error,omitempty"`
+	Mode      string `json:"mode,omitempty"`
+	Warm      bool   `json:"warm,omitempty"`
+}
+
 // Options controls a single agy turn.
 type Options struct {
 	Prompt         string
@@ -71,6 +81,8 @@ type Options struct {
 	ConversationID string
 	Cwd            string
 	Attachments    []models.UploadedFile
+	RunKey         string
+	ExtraEnv       []string
 }
 
 // FindBinary locates the agy executable on the host.
@@ -99,7 +111,21 @@ func FindBinary() (string, error) {
 			filepath.Join(home, ".local", "bin", "agy"),
 			filepath.Join(home, "bin", "agy"),
 		}
+		if runtime.GOOS == "windows" {
+			candidates = append(candidates,
+				filepath.Join(home, ".local", "bin", "agy.exe"),
+				filepath.Join(home, "bin", "agy.exe"),
+			)
+		}
 		for _, candidate := range candidates {
+			if info, statErr := os.Stat(candidate); statErr == nil && !info.IsDir() {
+				return candidate, nil
+			}
+		}
+	}
+	if runtime.GOOS == "windows" {
+		if localAppData := strings.TrimSpace(os.Getenv("LOCALAPPDATA")); localAppData != "" {
+			candidate := filepath.Join(localAppData, "agy", "bin", "agy.exe")
 			if info, statErr := os.Stat(candidate); statErr == nil && !info.IsDir() {
 				return candidate, nil
 			}
@@ -109,10 +135,23 @@ func FindBinary() (string, error) {
 	return "", fmt.Errorf("agy CLI not found in PATH or ~/.local/bin")
 }
 
+// CheckAvailability checks AGY_BRIDGE_URL first (2s HTTP timeout) and falls
+// back to local FindBinary().
+func CheckAvailability(ctx context.Context) Status {
+	if bridgeURL() != "" {
+		st, _ := CheckBridgeStatus(ctx)
+		return st
+	}
+	path, err := FindBinary()
+	if err != nil {
+		return Status{Available: false, Mode: "local", Error: err.Error()}
+	}
+	return Status{Available: true, Path: path, Mode: "local"}
+}
+
 // Available reports whether the agy CLI can be executed.
 func Available() bool {
-	_, err := FindBinary()
-	return err == nil
+	return CheckAvailability(context.Background()).Available
 }
 
 // BuildPrompt wraps the user's message with repository context and attachment
@@ -152,6 +191,9 @@ func BuildPromptWithSystem(preamble, prompt string, attachments []models.Uploade
 // Run executes agy and invokes emit for every normalized event. It returns the
 // terminal result, if the CLI produced one.
 func Run(ctx context.Context, opts Options, emit func(Event)) (*Result, error) {
+	if bridgeURL() != "" {
+		return RunViaBridge(ctx, opts, emit)
+	}
 	binary, err := FindBinary()
 	if err != nil {
 		return nil, err
@@ -171,7 +213,7 @@ func runWithBinary(ctx context.Context, binary string, opts Options, emit func(E
 
 	cmd := exec.CommandContext(ctx, binary, args...)
 	cmd.Dir = cwd
-	cmd.Env = os.Environ()
+	cmd.Env = mergeEnv(os.Environ(), opts.ExtraEnv)
 
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -538,6 +580,33 @@ func floatValue(value any) float64 {
 	default:
 		return 0
 	}
+}
+
+func mergeEnv(base, extra []string) []string {
+	if len(extra) == 0 {
+		return base
+	}
+	out := make([]string, 0, len(base)+len(extra))
+	out = append(out, base...)
+	for _, kv := range extra {
+		key, _, ok := strings.Cut(kv, "=")
+		if !ok {
+			continue
+		}
+		replaced := false
+		for i, existing := range out {
+			existingKey, _, eok := strings.Cut(existing, "=")
+			if eok && (existingKey == key || (runtime.GOOS == "windows" && strings.EqualFold(existingKey, key))) {
+				out[i] = kv
+				replaced = true
+				break
+			}
+		}
+		if !replaced {
+			out = append(out, kv)
+		}
+	}
+	return out
 }
 
 func mapValue(value any) map[string]any {

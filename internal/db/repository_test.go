@@ -3,7 +3,9 @@ package db_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"placement-tracker/internal/db"
 	"placement-tracker/internal/models"
@@ -61,9 +63,13 @@ func TestRepository_AddAndListPlacement(t *testing.T) {
 		t.Errorf("expected ReportNumber 1, got %d", saved.ReportNumber)
 	}
 
-	// Verify report file was generated
-	if _, err := os.Stat(saved.ReportPath); os.IsNotExist(err) {
-		t.Errorf("report file was not created: %s", saved.ReportPath)
+	// Verify report file was generated with a portable relative path
+	if !strings.HasPrefix(saved.ReportPath, "reports/") {
+		t.Errorf("expected relative report_path starting with reports/, got %q", saved.ReportPath)
+	}
+	fullReportPath := filepath.Join(tempDir, filepath.FromSlash(saved.ReportPath))
+	if _, err := os.Stat(fullReportPath); os.IsNotExist(err) {
+		t.Errorf("report file was not created: %s", fullReportPath)
 	}
 
 	// Verify applications.md was generated
@@ -277,5 +283,25 @@ func TestRepository_MetricsFunnelVelocityAndSkillSplit(t *testing.T) {
 	}
 	if len(metrics.MissingSkills) != 2 || metrics.MissingSkills[0].Count != 1 {
 		t.Fatalf("expected deduplicated missing skills, got %+v", metrics.MissingSkills)
+	}
+}
+
+func TestRenderApplicationsMarkdown_NormalizesPaths(t *testing.T) {
+	tablePath := filepath.Join("/data", "data", "applications.md")
+	placements := []models.Placement{
+		{ReportNumber: 1, CompanyName: "A", Role: "SDE", ReportPath: "reports/001-a.md"},
+		{ReportNumber: 2, CompanyName: "B", Role: "SDE", ReportPath: "/Users/alice/placement-tracker/reports/002-b.md"},
+		{ReportNumber: 3, CompanyName: "C", Role: "SDE", ReportPath: `C:\Users\alice\placement-tracker\reports\003-c.md`},
+	}
+
+	rendered := db.RenderApplicationsMarkdown(tablePath, placements, time.Unix(0, 0))
+	for _, want := range []string{
+		"[Report](../reports/001-a.md)",
+		"[Report](../reports/002-b.md)",
+		"[Report](../reports/003-c.md)",
+	} {
+		if !strings.Contains(rendered, want) {
+			t.Fatalf("expected %q in rendered markdown:\n%s", want, rendered)
+		}
 	}
 }

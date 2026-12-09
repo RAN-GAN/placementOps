@@ -44,5 +44,9 @@ scratch/
 .DS_Store
 Thumbs.db
 
+# Docker / runtime env & data
+.env
+placement-data/
+
 # Plans (local/untracked)
 *plan.md

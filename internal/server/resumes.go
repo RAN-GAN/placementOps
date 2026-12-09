@@ -696,8 +696,8 @@ func (s *Server) handleResumeAssistant(w http.ResponseWriter, r *http.Request, i
 		http.Error(w, "prompt is required", http.StatusBadRequest)
 		return
 	}
-	if _, err := agent.FindBinary(); err != nil {
-		http.Error(w, err.Error(), http.StatusServiceUnavailable)
+	if st := agent.CheckAvailability(r.Context()); !st.Available {
+		http.Error(w, st.Error, http.StatusServiceUnavailable)
 		return
 	}
 
@@ -832,8 +832,8 @@ func (s *Server) handleImportResumeFromProfile(w http.ResponseWriter, r *http.Re
 	if r.Body != nil {
 		_ = json.NewDecoder(io.LimitReader(r.Body, 4<<20)).Decode(&req)
 	}
-	if _, err := agent.FindBinary(); err != nil {
-		http.Error(w, err.Error(), http.StatusServiceUnavailable)
+	if st := agent.CheckAvailability(r.Context()); !st.Available {
+		http.Error(w, st.Error, http.StatusServiceUnavailable)
 		return
 	}
 
@@ -993,8 +993,8 @@ func (s *Server) handleTailorPlacementResume(w http.ResponseWriter, r *http.Requ
 		http.NotFound(w, r)
 		return
 	}
-	if _, err := agent.FindBinary(); err != nil {
-		http.Error(w, err.Error(), http.StatusServiceUnavailable)
+	if st := agent.CheckAvailability(r.Context()); !st.Available {
+		http.Error(w, st.Error, http.StatusServiceUnavailable)
 		return
 	}
 

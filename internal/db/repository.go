@@ -87,7 +87,7 @@ func (r *Repository) insertPlacement(p *models.Placement, source string) (*model
 	if err != nil {
 		return nil, fmt.Errorf("failed to write report markdown: %w", err)
 	}
-	p.ReportPath = reportPath
+	p.ReportPath = r.relativeReportPath(reportPath)
 
 	if p.Source == "" {
 		p.Source = source
@@ -736,7 +736,7 @@ func (r *Repository) SaveUpdatedPlacement(id int64, p *models.Placement, oldStat
 
 	reportsDir := filepath.Join(r.baseDir, "reports")
 	if reportPath, err := WriteReportFile(p, reportsDir); err == nil {
-		p.ReportPath = reportPath
+		p.ReportPath = r.relativeReportPath(reportPath)
 	}
 
 	maxBacklogs := -1
@@ -829,6 +829,16 @@ func (r *Repository) SyncCheck() error {
 		return fmt.Errorf("applications.md is out of sync with database; run: placement sync")
 	}
 	return nil
+}
+
+func (r *Repository) relativeReportPath(writtenPath string) string {
+	if writtenPath == "" {
+		return ""
+	}
+	if rel, err := filepath.Rel(r.baseDir, writtenPath); err == nil && !strings.HasPrefix(rel, "..") && !filepath.IsAbs(rel) {
+		return filepath.ToSlash(rel)
+	}
+	return filepath.ToSlash(filepath.Join("reports", reportBaseName(writtenPath)))
 }
 
 func (r *Repository) UpdatePlacementDetails(id int64, p *models.Placement) error {

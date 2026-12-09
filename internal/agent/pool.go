@@ -24,6 +24,10 @@ type PoolConfig struct {
 	IdleTTL time.Duration
 	// Mode is "warm" (default) or "cold". Overrides PLACEMENT_AGENT_MODE.
 	Mode string
+	// ExtraEnv appends or overrides environment variables for spawned agy workers.
+	ExtraEnv []string
+	// LocalOnly disables AGY_BRIDGE_URL delegation (used by the bridge server itself).
+	LocalOnly bool
 }
 
 // Pool keeps warm agy workers, one per conversation, and falls back to the cold
@@ -71,6 +75,15 @@ func NewPool(cfg PoolConfig) *Pool {
 
 // RunTurn runs a single agent turn, reusing a warm worker when possible.
 func (p *Pool) RunTurn(ctx context.Context, opts Options, emit func(Event)) (*Result, error) {
+	if !p.cfg.LocalOnly && bridgeURL() != "" {
+		return RunViaBridge(ctx, opts, emit)
+	}
+	if len(p.cfg.ExtraEnv) > 0 {
+		merged := make([]string, 0, len(p.cfg.ExtraEnv)+len(opts.ExtraEnv))
+		merged = append(merged, p.cfg.ExtraEnv...)
+		merged = append(merged, opts.ExtraEnv...)
+		opts.ExtraEnv = merged
+	}
 	binary, err := p.binaryPath()
 	if err != nil {
 		return nil, err

@@ -29,11 +29,12 @@ import (
 var distFS embed.FS
 
 type Server struct {
-	repo        *db.Repository
-	profilePath string
-	port        int
-	host        string
+	repo          *db.Repository
+	profilePath   string
+	port          int
+	host          string
 	mu            sync.Mutex
+	httpServer    *http.Server
 	agentCancels  map[string]context.CancelFunc
 	agentPool     *agent.Pool
 	resumeConvIDs map[int64]string
@@ -64,20 +65,31 @@ func NewServer(repo *db.Repository, profilePath string, host string, port int) *
 	}
 }
 
-// Close releases background resources, including warm agy workers.
+// Close releases background resources, including the HTTP server and warm agy workers.
 func (s *Server) Close() {
+	s.mu.Lock()
+	httpSrv := s.httpServer
+	s.httpServer = nil
+	s.mu.Unlock()
+	if httpSrv != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_ = httpSrv.Shutdown(ctx)
+		cancel()
+	}
 	if s.agentPool != nil {
 		s.agentPool.Close()
 	}
 }
 
-func (s *Server) Start() error {
+func (s *Server) Handler() http.Handler {
 	_ = mime.AddExtensionType(".wasm", "application/wasm")
 	mux := http.NewServeMux()
 
 	// API Routes
 	mux.HandleFunc("/api/health", s.handleHealth)
+	mux.HandleFunc("/api/sync", s.handleSync)
 	mux.HandleFunc("/api/placements", s.handlePlacements)
+	mux.HandleFunc("/api/placements/record", s.handlePlacementRecord)
 	mux.HandleFunc("/api/placements/", s.handlePlacementByID)
 	mux.HandleFunc("/api/metrics", s.handleMetrics)
 	mux.HandleFunc("/api/profile", s.handleProfile)
@@ -99,51 +111,58 @@ func (s *Server) Start() error {
 
 	// Embedded SPA Static Files
 	embeddedSub, err := fs.Sub(distFS, "dist")
-	if err != nil {
-		return fmt.Errorf("failed to open embedded dist filesystem: %w", err)
+	if err == nil {
+		fileServer := http.FileServer(http.FS(embeddedSub))
+		mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasPrefix(r.URL.Path, "/api/") {
+				http.NotFound(w, r)
+				return
+			}
+			cleanPath := path.Clean(r.URL.Path)
+			if cleanPath == "/" {
+				fileServer.ServeHTTP(w, r)
+				return
+			}
+			trimmedPath := strings.TrimPrefix(cleanPath, "/")
+			f, err := embeddedSub.Open(trimmedPath)
+			if err == nil {
+				_ = f.Close()
+				fileServer.ServeHTTP(w, r)
+				return
+			}
+			indexFile, err := embeddedSub.Open("index.html")
+			if err != nil {
+				http.NotFound(w, r)
+				return
+			}
+			defer indexFile.Close()
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = io.Copy(w, indexFile)
+		})
 	}
 
-	fileServer := http.FileServer(http.FS(embeddedSub))
+	return corsMiddleware(mux)
+}
 
-	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		// If requesting an API route that didn't match, return 404
-		if strings.HasPrefix(r.URL.Path, "/api/") {
-			http.NotFound(w, r)
-			return
-		}
-
-		cleanPath := path.Clean(r.URL.Path)
-		if cleanPath == "/" {
-			fileServer.ServeHTTP(w, r)
-			return
-		}
-
-		// Check if file exists in embedded assets
-		trimmedPath := strings.TrimPrefix(cleanPath, "/")
-		f, err := embeddedSub.Open(trimmedPath)
-		if err == nil {
-			_ = f.Close()
-			fileServer.ServeHTTP(w, r)
-			return
-		}
-
-		// Fallback to index.html for SPA client-side routing
-		indexFile, err := embeddedSub.Open("index.html")
-		if err != nil {
-			http.NotFound(w, r)
-			return
-		}
-		defer indexFile.Close()
-
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = io.Copy(w, indexFile)
-	})
-
+func (s *Server) Start() error {
 	addr := fmt.Sprintf("%s:%d", s.host, s.port)
 	fmt.Printf("\n🚀 Web Dashboard running at http://%s\n", addr)
 	fmt.Printf("   Press Ctrl+C to stop the server\n\n")
 
-	return http.ListenAndServe(addr, corsMiddleware(mux))
+	httpSrv := &http.Server{
+		Addr:              addr,
+		Handler:           s.Handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	s.mu.Lock()
+	s.httpServer = httpSrv
+	s.mu.Unlock()
+
+	err := httpSrv.ListenAndServe()
+	if err == http.ErrServerClosed {
+		return nil
+	}
+	return err
 }
 
 func corsMiddleware(next http.Handler) http.Handler {
@@ -217,6 +236,62 @@ func (s *Server) handlePlacements(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	}
+}
+
+func (s *Server) handlePlacementRecord(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var p models.Placement
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4<<20)).Decode(&p); err != nil {
+		http.Error(w, "invalid request body: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	if msg := validatePlacementPayloadFor(&p, p.ID == 0); msg != "" {
+		http.Error(w, msg, http.StatusBadRequest)
+		return
+	}
+	source := strings.TrimSpace(r.URL.Query().Get("source"))
+	if source == "" {
+		source = strings.TrimSpace(p.Source)
+	}
+	if source == "" {
+		source = "agent"
+	}
+	saved, updated, err := s.repo.UpsertPlacement(&p, source)
+	if err != nil {
+		http.Error(w, "failed to record placement: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	status := http.StatusCreated
+	if updated {
+		status = http.StatusOK
+	}
+	writeJSON(w, status, map[string]any{
+		"placement": saved,
+		"updated":   updated,
+	})
+}
+
+func (s *Server) handleSync(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if r.URL.Query().Get("check") == "1" {
+		if err := s.repo.SyncCheck(); err != nil {
+			http.Error(w, err.Error(), http.StatusConflict)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"status": "in_sync"})
+		return
+	}
+	if err := s.repo.SyncAllToMarkdown(); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "synced"})
 }
 
 func (s *Server) handlePlacementByID(w http.ResponseWriter, r *http.Request) {
@@ -597,8 +672,21 @@ func (s *Server) handleReportContent(w http.ResponseWriter, r *http.Request) {
 
 	var content []byte
 	if p.ReportPath != "" {
-		if data, readErr := os.ReadFile(p.ReportPath); readErr == nil {
-			content = data
+		rootDir := filepath.Dir(s.profilePath)
+		candidates := []string{}
+		if !filepath.IsAbs(p.ReportPath) {
+			candidates = append(candidates, filepath.Join(rootDir, filepath.FromSlash(p.ReportPath)))
+		}
+		candidates = append(candidates, p.ReportPath)
+		normalizedSlash := strings.ReplaceAll(strings.TrimSpace(p.ReportPath), "\\", "/")
+		if base := path.Base(normalizedSlash); base != "" && base != "." && base != "/" {
+			candidates = append(candidates, filepath.Join(rootDir, "reports", base))
+		}
+		for _, cand := range candidates {
+			if data, readErr := os.ReadFile(cand); readErr == nil {
+				content = data
+				break
+			}
 		}
 	}
 	if content == nil {
@@ -738,7 +826,11 @@ func (s *Server) handleExportCSV(w http.ResponseWriter, r *http.Request) {
 }
 
 func validatePlacementPayload(p *models.Placement) string {
-	if strings.TrimSpace(p.CompanyName) == "" || strings.TrimSpace(p.Role) == "" {
+	return validatePlacementPayloadFor(p, true)
+}
+
+func validatePlacementPayloadFor(p *models.Placement, requireIdentity bool) string {
+	if requireIdentity && (strings.TrimSpace(p.CompanyName) == "" || strings.TrimSpace(p.Role) == "") {
 		return "company_name and role are required"
 	}
 	if p.MatchScore < 0 || p.MatchScore > 100 {
@@ -788,7 +880,19 @@ func (s *Server) handleAgentCancel(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	cancel := s.agentCancels[id]
 	s.mu.Unlock()
-	if cancel == nil { http.Error(w, "no active run for conversation", http.StatusNotFound); return }
-	cancel()
-	writeJSON(w, http.StatusOK, map[string]string{"status":"cancelling"})
+	if cancel != nil {
+		cancel()
+		if strings.TrimSpace(os.Getenv("AGY_BRIDGE_URL")) != "" {
+			_ = agent.CancelViaBridge(r.Context(), id, id)
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"status":"cancelling"})
+		return
+	}
+	if strings.TrimSpace(os.Getenv("AGY_BRIDGE_URL")) != "" {
+		if err := agent.CancelViaBridge(r.Context(), id, id); err == nil {
+			writeJSON(w, http.StatusOK, map[string]string{"status":"cancelling"})
+			return
+		}
+	}
+	http.Error(w, "no active run for conversation", http.StatusNotFound)
 }

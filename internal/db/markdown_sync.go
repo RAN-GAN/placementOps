@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -220,9 +221,8 @@ func RenderApplicationsMarkdown(tablePath string, placements []models.Placement,
 
 		reportLink := "-"
 		if p.ReportPath != "" {
-			relPath, err := filepath.Rel(filepath.Dir(tablePath), p.ReportPath)
-			if err == nil {
-				reportLink = fmt.Sprintf("[Report](%s)", relPath)
+			if linkTarget := normalizeReportLink(tablePath, p.ReportPath); linkTarget != "" {
+				reportLink = fmt.Sprintf("[Report](%s)", linkTarget)
 			}
 		}
 
@@ -246,6 +246,39 @@ func RenderApplicationsMarkdown(tablePath string, placements []models.Placement,
 		))
 	}
 	return b.String()
+}
+
+func reportBaseName(raw string) string {
+	normalized := strings.ReplaceAll(strings.TrimSpace(raw), "\\", "/")
+	if normalized == "" || normalized == "." || normalized == "/" {
+		return ""
+	}
+	return path.Base(normalized)
+}
+
+func normalizeReportLink(tablePath, rawReportPath string) string {
+	trimmed := strings.TrimSpace(rawReportPath)
+	if trimmed == "" {
+		return ""
+	}
+	slash := strings.TrimPrefix(strings.ReplaceAll(trimmed, "\\", "/"), "./")
+	if strings.HasPrefix(slash, "reports/") {
+		return "../" + slash
+	}
+	tableDir := filepath.Dir(tablePath)
+	baseDir := filepath.Dir(tableDir)
+	if filepath.IsAbs(trimmed) {
+		if relToBase, err := filepath.Rel(baseDir, trimmed); err == nil && !strings.HasPrefix(relToBase, "..") && !filepath.IsAbs(relToBase) {
+			if rel, err := filepath.Rel(tableDir, trimmed); err == nil {
+				return filepath.ToSlash(rel)
+			}
+		}
+	}
+	base := reportBaseName(trimmed)
+	if base == "" {
+		return ""
+	}
+	return "../reports/" + base
 }
 
 func UpdateApplicationsMarkdown(tablePath string, placements []models.Placement) error {

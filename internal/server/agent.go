@@ -51,15 +51,7 @@ func (s *Server) handleAgentStatus(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	path, err := agent.FindBinary()
-	response := map[string]any{
-		"available": err == nil,
-		"path":      path,
-	}
-	if err != nil {
-		response["error"] = err.Error()
-	}
-	writeJSON(w, http.StatusOK, response)
+	writeJSON(w, http.StatusOK, agent.CheckAvailability(r.Context()))
 }
 
 func (s *Server) handleAgentConversations(w http.ResponseWriter, r *http.Request) {
@@ -131,8 +123,8 @@ func (s *Server) handleAgentStream(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "prompt or attachments required", http.StatusBadRequest)
 		return
 	}
-	if _, err := agent.FindBinary(); err != nil {
-		http.Error(w, err.Error(), http.StatusServiceUnavailable)
+	if st := agent.CheckAvailability(r.Context()); !st.Available {
+		http.Error(w, st.Error, http.StatusServiceUnavailable)
 		return
 	}
 
@@ -257,6 +249,7 @@ func (s *Server) handleAgentStream(w http.ResponseWriter, r *http.Request) {
 		ConversationID: req.ConversationID,
 		Cwd:            rootDir,
 		Attachments:    attachments,
+		RunKey:         runKey,
 	}, func(event agent.Event) {
 		switch event.Kind {
 		case "init":

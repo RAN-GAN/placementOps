@@ -93,14 +93,7 @@ func (s *Server) handleOnboardingStatus(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	agyPath, agyErr := agent.FindBinary()
-	agyStatus := map[string]any{
-		"available": agyErr == nil,
-		"path":      agyPath,
-	}
-	if agyErr != nil {
-		agyStatus["error"] = agyErr.Error()
-	}
+	agyStatus := agent.CheckAvailability(r.Context())
 
 	profileExists := false
 	profileComplete := false
@@ -352,8 +345,8 @@ func (s *Server) handleOnboardingParseResume(w http.ResponseWriter, r *http.Requ
 		http.Error(w, "attachment.path is required", http.StatusBadRequest)
 		return
 	}
-	if _, err := agent.FindBinary(); err != nil {
-		http.Error(w, err.Error(), http.StatusServiceUnavailable)
+	if st := agent.CheckAvailability(r.Context()); !st.Available {
+		http.Error(w, st.Error, http.StatusServiceUnavailable)
 		return
 	}
 
@@ -410,6 +403,7 @@ func (s *Server) handleOnboardingParseResume(w http.ResponseWriter, r *http.Requ
 		SystemPreamble: resumeParsePreamble,
 		Cwd:            rootDir,
 		Attachments:    agyAttachments,
+		RunKey:         runKey,
 	}
 	emit := func(event agent.Event) {
 		switch event.Kind {

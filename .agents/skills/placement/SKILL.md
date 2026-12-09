@@ -12,7 +12,7 @@ This skill evaluates unstructured campus recruitment notices and registers them 
 - Never invent facts. If something is missing/unclear (CTC breakup, deadline timezone, eligibility clause, question patterns), mark it as `Unknown`.
 - Separate **extracted from notice** vs **inferred/researched**.
 - For company research / previously asked questions, prefer verifiable sources (official careers pages, reputable interview reports). If web tools are unavailable, say so and give best-effort prep based on role/company type.
-- Check existing drives (`./placement list`) before recording so updates target the matching drive cleanly.
+- Check existing drives (`placement list`, or `./placement list` from a source checkout) before recording so updates target the matching drive cleanly.
 
 ## Workflow
 
@@ -105,16 +105,16 @@ Use this JSON shape (omit unknowns or use empty values):
 - Execute the CLI directly to save or update the drive in the tracker (do NOT ask the user to manually review or click Record on a JSON payload):
 
 ```bash
-./placement record --json '<serialized_json>'
+placement record --json '<serialized_json>'
 ```
 
 - If updating a specific drive by ID, you can also run:
 
 ```bash
-./placement update <id> --json '<serialized_json>'
+placement update <id> --json '<serialized_json>'
 ```
 
-- If `./placement` is missing, use `go run ./cmd/placement record --json '<serialized_json>'` (or `update <id>`).
+- If `placement` is not on `PATH` (for example in a source checkout), use `./placement record --json '<serialized_json>'` or `go run ./cmd/placement record --json '<serialized_json>'` (or `update <id>`).
 - Do NOT output a `record_payload` JSON draft block in your reply; summarize what was saved or updated instead.
 
 ### Step 7: Return evaluation receipt

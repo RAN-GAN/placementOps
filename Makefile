@@ -1,4 +1,4 @@
-.PHONY: all build build-web build-cli web clean test sync release release-linux release-darwin release-windows doctor
+.PHONY: all build build-web build-cli web clean test sync release release-linux release-darwin release-windows doctor docker-up docker-down docker-logs install
 
 # Default to the active Go environment while allowing GOPATH overrides
 GOPATH ?= $(shell go env GOPATH)
@@ -58,6 +58,18 @@ release-windows:
 	@mkdir -p $(DIST)
 	@echo "📦 Building windows/amd64..."
 	@GOOS=windows GOARCH=amd64 go build -o $(DIST)/$(BINARY)-windows-amd64.exe $(CMD)
+
+install:
+	@./scripts/install.sh
+
+docker-up:
+	@docker compose up -d --build
+
+docker-down:
+	@docker compose down
+
+docker-logs:
+	@docker compose logs -f --tail=100
 
 clean:
 	@rm -f $(BINARY)

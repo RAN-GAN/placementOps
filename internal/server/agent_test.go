@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"placement-tracker/internal/db"
 	"placement-tracker/internal/models"
 )
 
@@ -230,5 +231,79 @@ func TestProfileChangeFlagsNeedsReverifyAndPatchClearsFields(t *testing.T) {
 	}
 	if cleared.NeedsReverify || cleared.RejectionReason != "" || cleared.MinTenthPercentage != 60 || cleared.MaxActiveBacklogs == nil || *cleared.MaxActiveBacklogs != 0 {
 		t.Fatalf("unexpected cleared placement state: %+v", cleared)
+	}
+}
+
+func TestPlacementRecordAndSyncEndpoints(t *testing.T) {
+	dir := t.TempDir()
+	database, err := db.Open(filepath.Join(dir, "placements.db"))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	t.Cleanup(func() { _ = database.Close() })
+	repo := db.NewRepository(database, dir)
+	srv := NewServer(repo, filepath.Join(dir, "profile.json"), "127.0.0.1", 0)
+	t.Cleanup(func() { srv.Close() })
+
+	// 1. POST /api/placements/record creates a new placement
+	createBody := `{"company_name":"Stripe","role":"Backend Intern","ctc":"20 LPA","eligibility_verdict":"ELIGIBLE","match_score":90}`
+	req := httptest.NewRequest(http.MethodPost, "/api/placements/record?source=cli", strings.NewReader(createBody))
+	rec := httptest.NewRecorder()
+	srv.handlePlacementRecord(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("expected 201 on /api/placements/record, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var createdResp struct {
+		Placement models.Placement `json:"placement"`
+		Updated   bool             `json:"updated"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &createdResp); err != nil {
+		t.Fatalf("decode record response: %v", err)
+	}
+	if createdResp.Updated || createdResp.Placement.ID == 0 {
+		t.Fatalf("expected new placement created, got %+v", createdResp)
+	}
+
+	// 2. POST /api/placements/record with same company+role updates existing placement
+	updateBody := `{"company_name":"Stripe","role":"Backend Intern","oa_date":"2026-12-20","status":"OA Scheduled"}`
+	req2 := httptest.NewRequest(http.MethodPost, "/api/placements/record", strings.NewReader(updateBody))
+	rec2 := httptest.NewRecorder()
+	srv.handlePlacementRecord(rec2, req2)
+	if rec2.Code != http.StatusOK {
+		t.Fatalf("expected 200 on upsert update, got %d: %s", rec2.Code, rec2.Body.String())
+	}
+	var updatedResp struct {
+		Placement models.Placement `json:"placement"`
+		Updated   bool             `json:"updated"`
+	}
+	_ = json.Unmarshal(rec2.Body.Bytes(), &updatedResp)
+	if !updatedResp.Updated || updatedResp.Placement.ID != createdResp.Placement.ID || updatedResp.Placement.OADate != "2026-12-20" {
+		t.Fatalf("expected existing placement updated, got %+v", updatedResp)
+	}
+
+	// 3. POST /api/sync and POST /api/sync?check=1
+	syncRec := httptest.NewRecorder()
+	srv.handleSync(syncRec, httptest.NewRequest(http.MethodPost, "/api/sync", nil))
+	if syncRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on /api/sync, got %d: %s", syncRec.Code, syncRec.Body.String())
+	}
+	checkRec := httptest.NewRecorder()
+	srv.handleSync(checkRec, httptest.NewRequest(http.MethodPost, "/api/sync?check=1", nil))
+	if checkRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on /api/sync?check=1, got %d: %s", checkRec.Code, checkRec.Body.String())
+	}
+
+	// 4. Report fallback for migrated host Windows/Unix path when file exists in rootDir/reports
+	if err := os.WriteFile(filepath.Join(dir, "reports", "migrated-report.md"), []byte("# Migrated Report Content\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	_, err = database.Exec(`UPDATE placements SET report_path = ? WHERE id = ?`, `C:\Users\dev\placement-tracker\reports\migrated-report.md`, createdResp.Placement.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repRec := httptest.NewRecorder()
+	srv.handleReportContent(repRec, httptest.NewRequest(http.MethodGet, "/api/reports/"+strconv.FormatInt(createdResp.Placement.ID, 10), nil))
+	if repRec.Code != http.StatusOK || !strings.Contains(repRec.Body.String(), "Migrated Report Content") {
+		t.Fatalf("expected migrated report file fallback, got %d: %s", repRec.Code, repRec.Body.String())
 	}
 }

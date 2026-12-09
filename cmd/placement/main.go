@@ -2,6 +2,7 @@ package main
 
 import (
 	"archive/zip"
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"placement-tracker/internal/agent"
 	"placement-tracker/internal/db"
 	"placement-tracker/internal/models"
 	"placement-tracker/internal/server"
@@ -112,6 +114,7 @@ Usage:
 
 Commands:
   web                  Launch embedded React web dashboard server
+  bridge               Launch host-side agy CLI HTTP bridge server
   record               Record or update a placement notice (JSON from flag, file, or stdin)
   update               Update an existing placement by ID (JSON from flag, file, or stdin)
   list                 Print placement drives table in terminal
@@ -120,14 +123,21 @@ Commands:
   get                  View full details of a placement (e.g., get 1)
   sync                 Re-sync applications.md and reports from SQLite database
   profile              Display candidate profile summary
-  doctor               Check local setup (profile, db, data files, agy)
+  doctor               Check local setup (profile, db, data files, agy, bridge)
   export               Export data bundle (profile+db+data+reports+uploads) as zip
   import               Import data bundle zip into data dir
   help                 Show help information
 
 Flags for 'web':
-  --port <port>        Port to serve on (default: 8080)
-  --host <host>        Host to bind on (default: 127.0.0.1)
+  --port <port>        Port to serve on (env: PLACEMENT_PORT, default: 8080)
+  --host <host>        Host to bind on (env: PLACEMENT_HOST, default: 127.0.0.1)
+
+Flags for 'bridge':
+  --host <host>        Host to bind on (env: AGY_BRIDGE_HOST, default: 0.0.0.0)
+  --port <port>        Port to serve on (env: AGY_BRIDGE_PORT, default: 8091)
+  --data-dir <dir>     Workspace directory for agy (default: resolved data dir)
+  --api-url <url>      PlacementOps API URL injected into agy as PLACEMENT_API_URL
+  --token <token>      Bearer auth token (env: AGY_BRIDGE_TOKEN)
 
 Flags for 'record' / 'update':
   --id <id>            Placement ID (for 'update', or passed as first positional arg)
@@ -141,7 +151,12 @@ Flags for 'list':
 
 Environment:
   PLACEMENT_DATA_DIR   Override data directory (default: project root or ~/.placement-tracker)
-  AGY_BIN / AGY_PATH    Override path to agy CLI`)
+  PLACEMENT_HOST       Default host for 'web'
+  PLACEMENT_PORT       Default port for 'web'
+  PLACEMENT_API_URL    Route CLI mutations/queries through running PlacementOps HTTP API
+  AGY_BRIDGE_URL       Route container agent calls through host agy bridge
+  AGY_BRIDGE_TOKEN     Bearer token for host agy bridge
+  AGY_BIN / AGY_PATH   Override path to agy CLI`)
 }
 
 func main() {
@@ -164,25 +179,49 @@ func main() {
 	cmdArgs := args[1:]
 
 	rootDir := findProjectRoot()
-	if err := ensureDataLayout(rootDir); err != nil {
-		fmt.Fprintf(os.Stderr, "Error preparing data directory (%s): %v\n", rootDir, err)
-		os.Exit(1)
-	}
 	dbPath := filepath.Join(rootDir, "placements.db")
 	profilePath := filepath.Join(rootDir, "profile.json")
 
-	// doctor should work even without DB/profile being fully ready
-	if command == "doctor" {
+	// Commands that do not open placements.db directly.
+	switch command {
+	case "help":
+		printUsage()
+		return
+	case "doctor":
+		_ = ensureDataLayout(rootDir)
 		runDoctor(rootDir, dbPath, profilePath)
 		return
-	}
-	if command == "export" {
+	case "bridge":
+		if err := ensureDataLayout(rootDir); err != nil {
+			fmt.Fprintf(os.Stderr, "Error preparing data directory (%s): %v\n", rootDir, err)
+			os.Exit(1)
+		}
+		runBridge(rootDir, cmdArgs)
+		return
+	case "export":
+		if err := ensureDataLayout(rootDir); err != nil {
+			fmt.Fprintf(os.Stderr, "Error preparing data directory (%s): %v\n", rootDir, err)
+			os.Exit(1)
+		}
 		runExport(rootDir, cmdArgs)
 		return
-	}
-	if command == "import" {
+	case "import":
+		if err := ensureDataLayout(rootDir); err != nil {
+			fmt.Fprintf(os.Stderr, "Error preparing data directory (%s): %v\n", rootDir, err)
+			os.Exit(1)
+		}
 		runImport(rootDir, cmdArgs)
 		return
+	}
+
+	if apiURL := remoteAPIURL(); apiURL != "" && isRemoteCapableCommand(command) {
+		runRemoteCommand(newRemoteClient(apiURL), command, cmdArgs)
+		return
+	}
+
+	if err := ensureDataLayout(rootDir); err != nil {
+		fmt.Fprintf(os.Stderr, "Error preparing data directory (%s): %v\n", rootDir, err)
+		os.Exit(1)
 	}
 
 	database, err := db.Open(dbPath)
@@ -197,9 +236,19 @@ func main() {
 	switch command {
 
 	case "web":
+		defaultHost := strings.TrimSpace(os.Getenv("PLACEMENT_HOST"))
+		if defaultHost == "" {
+			defaultHost = "127.0.0.1"
+		}
+		defaultPort := 8080
+		if rawPort := strings.TrimSpace(os.Getenv("PLACEMENT_PORT")); rawPort != "" {
+			if p, pErr := strconv.Atoi(rawPort); pErr == nil && p > 0 {
+				defaultPort = p
+			}
+		}
 		fs := flag.NewFlagSet("web", flag.ExitOnError)
-		port := fs.Int("port", 8080, "Port to serve on")
-		host := fs.String("host", "127.0.0.1", "Host to bind on")
+		port := fs.Int("port", defaultPort, "Port to serve on")
+		host := fs.String("host", defaultHost, "Host to bind on")
 		_ = fs.Parse(cmdArgs)
 
 		srv := server.NewServer(repo, profilePath, *host, *port)
@@ -323,34 +372,7 @@ func main() {
 			fmt.Println("No placement notices found matching filter.")
 			return
 		}
-
-		fmt.Printf("\n%-5s  %-20s  %-22s  %-12s  %-12s  %-6s  %-12s  %-16s\n",
-			"#", "Company", "Role", "CTC", "Verdict", "Fit", "Status", "Deadline")
-		fmt.Println(strings.Repeat("─", 110))
-
-		for _, p := range placements {
-			reportNumStr := fmt.Sprintf("#%03d", p.ReportNumber)
-			fitStr := fmt.Sprintf("%d%%", p.MatchScore)
-			deadlineStr := p.Deadline
-			if len(deadlineStr) > 16 {
-				deadlineStr = deadlineStr[:16]
-			}
-			if deadlineStr == "" {
-				deadlineStr = "-"
-			}
-
-			fmt.Printf("%-5s  %-20s  %-22s  %-12s  %-12s  %-6s  %-12s  %-16s\n",
-				reportNumStr,
-				truncate(p.CompanyName, 20),
-				truncate(p.Role, 22),
-				truncate(p.CTC, 12),
-				truncate(string(p.EligibilityVerdict), 12),
-				fitStr,
-				truncate(string(p.Status), 12),
-				deadlineStr,
-			)
-		}
-		fmt.Printf("\nTotal: %d drives listed.\n\n", len(placements))
+		printPlacementsTable(placements)
 
 	case "status":
 		if len(cmdArgs) < 2 {
@@ -571,40 +593,314 @@ func runDoctor(rootDir, dbPath, profilePath string) {
 	_, err = os.Stat(filepath.Join(rootDir, "resumes"))
 	check("resumes/", err == nil, filepath.Join(rootDir, "resumes"))
 
-	// agy check
-	agy := strings.TrimSpace(os.Getenv("AGY_BIN"))
-	if agy == "" {
-		agy = strings.TrimSpace(os.Getenv("AGY_PATH"))
+	// Remote API & bridge checks
+	if apiURL := remoteAPIURL(); apiURL != "" {
+		err := newRemoteClient(apiURL).Health()
+		detail := apiURL
+		if err != nil {
+			detail = fmt.Sprintf("%s (%v)", apiURL, err)
+		}
+		check("PLACEMENT_API_URL", err == nil, detail)
 	}
-	if agy != "" {
-		if _, err := os.Stat(agy); err == nil {
-			check("agy", true, agy)
-		} else {
-			check("agy", false, fmt.Sprintf("%s (not found)", agy))
+	if bridge := strings.TrimSpace(os.Getenv("AGY_BRIDGE_URL")); bridge != "" {
+		st, err := agent.CheckBridgeStatus(context.Background())
+		detail := fmt.Sprintf("%s (mode=%s, warm=%v)", bridge, st.Mode, st.Warm)
+		if err != nil || !st.Available {
+			errMsg := st.Error
+			if errMsg == "" && err != nil {
+				errMsg = err.Error()
+			}
+			detail = fmt.Sprintf("%s (%s)", bridge, errMsg)
 		}
+		check("AGY_BRIDGE_URL", err == nil && st.Available, detail)
+	}
+
+	// agy check
+	if path, err := agent.FindBinary(); err == nil {
+		check("agy", true, path)
 	} else {
-		// PATH lookup
-		path, err := findInPath("agy")
-		if err == nil {
-			check("agy", true, path)
-		} else {
-			check("agy", false, "not found in PATH (optional; set AGY_BIN/AGY_PATH)")
-		}
+		check("agy", false, "not found in PATH (optional; set AGY_BIN/AGY_PATH or AGY_BRIDGE_URL)")
 	}
 
 	fmt.Println()
 	fmt.Println("If profile.json is missing: cp profile.example.json profile.json")
 }
 
-func findInPath(name string) (string, error) {
-	pathEnv := os.Getenv("PATH")
-	for _, dir := range filepath.SplitList(pathEnv) {
-		cand := filepath.Join(dir, name)
-		if info, err := os.Stat(cand); err == nil && !info.IsDir() {
-			return cand, nil
+func printPlacementsTable(placements []models.Placement) {
+	if len(placements) == 0 {
+		fmt.Println("No placement notices found matching filter.")
+		return
+	}
+	fmt.Printf("\n%-5s  %-20s  %-22s  %-12s  %-12s  %-6s  %-12s  %-16s\n",
+		"#", "Company", "Role", "CTC", "Verdict", "Fit", "Status", "Deadline")
+	fmt.Println(strings.Repeat("─", 110))
+
+	for _, p := range placements {
+		reportNumStr := fmt.Sprintf("#%03d", p.ReportNumber)
+		fitStr := fmt.Sprintf("%d%%", p.MatchScore)
+		deadlineStr := p.Deadline
+		if len(deadlineStr) > 16 {
+			deadlineStr = deadlineStr[:16]
+		}
+		if deadlineStr == "" {
+			deadlineStr = "-"
+		}
+
+		fmt.Printf("%-5s  %-20s  %-22s  %-12s  %-12s  %-6s  %-12s  %-16s\n",
+			reportNumStr,
+			truncate(p.CompanyName, 20),
+			truncate(p.Role, 22),
+			truncate(p.CTC, 12),
+			truncate(string(p.EligibilityVerdict), 12),
+			fitStr,
+			truncate(string(p.Status), 12),
+			deadlineStr,
+		)
+	}
+	fmt.Printf("\nTotal: %d drives listed.\n\n", len(placements))
+}
+
+func runBridge(defaultDataDir string, cmdArgs []string) {
+	defaultHost := strings.TrimSpace(os.Getenv("AGY_BRIDGE_HOST"))
+	if defaultHost == "" {
+		defaultHost = "0.0.0.0"
+	}
+	defaultPort := 8091
+	if rawPort := strings.TrimSpace(os.Getenv("AGY_BRIDGE_PORT")); rawPort != "" {
+		if p, err := strconv.Atoi(rawPort); err == nil && p > 0 {
+			defaultPort = p
 		}
 	}
-	return "", fmt.Errorf("not found")
+	defaultAPIURL := remoteAPIURL()
+	if defaultAPIURL == "" {
+		webPort := strings.TrimSpace(os.Getenv("PLACEMENT_PORT"))
+		if webPort == "" {
+			webPort = "8080"
+		}
+		defaultAPIURL = "http://127.0.0.1:" + webPort
+	}
+	defaultToken := strings.TrimSpace(os.Getenv("AGY_BRIDGE_TOKEN"))
+
+	fs := flag.NewFlagSet("bridge", flag.ExitOnError)
+	host := fs.String("host", defaultHost, "Host to bind on")
+	port := fs.Int("port", defaultPort, "Port to listen on")
+	dataDir := fs.String("data-dir", defaultDataDir, "Workspace directory for agy")
+	apiURL := fs.String("api-url", defaultAPIURL, "PlacementOps API URL injected into agy")
+	token := fs.String("token", defaultToken, "Bearer token required on /status, /turn, /cancel")
+	_ = fs.Parse(cmdArgs)
+
+	resolvedDir := expandHome(strings.TrimSpace(*dataDir))
+	if resolvedDir == "" {
+		resolvedDir = defaultDataDir
+	}
+	if err := ensureDataLayout(resolvedDir); err != nil {
+		fmt.Fprintf(os.Stderr, "Error preparing bridge data dir (%s): %v\n", resolvedDir, err)
+		os.Exit(1)
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	fmt.Printf("🌉 PlacementOps agy bridge listening on http://%s:%d\n", *host, *port)
+	fmt.Printf("   Data dir: %s | API URL: %s\n", resolvedDir, *apiURL)
+	if *token == "" {
+		fmt.Println("   Warning: AGY_BRIDGE_TOKEN is empty; bridge endpoints are unauthenticated")
+	}
+
+	if err := agent.StartBridgeServer(ctx, agent.BridgeConfig{
+		Host:    *host,
+		Port:    *port,
+		DataDir: resolvedDir,
+		APIURL:  *apiURL,
+		Token:   *token,
+	}); err != nil {
+		fmt.Fprintf(os.Stderr, "Bridge error: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+func isRemoteCapableCommand(command string) bool {
+	switch command {
+	case "record", "update", "list", "get", "status", "notes", "sync":
+		return true
+	default:
+		return false
+	}
+}
+
+func runRemoteCommand(client *remoteClient, command string, cmdArgs []string) {
+	switch command {
+	case "record":
+		fs := flag.NewFlagSet("record", flag.ExitOnError)
+		jsonStr := fs.String("json", "", "JSON string payload")
+		jsonFile := fs.String("json-file", "", "JSON file path")
+		source := fs.String("source", "agent", "Source identifier")
+		_ = fs.Parse(cmdArgs)
+
+		payloadBytes, err := readPayloadBytes(*jsonStr, *jsonFile)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			os.Exit(1)
+		}
+		var p models.Placement
+		if err := json.Unmarshal(payloadBytes, &p); err != nil {
+			fmt.Fprintf(os.Stderr, "Error parsing JSON: %v\n", err)
+			os.Exit(1)
+		}
+		if err := validatePlacementFields(&p, p.ID == 0); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			os.Exit(1)
+		}
+		saved, updated, err := client.Record(&p, *source)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error recording placement: %v\n", err)
+			os.Exit(1)
+		}
+		action := "created"
+		if updated {
+			action = "updated"
+		}
+		printPlacementReceipt(saved, action)
+
+	case "update":
+		fs := flag.NewFlagSet("update", flag.ExitOnError)
+		idFlag := fs.Int64("id", 0, "Placement ID to update")
+		jsonStr := fs.String("json", "", "JSON string payload")
+		jsonFile := fs.String("json-file", "", "JSON file path")
+		source := fs.String("source", "agent", "Source identifier")
+
+		parseArgs := cmdArgs
+		targetID := int64(0)
+		if len(cmdArgs) > 0 && !strings.HasPrefix(cmdArgs[0], "-") {
+			parsedID, parseErr := strconv.ParseInt(cmdArgs[0], 10, 64)
+			if parseErr != nil {
+				fmt.Fprintf(os.Stderr, "Invalid id: %s\n", cmdArgs[0])
+				os.Exit(1)
+			}
+			targetID = parsedID
+			parseArgs = cmdArgs[1:]
+		}
+		_ = fs.Parse(parseArgs)
+		if targetID == 0 {
+			targetID = *idFlag
+		}
+
+		payloadBytes, err := readPayloadBytes(*jsonStr, *jsonFile)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			os.Exit(1)
+		}
+		var p models.Placement
+		if err := json.Unmarshal(payloadBytes, &p); err != nil {
+			fmt.Fprintf(os.Stderr, "Error parsing JSON: %v\n", err)
+			os.Exit(1)
+		}
+		if targetID == 0 {
+			targetID = p.ID
+		}
+		if targetID <= 0 {
+			fmt.Fprintf(os.Stderr, "Usage: placement update <id> --json '<json>'\n")
+			os.Exit(1)
+		}
+		p.ID = targetID
+		if err := validatePlacementFields(&p, false); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			os.Exit(1)
+		}
+		saved, _, err := client.Record(&p, *source)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error updating placement: %v\n", err)
+			os.Exit(1)
+		}
+		printPlacementReceipt(saved, "updated")
+
+	case "list":
+		fs := flag.NewFlagSet("list", flag.ExitOnError)
+		statusFilter := fs.String("status", "All", "Filter by status")
+		searchFilter := fs.String("search", "", "Search company/role")
+		_ = fs.Parse(cmdArgs)
+
+		placements, err := client.List(*statusFilter, *searchFilter)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error listing placements: %v\n", err)
+			os.Exit(1)
+		}
+		printPlacementsTable(placements)
+
+	case "get":
+		if len(cmdArgs) < 1 {
+			fmt.Fprintf(os.Stderr, "Usage: placement get <id>\n")
+			os.Exit(1)
+		}
+		id, err := strconv.ParseInt(cmdArgs[0], 10, 64)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Invalid id: %s\n", cmdArgs[0])
+			os.Exit(1)
+		}
+		p, err := client.Get(id)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error getting placement: %v\n", err)
+			os.Exit(1)
+		}
+		b, _ := json.MarshalIndent(p, "", "  ")
+		fmt.Println(string(b))
+
+	case "status":
+		if len(cmdArgs) < 2 {
+			fmt.Fprintf(os.Stderr, "Usage: placement status <id> <new_status> [note]\n")
+			os.Exit(1)
+		}
+		id, err := strconv.ParseInt(cmdArgs[0], 10, 64)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Invalid id: %s\n", cmdArgs[0])
+			os.Exit(1)
+		}
+		newStatus := models.PlacementStatus(cmdArgs[1])
+		if err := validateStatus(newStatus); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			os.Exit(1)
+		}
+		note := "Status updated via CLI"
+		if len(cmdArgs) >= 3 {
+			note = strings.Join(cmdArgs[2:], " ")
+		}
+		if err := client.UpdateStatus(id, newStatus, note); err != nil {
+			fmt.Fprintf(os.Stderr, "Error updating status: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Printf("✓ Placement #%d status updated to '%s'\n", id, newStatus)
+
+	case "notes":
+		if len(cmdArgs) < 2 {
+			fmt.Fprintf(os.Stderr, "Usage: placement notes <id> <note_text>\n")
+			os.Exit(1)
+		}
+		id, err := strconv.ParseInt(cmdArgs[0], 10, 64)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Invalid id: %s\n", cmdArgs[0])
+			os.Exit(1)
+		}
+		notesText := strings.Join(cmdArgs[1:], " ")
+		if err := client.UpdateNotes(id, notesText); err != nil {
+			fmt.Fprintf(os.Stderr, "Error updating notes: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Printf("✓ Placement #%d notes updated\n", id)
+
+	case "sync":
+		fs := flag.NewFlagSet("sync", flag.ExitOnError)
+		check := fs.Bool("check", false, "Check if markdown is in sync (no writes)")
+		_ = fs.Parse(cmdArgs)
+		if err := client.Sync(*check); err != nil {
+			fmt.Fprintln(os.Stderr, err.Error())
+			os.Exit(1)
+		}
+		if *check {
+			fmt.Println("✓ applications.md is in sync with database")
+		} else {
+			fmt.Println("✓ Synchronized all placements to data/applications.md and reports/")
+		}
+	}
 }
 
 func runExport(rootDir string, args []string) {

@@ -1,0 +1,2065 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#000000" />
+  <title>PlacementOps | Local-First Campus Placement Workspace</title>
+  <meta name="description" content="Turn scattered campus notices into an organized pipeline, get company-specific prep plans, and tailor one-page resumes on your own machine." />
+  <meta property="og:title" content="PlacementOps | Placement season. Architected." />
+  <meta property="og:description" content="Organize campus drives, generate company-specific prep plans, and export tailored one-page resumes from one local workspace." />
+  <meta property="og:type" content="website" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23F5F5F7' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><circle cx='12' cy='12' r='10'/><path d='m4.93 4.93 4.24 4.24'/><path d='m14.83 9.17 4.24-4.24'/><path d='m14.83 14.83 4.24 4.24'/><path d='m9.17 14.83-4.24 4.24'/><circle cx='12' cy='12' r='4'/></svg>" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500;600&family=Geist:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
+
+  <style>
+    :root {
+      --bg-black: #000000;
+      --bg-elevated: #0b0b0d;
+      --bg-bento: #161617;
+      --bg-bento-hover: #1c1c1e;
+      --bg-porcelain: #f5f5f7;
+      --bg-white: #ffffff;
+      --border-dark: rgba(255, 255, 255, 0.09);
+      --border-dark-strong: rgba(255, 255, 255, 0.16);
+      --border-light: rgba(0, 0, 0, 0.08);
+      --text-primary: #f5f5f7;
+      --text-secondary: #86868b;
+      --text-tertiary: #6e6e73;
+      --text-dark: #1d1d1f;
+      --text-dark-secondary: #6e6e73;
+      --apple-blue: #0071e3;
+      --apple-blue-hover: #0077ed;
+      --apple-link: #2997ff;
+      --ok: #30d158;
+      --warn: #ffd60a;
+      --bad: #ff453a;
+      --ease-apple: cubic-bezier(0.22, 1, 0.36, 1);
+      --font-sans: "Geist", -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", system-ui, sans-serif;
+      --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+      --nav-height: 44px;
+      --max-w: 1080px;
+      --max-w-wide: 1200px;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html {
+      scroll-behavior: smooth;
+      background: var(--bg-black);
+      color: var(--text-primary);
+      font-family: var(--font-sans);
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+
+    body {
+      margin: 0;
+      background: var(--bg-black);
+      color: var(--text-primary);
+      font-size: 17px;
+      line-height: 1.47059;
+      letter-spacing: -0.022em;
+      font-variant-numeric: tabular-nums;
+      overflow-x: hidden;
+    }
+
+    a {
+      color: inherit;
+      text-decoration: none;
+    }
+
+    button {
+      font-family: inherit;
+      border: none;
+      background: none;
+      color: inherit;
+      cursor: pointer;
+    }
+
+    :focus-visible {
+      outline: 2px solid var(--apple-link);
+      outline-offset: 2px;
+    }
+
+    ::selection {
+      background: rgba(41, 151, 255, 0.28);
+      color: #ffffff;
+    }
+
+    /* ── Global Frosted Navigation ─────────────────────────────────────────── */
+    .global-nav {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: var(--nav-height);
+      z-index: 100;
+      background: rgba(0, 0, 0, 0.74);
+      backdrop-filter: saturate(180%) blur(20px);
+      -webkit-backdrop-filter: saturate(180%) blur(20px);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+      transition: background 0.3s var(--ease-apple), border-color 0.3s var(--ease-apple);
+    }
+
+    .nav-inner {
+      max-width: var(--max-w);
+      height: 100%;
+      margin: 0 auto;
+      padding: 0 22px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    .nav-brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 14px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      color: var(--text-primary);
+      white-space: nowrap;
+    }
+
+    .nav-brand svg {
+      width: 16px;
+      height: 16px;
+      opacity: 0.92;
+    }
+
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 28px;
+      font-size: 12px;
+      font-weight: 400;
+      letter-spacing: -0.01em;
+      color: rgba(245, 245, 247, 0.78);
+    }
+
+    .nav-links a {
+      transition: color 0.2s ease;
+    }
+
+    .nav-links a:hover {
+      color: #ffffff;
+    }
+
+    .nav-actions {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+
+    .nav-gh {
+      font-size: 12px;
+      color: rgba(245, 245, 247, 0.78);
+      transition: color 0.2s ease;
+    }
+
+    .nav-gh:hover {
+      color: #ffffff;
+    }
+
+    .nav-cta {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      height: 24px;
+      padding: 0 12px;
+      border-radius: 980px;
+      background: var(--apple-blue);
+      color: #ffffff;
+      font-size: 12px;
+      font-weight: 500;
+      letter-spacing: -0.01em;
+      transition: background 0.2s ease, transform 0.2s var(--ease-apple);
+    }
+
+    .nav-cta:hover {
+      background: var(--apple-blue-hover);
+    }
+
+    .nav-cta:active {
+      transform: scale(0.97);
+    }
+
+    /* ── Containers & Rhythm ───────────────────────────────────────────────── */
+    .container {
+      max-width: var(--max-w);
+      margin: 0 auto;
+      padding: 0 24px;
+    }
+
+    .container-wide {
+      max-width: var(--max-w-wide);
+      margin: 0 auto;
+      padding: 0 24px;
+    }
+
+    /* ── Reveal Animation ──────────────────────────────────────────────────── */
+    .reveal {
+      opacity: 0;
+      transform: translateY(22px);
+      transition: opacity 0.85s var(--ease-apple), transform 0.85s var(--ease-apple);
+    }
+
+    .reveal.is-visible {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    .reveal-delay-1 { transition-delay: 80ms; }
+    .reveal-delay-2 { transition-delay: 160ms; }
+    .reveal-delay-3 { transition-delay: 240ms; }
+
+    /* ── Hero Section ──────────────────────────────────────────────────────── */
+    .hero {
+      position: relative;
+      padding: calc(var(--nav-height) + 74px) 0 110px;
+      background: var(--bg-black);
+      overflow: hidden;
+    }
+
+    .hero::before {
+      content: "";
+      position: absolute;
+      top: 10%;
+      left: 50%;
+      width: 960px;
+      height: 520px;
+      transform: translateX(-50%);
+      background: radial-gradient(ellipse at center, rgba(41, 151, 255, 0.08) 0%, rgba(255, 255, 255, 0.03) 40%, transparent 72%);
+      pointer-events: none;
+    }
+
+    .hero-copy {
+      position: relative;
+      z-index: 2;
+      text-align: center;
+      max-width: 820px;
+      margin: 0 auto;
+    }
+
+    .hero-eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 14px;
+      font-weight: 500;
+      letter-spacing: -0.01em;
+      color: var(--text-secondary);
+      margin-bottom: 16px;
+    }
+
+    .hero-eyebrow-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--ok);
+      box-shadow: 0 0 10px rgba(48, 209, 88, 0.6);
+    }
+
+    .hero-title {
+      margin: 0;
+      font-size: clamp(44px, 7.2vw, 84px);
+      font-weight: 600;
+      line-height: 1.04;
+      letter-spacing: -0.04em;
+      background: linear-gradient(180deg, #ffffff 18%, #a1a1a6 100%);
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+    }
+
+    .hero-subtitle {
+      margin: 22px auto 0;
+      max-width: 620px;
+      font-size: clamp(18px, 2.2vw, 22px);
+      font-weight: 400;
+      line-height: 1.42;
+      letter-spacing: -0.02em;
+      color: var(--text-secondary);
+    }
+
+    .hero-ctas {
+      margin-top: 34px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-wrap: wrap;
+      gap: 20px;
+    }
+
+    .btn-apple {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      height: 44px;
+      padding: 0 24px;
+      border-radius: 980px;
+      background: var(--apple-blue);
+      color: #ffffff;
+      font-size: 16px;
+      font-weight: 500;
+      letter-spacing: -0.015em;
+      transition: background 0.2s ease, transform 0.2s var(--ease-apple);
+    }
+
+    .btn-apple:hover {
+      background: var(--apple-blue-hover);
+    }
+
+    .btn-apple:active {
+      transform: scale(0.98);
+    }
+
+    .link-apple {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 17px;
+      font-weight: 400;
+      color: var(--apple-link);
+      letter-spacing: -0.015em;
+      transition: opacity 0.2s ease;
+    }
+
+    .link-apple:hover {
+      text-decoration: underline;
+      text-underline-offset: 4px;
+    }
+
+    .link-apple .chevron {
+      display: inline-block;
+      transition: transform 0.2s var(--ease-apple);
+    }
+
+    .link-apple:hover .chevron {
+      transform: translateX(3px);
+    }
+
+    /* ── Interactive Hardware-Framed App Stage ─────────────────────────────── */
+    .stage-wrapper {
+      position: relative;
+      z-index: 2;
+      margin-top: 64px;
+    }
+
+    .stage-switcher {
+      display: flex;
+      justify-content: center;
+      margin-bottom: 24px;
+    }
+
+    .segmented {
+      display: inline-flex;
+      padding: 4px;
+      border-radius: 980px;
+      background: #161617;
+      border: 1px solid var(--border-dark);
+      gap: 4px;
+    }
+
+    .seg-btn {
+      padding: 7px 18px;
+      border-radius: 980px;
+      font-size: 13px;
+      font-weight: 500;
+      letter-spacing: -0.01em;
+      color: var(--text-secondary);
+      transition: color 0.25s ease, background 0.25s var(--ease-apple);
+    }
+
+    .seg-btn:hover {
+      color: var(--text-primary);
+    }
+
+    .seg-btn.is-active {
+      background: #2c2c2e;
+      color: #ffffff;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+    }
+
+    .mac-window {
+      max-width: 1040px;
+      margin: 0 auto;
+      border-radius: 18px;
+      background: #0a0a0b;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      box-shadow:
+        0 40px 100px rgba(0, 0, 0, 0.85),
+        0 0 0 1px rgba(255, 255, 255, 0.04),
+        inset 0 1px 0 rgba(255, 255, 255, 0.09);
+      overflow: hidden;
+      transform-origin: center top;
+      transition: transform 0.6s var(--ease-apple);
+    }
+
+    .mac-chrome {
+      height: 40px;
+      padding: 0 16px;
+      background: #111113;
+      border-bottom: 1px solid #1c1c20;
+      display: grid;
+      grid-template-columns: 1fr auto 1fr;
+      align-items: center;
+    }
+
+    .traffic-lights {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .tl {
+      width: 11px;
+      height: 11px;
+      border-radius: 50%;
+    }
+
+    .tl-red { background: #ff5f57; }
+    .tl-yellow { background: #febc2e; }
+    .tl-green { background: #28c840; }
+
+    .mac-url {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 14px;
+      border-radius: 6px;
+      background: #09090b;
+      border: 1px solid #232329;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-secondary);
+    }
+
+    .mac-url .lock {
+      width: 9px;
+      height: 9px;
+      color: var(--ok);
+    }
+
+    .mac-kbd {
+      justify-self: end;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-tertiary);
+    }
+
+    .kbd-chip {
+      padding: 2px 6px;
+      border-radius: 4px;
+      background: #1a1a1d;
+      border: 1px solid #2b2b30;
+      color: #b4b4b4;
+      font-family: var(--font-mono);
+      font-size: 10px;
+    }
+
+    .mac-app-header {
+      height: 44px;
+      padding: 0 18px;
+      background: #000000;
+      border-bottom: 1px solid #1c1c20;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+    }
+
+    .app-tabs {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .app-tab {
+      padding: 5px 10px;
+      border-radius: 5px;
+      font-size: 12px;
+      color: #8a8a8a;
+      transition: all 0.2s ease;
+    }
+
+    .app-tab.is-active {
+      background: #161618;
+      color: #f2f2f2;
+      border: 1px solid #27272c;
+    }
+
+    .app-status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: #8a8a8a;
+    }
+
+    .mac-body {
+      padding: 20px;
+      min-height: 410px;
+      background: #000000;
+    }
+
+    .stage-panel {
+      display: none;
+      animation: panelFade 0.38s var(--ease-apple);
+    }
+
+    .stage-panel.is-active {
+      display: block;
+    }
+
+    @keyframes panelFade {
+      from { opacity: 0; transform: translateY(6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    /* Pipeline Mock */
+    .kanban-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 12px;
+    }
+
+    .k-col {
+      background: #0a0a0b;
+      border: 1px solid #1c1c20;
+      border-radius: 8px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .k-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      font-weight: 500;
+      color: #b4b4b4;
+      padding-bottom: 6px;
+      border-bottom: 1px solid #17171a;
+    }
+
+    .k-count {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: #6b6b6b;
+    }
+
+    .k-card {
+      background: #0c0c0e;
+      border: 1px solid #1c1c20;
+      border-radius: 6px;
+      padding: 12px;
+      text-align: left;
+      transition: border-color 0.2s ease, background 0.2s ease, transform 0.2s var(--ease-apple);
+    }
+
+    .k-card:hover {
+      background: #121215;
+      border-color: #2f2f36;
+      transform: translateY(-2px);
+    }
+
+    .k-company {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 13px;
+      font-weight: 600;
+      color: #f2f2f2;
+    }
+
+    .k-role {
+      margin-top: 3px;
+      font-size: 12px;
+      color: #8a8a8a;
+    }
+
+    .k-meta {
+      margin-top: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-family: var(--font-mono);
+      font-size: 11px;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 7px;
+      border-radius: 4px;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 500;
+      letter-spacing: 0.02em;
+    }
+
+    .badge-ok {
+      background: rgba(52, 211, 153, 0.12);
+      color: #34d399;
+      border: 1px solid rgba(52, 211, 153, 0.22);
+    }
+
+    .badge-warn {
+      background: rgba(251, 191, 36, 0.12);
+      color: #fbbf24;
+      border: 1px solid rgba(251, 191, 36, 0.22);
+    }
+
+    .badge-bad {
+      background: rgba(248, 113, 113, 0.12);
+      color: #f87171;
+      border: 1px solid rgba(248, 113, 113, 0.22);
+    }
+
+    .badge-info {
+      background: rgba(147, 180, 255, 0.12);
+      color: #93b4ff;
+      border: 1px solid rgba(147, 180, 255, 0.22);
+    }
+
+    /* Ask Pops AI Mock */
+    .ai-split {
+      display: grid;
+      grid-template-columns: 1fr 1.15fr;
+      gap: 16px;
+    }
+
+    .ai-pane {
+      background: #0a0a0b;
+      border: 1px solid #1c1c20;
+      border-radius: 8px;
+      padding: 16px;
+      text-align: left;
+    }
+
+    .ai-pane-label {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: #6b6b6b;
+      margin-bottom: 10px;
+    }
+
+    .raw-notice {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      line-height: 1.65;
+      color: #b4b4b4;
+      background: #060607;
+      border: 1px solid #19191d;
+      border-radius: 6px;
+      padding: 14px;
+    }
+
+    .audit-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 8px;
+      margin-top: 12px;
+    }
+
+    .audit-item {
+      background: #0c0c0e;
+      border: 1px solid #1c1c20;
+      border-radius: 6px;
+      padding: 9px 11px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+    }
+
+    .audit-item span:first-child { color: #8a8a8a; }
+    .audit-item span:last-child { color: #f2f2f2; font-family: var(--font-mono); font-size: 11px; }
+
+    /* Typst Studio Mock */
+    .typst-split {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+    }
+
+    .typst-code {
+      background: #060607;
+      border: 1px solid #1c1c20;
+      border-radius: 8px;
+      padding: 16px;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      line-height: 1.68;
+      color: #b4b4b4;
+      overflow: hidden;
+    }
+
+    .t-kw { color: #93b4ff; }
+    .t-fn { color: #34d399; }
+    .t-str { color: #fbbf24; }
+    .t-dim { color: #6b6b6b; }
+
+    .typst-paper {
+      background: #ffffff;
+      color: #111111;
+      border-radius: 6px;
+      padding: 20px 22px;
+      text-align: left;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+      font-size: 11px;
+      line-height: 1.45;
+    }
+
+    .paper-name {
+      font-size: 15px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      color: #000000;
+    }
+
+    .paper-sub {
+      font-size: 10px;
+      color: #555555;
+      padding-bottom: 8px;
+      border-bottom: 1px solid #d4d4d8;
+      margin-bottom: 10px;
+    }
+
+    .paper-h {
+      font-size: 9.5px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: #18181b;
+      margin: 8px 0 4px;
+    }
+
+    .paper-ul {
+      margin: 4px 0 0 14px;
+      padding: 0;
+      color: #27272a;
+    }
+
+    .paper-ul li { margin-bottom: 3px; }
+
+    /* ── Section Typography ────────────────────────────────────────────────── */
+    .section-dark {
+      padding: 128px 0;
+      background: var(--bg-black);
+    }
+
+    .section-light {
+      padding: 128px 0;
+      background: var(--bg-porcelain);
+      color: var(--text-dark);
+    }
+
+    .section-heading {
+      margin: 0;
+      font-size: clamp(34px, 5vw, 56px);
+      font-weight: 600;
+      line-height: 1.07;
+      letter-spacing: -0.035em;
+    }
+
+    .section-lead {
+      margin: 16px 0 0;
+      max-width: 620px;
+      font-size: 20px;
+      line-height: 1.42;
+      letter-spacing: -0.02em;
+      color: var(--text-secondary);
+    }
+
+    .section-light .section-lead {
+      color: var(--text-dark-secondary);
+    }
+
+    /* ── Bento Highlights Grid ─────────────────────────────────────────────── */
+    .bento-grid {
+      margin-top: 56px;
+      display: grid;
+      grid-template-columns: repeat(12, 1fr);
+      gap: 20px;
+    }
+
+    .bento-card {
+      position: relative;
+      background: var(--bg-bento);
+      border: 1px solid var(--border-dark);
+      border-radius: 28px;
+      padding: 36px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      min-height: 340px;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+      transition: background 0.35s var(--ease-apple), border-color 0.35s var(--ease-apple), transform 0.35s var(--ease-apple);
+    }
+
+    .bento-card:hover {
+      background: var(--bg-bento-hover);
+      border-color: var(--border-dark-strong);
+      transform: translateY(-2px);
+    }
+
+    .span-7 { grid-column: span 7; }
+    .span-5 { grid-column: span 5; }
+    .span-6 { grid-column: span 6; }
+    .span-12 { grid-column: span 12; }
+
+    .bento-eyebrow {
+      font-size: 12px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--apple-link);
+      margin-bottom: 10px;
+    }
+
+    .bento-title {
+      margin: 0;
+      font-size: clamp(24px, 2.8vw, 30px);
+      font-weight: 600;
+      line-height: 1.15;
+      letter-spacing: -0.03em;
+      color: var(--text-primary);
+    }
+
+    .bento-desc {
+      margin: 12px 0 0;
+      font-size: 15px;
+      line-height: 1.5;
+      letter-spacing: -0.015em;
+      color: var(--text-secondary);
+      max-width: 460px;
+    }
+
+    /* Bento Visuals */
+    .sync-diagram {
+      margin-top: 28px;
+      display: grid;
+      grid-template-columns: 1fr auto 1fr;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .file-node {
+      background: #0c0c0e;
+      border: 1px solid #26262a;
+      border-radius: 14px;
+      padding: 14px 16px;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: #d4d4d8;
+    }
+
+    .file-node small {
+      display: block;
+      margin-top: 4px;
+      font-family: var(--font-sans);
+      font-size: 11px;
+      color: var(--text-secondary);
+    }
+
+    .sync-arrow {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--ok);
+      padding: 5px 10px;
+      border-radius: 980px;
+      background: rgba(48, 209, 88, 0.1);
+      border: 1px solid rgba(48, 209, 88, 0.25);
+      white-space: nowrap;
+    }
+
+    .eligibility-stack {
+      margin-top: 26px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .elig-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 11px 14px;
+      border-radius: 12px;
+      background: #0c0c0e;
+      border: 1px solid #252529;
+      font-size: 13px;
+    }
+
+    .elig-row .rule { color: #d4d4d8; }
+    .elig-row .val { font-family: var(--font-mono); font-size: 12px; color: var(--ok); }
+
+    .worker-rack {
+      margin-top: 28px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .worker-pill {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 11px 14px;
+      border-radius: 12px;
+      background: #0c0c0e;
+      border: 1px solid #252529;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: #d4d4d8;
+    }
+
+    .worker-state {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      color: var(--ok);
+      font-size: 11px;
+    }
+
+    .worker-state i {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--ok);
+      display: inline-block;
+    }
+
+    /* Interactive Shortcut Keys */
+    .kbd-grid {
+      margin-top: 26px;
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+    }
+
+    .kbd-tile {
+      text-align: left;
+      padding: 14px;
+      border-radius: 14px;
+      background: #0c0c0e;
+      border: 1px solid #252529;
+      transition: border-color 0.2s ease, background 0.2s ease, transform 0.2s var(--ease-apple);
+    }
+
+    .kbd-tile:hover, .kbd-tile.is-selected {
+      background: #121216;
+      border-color: var(--apple-link);
+      transform: translateY(-1px);
+    }
+
+    .kbd-tile code {
+      display: inline-block;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 600;
+      padding: 3px 8px;
+      border-radius: 6px;
+      background: #1d1d21;
+      border: 1px solid #323238;
+      color: #ffffff;
+    }
+
+    .kbd-tile span {
+      display: block;
+      margin-top: 8px;
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+
+    /* ── Porcelain Light Chapter: Interactive Notice Simulator ─────────────── */
+    .sim-shell {
+      margin-top: 52px;
+      background: var(--bg-white);
+      border: 1px solid var(--border-light);
+      border-radius: 28px;
+      padding: 32px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.06);
+      display: grid;
+      grid-template-columns: 0.95fr 1.05fr;
+      gap: 28px;
+      align-items: stretch;
+    }
+
+    .sim-presets {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .sim-label {
+      font-size: 12px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-dark-secondary);
+      margin-bottom: 6px;
+    }
+
+    .preset-btn {
+      text-align: left;
+      padding: 16px 18px;
+      border-radius: 16px;
+      background: #f5f5f7;
+      border: 1px solid transparent;
+      transition: all 0.25s var(--ease-apple);
+    }
+
+    .preset-btn:hover {
+      background: #ececf0;
+    }
+
+    .preset-btn.is-active {
+      background: #ffffff;
+      border-color: var(--apple-blue);
+      box-shadow: 0 6px 20px rgba(0, 113, 227, 0.1);
+    }
+
+    .preset-title {
+      font-size: 15px;
+      font-weight: 600;
+      color: var(--text-dark);
+    }
+
+    .preset-snippet {
+      margin-top: 4px;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--text-dark-secondary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .sim-output {
+      background: #0d0d0f;
+      color: #f5f5f7;
+      border-radius: 20px;
+      padding: 24px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 18px;
+    }
+
+    .sim-out-top {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+      padding-bottom: 16px;
+      border-bottom: 1px solid #222226;
+    }
+
+    .sim-company {
+      font-size: 20px;
+      font-weight: 600;
+      letter-spacing: -0.025em;
+    }
+
+    .sim-role {
+      font-size: 13px;
+      color: #a1a1a6;
+      margin-top: 2px;
+    }
+
+    .sim-metrics {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 12px;
+    }
+
+    .sim-stat {
+      background: #161619;
+      border: 1px solid #25252a;
+      border-radius: 12px;
+      padding: 12px;
+    }
+
+    .sim-stat small {
+      display: block;
+      font-size: 11px;
+      color: #86868b;
+    }
+
+    .sim-stat strong {
+      display: block;
+      margin-top: 4px;
+      font-size: 16px;
+      font-weight: 600;
+      font-family: var(--font-mono);
+    }
+
+    .sim-reason {
+      font-size: 13px;
+      line-height: 1.5;
+      color: #d4d4d8;
+      background: #141417;
+      border: 1px solid #222226;
+      border-radius: 12px;
+      padding: 12px 14px;
+    }
+
+    .sim-report-path {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: #86868b;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .steps-trio {
+      margin-top: 28px;
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 20px;
+    }
+
+    .step-card {
+      background: var(--bg-white);
+      border: 1px solid var(--border-light);
+      border-radius: 24px;
+      padding: 30px;
+    }
+
+    .step-num {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--apple-blue);
+      margin-bottom: 12px;
+    }
+
+    .step-card h3 {
+      margin: 0;
+      font-size: 21px;
+      font-weight: 600;
+      letter-spacing: -0.025em;
+      color: var(--text-dark);
+    }
+
+    .step-card p {
+      margin: 10px 0 0;
+      font-size: 15px;
+      line-height: 1.5;
+      color: var(--text-dark-secondary);
+    }
+
+    /* ── Engineering Specs Strip ───────────────────────────────────────────── */
+    .specs-grid {
+      margin-top: 56px;
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 24px;
+      border-top: 1px solid var(--border-dark);
+      padding-top: 44px;
+    }
+
+    .spec-item strong {
+      display: block;
+      font-size: clamp(36px, 4.5vw, 52px);
+      font-weight: 600;
+      letter-spacing: -0.04em;
+      line-height: 1;
+      background: linear-gradient(180deg, #ffffff 0%, #8e8e93 100%);
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+    }
+
+    .spec-item span {
+      display: block;
+      margin-top: 10px;
+      font-size: 14px;
+      color: var(--text-secondary);
+      line-height: 1.45;
+    }
+
+    /* ── Install Keynote ───────────────────────────────────────────────────── */
+    .install-section {
+      padding: 120px 0 132px;
+      background: radial-gradient(ellipse at 50% 0%, #141417 0%, #000000 68%);
+      border-top: 1px solid var(--border-dark);
+      text-align: center;
+    }
+
+    .install-box {
+      max-width: 780px;
+      margin: 40px auto 0;
+      background: #0e0e10;
+      border: 1px solid var(--border-dark-strong);
+      border-radius: 24px;
+      padding: 24px;
+      box-shadow: 0 28px 80px rgba(0, 0, 0, 0.6);
+      text-align: left;
+    }
+
+    .install-tabs {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+      padding-bottom: 16px;
+      border-bottom: 1px solid #1e1e22;
+    }
+
+    .os-pills {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .os-pill {
+      padding: 7px 14px;
+      border-radius: 980px;
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--text-secondary);
+      background: transparent;
+      border: 1px solid transparent;
+      transition: all 0.2s ease;
+    }
+
+    .os-pill:hover {
+      color: var(--text-primary);
+    }
+
+    .os-pill.is-active {
+      background: #222226;
+      color: #ffffff;
+      border-color: #35353b;
+    }
+
+    .copy-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 7px 14px;
+      border-radius: 980px;
+      background: var(--apple-blue);
+      color: #ffffff;
+      font-size: 12.5px;
+      font-weight: 500;
+      transition: background 0.2s ease, transform 0.2s var(--ease-apple);
+    }
+
+    .copy-btn:hover { background: var(--apple-blue-hover); }
+    .copy-btn.is-copied { background: #1f8f45; }
+
+    .cmd-display {
+      margin-top: 18px;
+      padding: 16px 18px;
+      border-radius: 14px;
+      background: #050506;
+      border: 1px solid #1c1c20;
+      font-family: var(--font-mono);
+      font-size: 13px;
+      line-height: 1.6;
+      color: #f5f5f7;
+      overflow-x: auto;
+      white-space: pre-wrap;
+      word-break: break-all;
+    }
+
+    .install-meta {
+      margin-top: 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+      font-size: 12.5px;
+      color: var(--text-secondary);
+    }
+
+    .install-meta code {
+      font-family: var(--font-mono);
+      color: #d4d4d8;
+    }
+
+    /* ── Apple Footer ──────────────────────────────────────────────────────── */
+    footer {
+      background: #0a0a0b;
+      border-top: 1px solid var(--border-dark);
+      padding: 48px 0 56px;
+      font-size: 12px;
+      color: var(--text-tertiary);
+    }
+
+    .footnotes {
+      padding-bottom: 24px;
+      border-bottom: 1px solid var(--border-dark);
+      line-height: 1.6;
+    }
+
+    .footnotes p {
+      margin: 0 0 6px;
+    }
+
+    .footer-cols {
+      padding: 28px 0;
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 24px;
+      border-bottom: 1px solid var(--border-dark);
+    }
+
+    .footer-col h4 {
+      margin: 0 0 10px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+
+    .footer-col ul {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+
+    .footer-col a {
+      color: var(--text-secondary);
+      transition: color 0.18s ease;
+    }
+
+    .footer-col a:hover {
+      color: #ffffff;
+      text-decoration: underline;
+    }
+
+    .footer-bottom {
+      padding-top: 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+
+    /* ── Responsive ────────────────────────────────────────────────────────── */
+    @media (max-width: 960px) {
+      .kanban-grid { grid-template-columns: repeat(2, 1fr); }
+      .ai-split, .typst-split, .sim-shell { grid-template-columns: 1fr; }
+      .span-7, .span-5, .span-6 { grid-column: span 12; }
+      .steps-trio { grid-template-columns: 1fr; }
+      .specs-grid { grid-template-columns: repeat(2, 1fr); }
+      .footer-cols { grid-template-columns: repeat(2, 1fr); }
+    }
+
+    @media (max-width: 640px) {
+      .nav-links, .nav-gh { display: none; }
+      .hero { padding: calc(var(--nav-height) + 48px) 0 72px; }
+      .section-dark, .section-light { padding: 84px 0; }
+      .kanban-grid { grid-template-columns: 1fr; }
+      .kbd-grid { grid-template-columns: repeat(2, 1fr); }
+      .sync-diagram { grid-template-columns: 1fr; text-align: center; }
+      .sim-metrics { grid-template-columns: 1fr; }
+      .mac-kbd { display: none; }
+      .mac-chrome { grid-template-columns: auto 1fr; gap: 12px; }
+      .mac-url { justify-self: end; }
+      .bento-card { padding: 26px; border-radius: 22px; }
+      .specs-grid { grid-template-columns: 1fr; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      .reveal { opacity: 1; transform: none; transition: none; }
+      .stage-panel { animation: none; }
+      * { transition-duration: 0.01ms !important; }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Global Frosted Nav -->
+  <header class="global-nav" aria-label="Primary navigation">
+    <div class="nav-inner">
+      <a href="#overview" class="nav-brand">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="10"/>
+          <path d="m4.93 4.93 4.24 4.24"/>
+          <path d="m14.83 9.17 4.24-4.24"/>
+          <path d="m14.83 14.83 4.24 4.24"/>
+          <path d="m9.17 14.83-4.24 4.24"/>
+          <circle cx="12" cy="12" r="4"/>
+        </svg>
+        <span>PlacementOps</span>
+      </a>
+
+      <nav class="nav-links" aria-label="Page sections">
+        <a href="#overview">Overview</a>
+        <a href="#highlights">Highlights</a>
+        <a href="#workflow">Workflow</a>
+        <a href="#privacy">Privacy</a>
+        <a href="#install">Install</a>
+      </nav>
+
+      <div class="nav-actions">
+        <a href="https://github.com/RAN-GAN/placementOps" target="_blank" rel="noopener noreferrer" class="nav-gh">GitHub</a>
+        <a href="#install" class="nav-cta">Get Started</a>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <!-- Hero Keynote -->
+    <section id="overview" class="hero">
+      <div class="container">
+        <div class="hero-copy">
+          <h1 class="hero-title reveal reveal-delay-1">
+            Placement season.<br />Architected.
+          </h1>
+          <p class="hero-subtitle reveal reveal-delay-2">
+            Turn scattered campus notices into an organized pipeline, get company-specific prep plans, and tailor one-page resumes. Everything runs privately on your own computer.
+          </p>
+          <div class="hero-ctas reveal reveal-delay-3">
+            <a href="#install" class="btn-apple">Install in one command</a>
+            <a href="https://github.com/RAN-GAN/placementOps" target="_blank" rel="noopener noreferrer" class="link-apple">
+              Explore on GitHub <span class="chevron" aria-hidden="true">›</span>
+            </a>
+          </div>
+        </div>
+
+        <!-- Interactive Hardware-Framed App Stage -->
+        <div class="stage-wrapper reveal reveal-delay-2">
+          <div class="stage-switcher" role="tablist" aria-label="Product preview modes">
+            <div class="segmented">
+              <button class="seg-btn is-active" role="tab" aria-selected="true" data-stage="pipeline">Pipeline</button>
+              <button class="seg-btn" role="tab" aria-selected="false" data-stage="ai">Ask Pops AI</button>
+              <button class="seg-btn" role="tab" aria-selected="false" data-stage="typst">Typst Studio</button>
+            </div>
+          </div>
+
+          <div class="mac-window" id="mac-stage">
+            <div class="mac-chrome">
+              <div class="traffic-lights" aria-hidden="true">
+                <span class="tl tl-red"></span>
+                <span class="tl tl-yellow"></span>
+                <span class="tl tl-green"></span>
+              </div>
+              <div class="mac-url">
+                <svg class="lock" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                  <path d="M11.5 7V5a3.5 3.5 0 1 0-7 0v2H4a1 1 0 0 0-1 1v5a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V8a1 1 0 0 0-1-1h-.5ZM6 5a2 2 0 1 1 4 0v2H6V5Z"/>
+                </svg>
+                <span>placement.localhost</span>
+              </div>
+              <div class="mac-kbd">
+                <span>Command</span>
+                <span class="kbd-chip">⌘K</span>
+              </div>
+            </div>
+
+            <div class="mac-app-header">
+              <div class="app-tabs">
+                <span class="app-tab is-active" data-mirror="pipeline">Pipeline</span>
+                <span class="app-tab" data-mirror="ai">Ask Pops</span>
+                <span class="app-tab" data-mirror="typst">Resume Editor</span>
+                <span class="app-tab">Insights</span>
+              </div>
+              <div class="app-status-pill">
+                <span class="hero-eyebrow-dot" aria-hidden="true"></span>
+                <span>db ok · 14 drives synced</span>
+              </div>
+            </div>
+
+            <div class="mac-body">
+              <!-- Panel 1: Pipeline -->
+              <div class="stage-panel is-active" data-panel="pipeline">
+                <div class="kanban-grid">
+                  <div class="k-col">
+                    <div class="k-head"><span>Discovered</span><span class="k-count">02</span></div>
+                    <div class="k-card">
+                      <div class="k-company"><span>Razorpay</span><span class="badge badge-warn">78%</span></div>
+                      <div class="k-role">Backend Intern</div>
+                      <div class="k-meta"><span style="color:#8a8a8a">34 LPA PPO</span><span class="badge badge-warn">DUE FRI</span></div>
+                    </div>
+                    <div class="k-card">
+                      <div class="k-company"><span>Nutanix</span><span class="badge badge-ok">89%</span></div>
+                      <div class="k-role">Systems Engineer</div>
+                      <div class="k-meta"><span style="color:#8a8a8a">28 LPA</span><span class="badge badge-info">NEW</span></div>
+                    </div>
+                  </div>
+
+                  <div class="k-col">
+                    <div class="k-head"><span>Applied</span><span class="k-count">02</span></div>
+                    <div class="k-card">
+                      <div class="k-company"><span>Stripe</span><span class="badge badge-ok">94%</span></div>
+                      <div class="k-role">SWE University Grad</div>
+                      <div class="k-meta"><span style="color:#8a8a8a">Tier 1</span><span class="badge badge-ok">PREP READY</span></div>
+                    </div>
+                    <div class="k-card">
+                      <div class="k-company"><span>BrowserStack</span><span class="badge badge-ok">86%</span></div>
+                      <div class="k-role">Platform Engineer</div>
+                      <div class="k-meta"><span style="color:#8a8a8a">22 LPA</span><span class="badge badge-info">RESUME TAILORED</span></div>
+                    </div>
+                  </div>
+
+                  <div class="k-col">
+                    <div class="k-head"><span>OA Scheduled</span><span class="k-count">01</span></div>
+                    <div class="k-card">
+                      <div class="k-company"><span>Atlassian</span><span class="badge badge-ok">91%</span></div>
+                      <div class="k-role">SDE-1 Core</div>
+                      <div class="k-meta"><span style="color:#93b4ff">Oct 18 · 19:00</span><span class="badge badge-info">OA</span></div>
+                    </div>
+                  </div>
+
+                  <div class="k-col">
+                    <div class="k-head"><span>Offer</span><span class="k-count">01</span></div>
+                    <div class="k-card" style="border-color: rgba(52, 211, 153, 0.35);">
+                      <div class="k-company"><span>DE Shaw</span><span class="badge badge-ok">96%</span></div>
+                      <div class="k-role">Systems &amp; Quant</div>
+                      <div class="k-meta"><span style="color:#34d399">58 LPA</span><span class="badge badge-ok">OFFER</span></div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Panel 2: Ask Pops AI -->
+              <div class="stage-panel" data-panel="ai">
+                <div class="ai-split">
+                  <div class="ai-pane">
+                    <div class="ai-pane-label">Raw Placement Notice · Ingested</div>
+                    <div class="raw-notice">
+                      <strong>Stripe University Recruiting 2026</strong><br />
+                      Role: Software Engineer (New Grad)<br />
+                      Rounds: Online Assessment + 3 Tech Interviews<br />
+                      Stack: Go, TypeScript, Distributed Systems<br />
+                      Location: Bengaluru · Hybrid<br />
+                      Deadline: Friday 11:59 PM IST
+                    </div>
+                  </div>
+
+                  <div class="ai-pane">
+                    <div class="ai-pane-label">Ask Pops · Prep &amp; Role Brief</div>
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
+                      <div>
+                        <div style="font-size:15px;font-weight:600;color:#f2f2f2;">94% Role Fit · 7-Day Prep Ready</div>
+                        <div style="font-size:12px;color:#8a8a8a;">Saved with interview patterns to reports/014-stripe.md</div>
+                      </div>
+                      <span class="badge badge-ok">PREP READY</span>
+                    </div>
+
+                    <div class="audit-grid">
+                      <div class="audit-item"><span>OA Pattern</span><span>2 DSA + API</span></div>
+                      <div class="audit-item"><span>Core Topics</span><span>Concurrency</span></div>
+                      <div class="audit-item"><span>Stack Match</span><span>Go, TS ✓</span></div>
+                      <div class="audit-item"><span>Deadline</span><span>Fri 23:59</span></div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Panel 3: Typst Studio -->
+              <div class="stage-panel" data-panel="typst">
+                <div class="typst-split">
+                  <div class="typst-code">
+                    <div class="t-dim">// resumes/stripe-swe.typ · ats-classic</div>
+                    <span class="t-kw">#import</span> <span class="t-str">"ats-classic.typ"</span>: template<br />
+                    <span class="t-kw">#show</span>: template.with(<br />
+                    &nbsp;&nbsp;name: <span class="t-str">"Aarav Mehta"</span>,<br />
+                    &nbsp;&nbsp;role: <span class="t-str">"Software Engineer · Stripe"</span>,<br />
+                    &nbsp;&nbsp;cgpa: <span class="t-str">"8.72 / 10"</span><br />
+                    )<br /><br />
+                    <span class="t-fn">== Experience</span><br />
+                    <span class="t-kw">#entry</span>(<span class="t-str">"Backend Intern"</span>, <span class="t-str">"2025"</span>)[<br />
+                    &nbsp;&nbsp;- Built idempotent webhook queue in Go.<br />
+                    &nbsp;&nbsp;- Cut API response latency by 42%.<br />
+                    ]
+                  </div>
+
+                  <div class="typst-paper">
+                    <div class="paper-name">Aarav Mehta</div>
+                    <div class="paper-sub">B.Tech Computer Science · CGPA 8.72 · github.com/aarav</div>
+                    <div class="paper-h">Experience</div>
+                    <div><strong>Backend Engineering Intern</strong>, Distributed Systems</div>
+                    <ul class="paper-ul">
+                      <li>Built idempotent webhook queue in Go handling 12k events/min.</li>
+                      <li>Cut API response latency by 42% with connection pooling.</li>
+                    </ul>
+                    <div class="paper-h">Tailored Stack Highlights</div>
+                    <div style="color:#3f3f46;">Go · TypeScript · SQLite · PostgreSQL · Docker · Linux</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Highlights Bento Grid -->
+    <section id="highlights" class="section-dark">
+      <div class="container">
+        <div class="reveal">
+          <h2 class="section-heading">Get the highlights.</h2>
+          <p class="section-lead">Every part of your placement workflow, from notice triage to resume export, lives in one quiet workspace.</p>
+        </div>
+
+        <div class="bento-grid">
+          <!-- Card 1: Local-first truth -->
+          <article class="bento-card span-7 reveal">
+            <div>
+              <div class="bento-eyebrow">Your Data</div>
+              <h3 class="bento-title">Stored on your device. Ready anytime.</h3>
+              <p class="bento-desc">
+                Nothing leaves your computer. Every drive, status update, and evaluation report stays organized in plain Markdown files alongside your local tracker.
+              </p>
+            </div>
+
+            <div class="sync-diagram">
+              <div class="file-node">
+                placements.db
+                <small>Instant local search</small>
+              </div>
+              <div class="sync-arrow">↔ sync</div>
+              <div class="file-node">
+                data/applications.md
+                <small>Readable Markdown table</small>
+              </div>
+            </div>
+          </article>
+
+          <!-- Card 2: Company Prep -->
+          <article class="bento-card span-5 reveal reveal-delay-1">
+            <div>
+              <div class="bento-eyebrow">Company Prep</div>
+              <h3 class="bento-title">Walk into every round prepared.</h3>
+              <p class="bento-desc">
+                Breaks down each role into required skills, likely OA and interview topics, and a focused 7-day study plan.
+              </p>
+            </div>
+
+            <div class="eligibility-stack">
+              <div class="elig-row"><span class="rule">OA Pattern</span><span class="val">2 DSA + API</span></div>
+              <div class="elig-row"><span class="rule">Interview Focus</span><span class="val">SYSTEMS &amp; SQL</span></div>
+              <div class="elig-row"><span class="rule">Study Plan</span><span class="val">7-DAY ROADMAP</span></div>
+            </div>
+          </article>
+
+          <!-- Card 3: Ask Pops -->
+          <article class="bento-card span-5 reveal">
+            <div>
+              <div class="bento-eyebrow">Ask Pops</div>
+              <h3 class="bento-title">Instant structure from messy forwards.</h3>
+              <p class="bento-desc">
+                Paste a campus message or upload a JD PDF to extract deadlines, rounds, compensation, and skill gaps automatically.
+              </p>
+            </div>
+
+            <div class="worker-rack">
+              <div class="worker-pill"><span>Deadlines &amp; rounds</span><span class="worker-state"><i></i>EXTRACTED</span></div>
+              <div class="worker-pill"><span>Skill gap analysis</span><span class="worker-state"><i></i>MAPPED</span></div>
+              <div class="worker-pill"><span>Tailored resume diff</span><span class="worker-state"><i></i>READY</span></div>
+            </div>
+          </article>
+
+          <!-- Card 4: Keyboard-first shortcuts -->
+          <article class="bento-card span-7 reveal reveal-delay-1">
+            <div>
+              <div class="bento-eyebrow">Speed of Thought</div>
+              <h3 class="bento-title">Keyboard-first command palette.</h3>
+              <p class="bento-desc">
+                Navigate pipelines, inspect drive tables, or open the Typst editor without lifting your hands. Click any shortcut below.
+              </p>
+            </div>
+
+            <div class="kbd-grid" id="kbd-explorer">
+              <button class="kbd-tile is-selected" type="button"><code>⌘K</code><span>Command palette</span></button>
+              <button class="kbd-tile" type="button"><code>n</code><span>Add drive modal</span></button>
+              <button class="kbd-tile" type="button"><code>/</code><span>Focus global search</span></button>
+              <button class="kbd-tile" type="button"><code>g p</code><span>Pipeline board</span></button>
+              <button class="kbd-tile" type="button"><code>g b</code><span>Sortable table</span></button>
+              <button class="kbd-tile" type="button"><code>g r</code><span>Resume editor</span></button>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Porcelain Light Editorial Section: Workflow & Live Notice Simulator -->
+    <section id="workflow" class="section-light">
+      <div class="container">
+        <div class="reveal">
+          <h2 class="section-heading">From WhatsApp chaos to offer letter.</h2>
+          <p class="section-lead">Pick a sample notice to see how PlacementOps extracts deadlines, maps skill gaps, and builds a prep brief.</p>
+        </div>
+
+        <!-- Interactive Simulator -->
+        <div class="sim-shell reveal reveal-delay-1">
+          <div class="sim-presets" role="radiogroup" aria-label="Sample placement notices">
+            <div class="sim-label">Incoming Notices</div>
+
+            <button class="preset-btn is-active" type="button" data-notice="stripe">
+              <div class="preset-title">01 · Stripe University Grad</div>
+              <div class="preset-snippet">Forwarded WhatsApp text · Go / TypeScript · Deadline Fri</div>
+            </button>
+
+            <button class="preset-btn" type="button" data-notice="meesho">
+              <div class="preset-title">02 · Meesho Backend SDE-1</div>
+              <div class="preset-snippet">4-page JD PDF · Java / Go / Kafka · 4 interview rounds</div>
+            </button>
+
+            <button class="preset-btn" type="button" data-notice="atlassian">
+              <div class="preset-title">03 · Atlassian OA Shortlist</div>
+              <div class="preset-snippet">Email invite · HackerRank 90 mins · Oct 18 at 19:00 IST</div>
+            </button>
+          </div>
+
+          <div class="sim-output" id="sim-output" aria-live="polite">
+            <div>
+              <div class="sim-out-top">
+                <div>
+                  <div class="sim-company" id="sim-company">Stripe</div>
+                  <div class="sim-role" id="sim-role">Software Engineer · New Grad</div>
+                </div>
+                <span class="badge badge-ok" id="sim-verdict">94% FIT</span>
+              </div>
+
+              <div class="sim-metrics" style="margin-top:16px;">
+                <div class="sim-stat">
+                  <small>Next Step</small>
+                  <strong id="sim-score">Fri 23:59</strong>
+                </div>
+                <div class="sim-stat">
+                  <small>Compensation</small>
+                  <strong id="sim-ctc">Tier 1</strong>
+                </div>
+                <div class="sim-stat">
+                  <small>Rounds</small>
+                  <strong id="sim-cutoff">OA + 3 Tech</strong>
+                </div>
+              </div>
+
+              <div class="sim-reason" id="sim-reason" style="margin-top:14px;">
+                Prep focus: REST idempotency, debugging legacy code, and Go concurrency. Matching stack: Go, TypeScript, SQL.
+              </div>
+            </div>
+
+            <div class="sim-report-path">
+              <span id="sim-path">reports/014-stripe.md</span>
+              <span>Saved to Pipeline &amp; Reports</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="steps-trio">
+          <div class="step-card reveal">
+            <div class="step-num">01 · INGEST</div>
+            <h3>Paste, drop, or prompt.</h3>
+            <p>Drop a PDF, screenshot, or forward from Telegram. Or invoke <code style="font-family:var(--font-mono);">/placement</code> directly inside the <code style="font-family:var(--font-mono);">agy</code> CLI.</p>
+          </div>
+          <div class="step-card reveal reveal-delay-1">
+            <div class="step-num">02 · TRACK</div>
+            <h3>Six stages. Zero clutter.</h3>
+            <p>Drag drives across Discovered, Applied, OA Scheduled, Interview, Offer, and Closed with round notes and follow-ups.</p>
+          </div>
+          <div class="step-card reveal reveal-delay-2">
+            <div class="step-num">03 · EXPORT</div>
+            <h3>One-page tailored PDFs.</h3>
+            <p>Tailor bullets for a specific drive in the split-pane Resume Editor, review one-click suggestions, and export a clean one-page PDF.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Privacy & Simplicity Section -->
+    <section id="privacy" class="section-dark">
+      <div class="container">
+        <div class="reveal">
+          <h2 class="section-heading">Private by design. Ready offline.</h2>
+          <p class="section-lead">Everything runs locally on macOS, Linux, and Windows with no accounts, no subscriptions, and full control over your files.</p>
+        </div>
+
+        <div class="specs-grid">
+          <div class="spec-item reveal">
+            <strong>1</strong>
+            <span>App for drives, prep plans, interview notes, and tailored resumes.</span>
+          </div>
+          <div class="spec-item reveal reveal-delay-1">
+            <strong>6</strong>
+            <span>Clear pipeline stages from discovery through final offer.</span>
+          </div>
+          <div class="spec-item reveal reveal-delay-2">
+            <strong>100%</strong>
+            <span>Local storage you can inspect, back up, or export anytime.</span>
+          </div>
+          <div class="spec-item reveal reveal-delay-3">
+            <strong>0</strong>
+            <span>Accounts, subscriptions, or cloud logins required.</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Install Section -->
+    <section id="install" class="install-section">
+      <div class="container">
+        <div class="reveal">
+          <h2 class="section-heading">Ready in thirty seconds.</h2>
+          <p class="section-lead" style="margin-left:auto;margin-right:auto;">
+            Run one command to install PlacementOps and open your dashboard.
+          </p>
+        </div>
+
+        <div class="install-box reveal reveal-delay-1">
+          <div class="install-tabs">
+            <div class="os-pills" role="tablist" aria-label="Install method">
+              <button class="os-pill is-active" type="button" role="tab" aria-selected="true" data-os="unix">macOS &amp; Linux</button>
+              <button class="os-pill" type="button" role="tab" aria-selected="false" data-os="windows">Windows (PowerShell)</button>
+              <button class="os-pill" type="button" role="tab" aria-selected="false" data-os="source">From Source</button>
+            </div>
+            <button class="copy-btn" id="copy-cmd-btn" type="button">Copy command</button>
+          </div>
+
+          <pre class="cmd-display" id="cmd-display">curl -fsSL https://raw.githubusercontent.com/RAN-GAN/placementOps/master/scripts/install.sh | bash</pre>
+
+          <div class="install-meta">
+            <span>Opens automatically in your browser</span>
+            <span>Works on macOS, Linux, and Windows</span>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Apple-Style Footer -->
+  <footer>
+    <div class="container">
+      <div class="footnotes">
+        <p>AI notice analysis and resume suggestions use the <code>agy</code> CLI. Pipeline tracking, tables, and PDF export work completely offline.</p>
+      </div>
+
+      <div class="footer-cols">
+        <div class="footer-col">
+          <h4>Explore</h4>
+          <ul>
+            <li><a href="#overview">Overview</a></li>
+            <li><a href="#highlights">Highlights</a></li>
+            <li><a href="#workflow">Notice Simulator</a></li>
+            <li><a href="#privacy">Privacy</a></li>
+          </ul>
+        </div>
+        <div class="footer-col">
+          <h4>Features</h4>
+          <ul>
+            <li><a href="#overview">Pipeline &amp; Table</a></li>
+            <li><a href="#overview">Ask Pops AI</a></li>
+            <li><a href="#overview">Resume Studio</a></li>
+            <li><a href="#highlights">Keyboard Shortcuts</a></li>
+          </ul>
+        </div>
+        <div class="footer-col">
+          <h4>Install</h4>
+          <ul>
+            <li><a href="#install">macOS &amp; Linux</a></li>
+            <li><a href="#install">Windows PowerShell</a></li>
+            <li><a href="#install">Build from Source</a></li>
+            <li><a href="https://github.com/RAN-GAN/placementOps/releases" target="_blank" rel="noopener noreferrer">GitHub Releases</a></li>
+          </ul>
+        </div>
+        <div class="footer-col">
+          <h4>Repository</h4>
+          <ul>
+            <li><a href="https://github.com/RAN-GAN/placementOps" target="_blank" rel="noopener noreferrer">Source on GitHub</a></li>
+            <li><a href="https://github.com/RAN-GAN/placementOps/blob/master/README.md" target="_blank" rel="noopener noreferrer">Documentation</a></li>
+            <li><a href="https://github.com/RAN-GAN/placementOps/blob/master/scripts/install.sh" target="_blank" rel="noopener noreferrer">install.sh</a></li>
+            <li><a href="https://github.com/RAN-GAN/placementOps/blob/master/LICENSE" target="_blank" rel="noopener noreferrer">MIT License</a></li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="footer-bottom">
+        <span>Copyright © 2026 PlacementOps. Released under the MIT License.</span>
+        <span>Local-first campus placement workspace.</span>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    (function () {
+      // 1. Scroll-triggered reveals
+      const reveals = document.querySelectorAll('.reveal');
+      if ('IntersectionObserver' in window) {
+        const observer = new IntersectionObserver((entries) => {
+          entries.forEach((entry) => {
+            if (entry.isIntersecting) {
+              entry.target.classList.add('is-visible');
+              observer.unobserve(entry.target);
+            }
+          });
+        }, { threshold: 0.12, rootMargin: '0px 0px -40px 0px' });
+        reveals.forEach((el) => observer.observe(el));
+      } else {
+        reveals.forEach((el) => el.classList.add('is-visible'));
+      }
+
+      // 2. Hero Product Stage Tabs
+      const segBtns = document.querySelectorAll('.seg-btn');
+      const stagePanels = document.querySelectorAll('.stage-panel');
+      const appTabs = document.querySelectorAll('.app-tab[data-mirror]');
+
+      function switchStage(target) {
+        segBtns.forEach((b) => {
+          const active = b.dataset.stage === target;
+          b.classList.toggle('is-active', active);
+          b.setAttribute('aria-selected', active ? 'true' : 'false');
+        });
+        appTabs.forEach((t) => t.classList.toggle('is-active', t.dataset.mirror === target));
+        stagePanels.forEach((p) => p.classList.toggle('is-active', p.dataset.panel === target));
+      }
+
+      segBtns.forEach((btn) => btn.addEventListener('click', () => switchStage(btn.dataset.stage)));
+      appTabs.forEach((tab) => tab.addEventListener('click', () => switchStage(tab.dataset.mirror)));
+
+      // 3. Bento Keyboard Explorer
+      const kbdTiles = document.querySelectorAll('#kbd-explorer .kbd-tile');
+      kbdTiles.forEach((tile) => {
+        tile.addEventListener('click', () => {
+          kbdTiles.forEach((t) => t.classList.remove('is-selected'));
+          tile.classList.add('is-selected');
+        });
+      });
+
+      // 4. Interactive Notice Simulator
+      const NOTICES = {
+        stripe: {
+          company: 'Stripe',
+          role: 'Software Engineer · New Grad',
+          verdict: '94% FIT',
+          badgeClass: 'badge badge-ok',
+          score: 'Fri 23:59',
+          ctc: 'Tier 1',
+          cutoff: 'OA + 3 Tech',
+          reason: 'Prep focus: REST idempotency, debugging legacy code, and Go concurrency. Matching stack: Go, TypeScript, SQL.',
+          path: 'reports/014-stripe.md'
+        },
+        meesho: {
+          company: 'Meesho',
+          role: 'Backend Engineer · SDE-1',
+          verdict: '78% FIT',
+          badgeClass: 'badge badge-warn',
+          score: 'Mon 18:00',
+          ctc: '32 LPA',
+          cutoff: 'OA + 3 Rounds',
+          reason: 'Missing Kafka and Spring Boot from JD stack. 7-day prep plan prioritizes event streaming, caching, and LLD.',
+          path: 'reports/015-meesho.md'
+        },
+        atlassian: {
+          company: 'Atlassian',
+          role: 'SDE-1 Core · OA Scheduled',
+          verdict: 'OA OCT 18',
+          badgeClass: 'badge badge-info',
+          score: 'Oct 18 · 19:00',
+          ctc: '62 LPA',
+          cutoff: '90 min OA',
+          reason: 'Practice rate limiters, string parsing, and graph traversal. Stage moved automatically to OA Scheduled.',
+          path: 'reports/016-atlassian.md'
+        }
+      };
+
+      const presetBtns = document.querySelectorAll('.preset-btn');
+      const simCompany = document.getElementById('sim-company');
+      const simRole = document.getElementById('sim-role');
+      const simVerdict = document.getElementById('sim-verdict');
+      const simScore = document.getElementById('sim-score');
+      const simCtc = document.getElementById('sim-ctc');
+      const simCutoff = document.getElementById('sim-cutoff');
+      const simReason = document.getElementById('sim-reason');
+      const simPath = document.getElementById('sim-path');
+
+      presetBtns.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const data = NOTICES[btn.dataset.notice];
+          if (!data) return;
+          presetBtns.forEach((b) => b.classList.remove('is-active'));
+          btn.classList.add('is-active');
+          simCompany.textContent = data.company;
+          simRole.textContent = data.role;
+          simVerdict.textContent = data.verdict;
+          simVerdict.className = data.badgeClass;
+          simScore.textContent = data.score;
+          simCtc.textContent = data.ctc;
+          simCutoff.textContent = data.cutoff;
+          simReason.textContent = data.reason;
+          simPath.textContent = data.path;
+        });
+      });
+
+      // 5. Install Command Switcher + Copy
+      const INSTALL_CMDS = {
+        unix: 'curl -fsSL https://raw.githubusercontent.com/RAN-GAN/placementOps/master/scripts/install.sh | bash',
+        windows: 'irm https://raw.githubusercontent.com/RAN-GAN/placementOps/master/scripts/install.ps1 | iex',
+        source: 'git clone https://github.com/RAN-GAN/placementOps.git && cd placementOps && make build-cli && ./placement web --port 8080'
+      };
+
+      const osPills = document.querySelectorAll('.os-pill');
+      const cmdDisplay = document.getElementById('cmd-display');
+      const copyBtn = document.getElementById('copy-cmd-btn');
+      let currentOs = 'unix';
+
+      osPills.forEach((pill) => {
+        pill.addEventListener('click', () => {
+          currentOs = pill.dataset.os;
+          osPills.forEach((p) => {
+            const active = p === pill;
+            p.classList.toggle('is-active', active);
+            p.setAttribute('aria-selected', active ? 'true' : 'false');
+          });
+          cmdDisplay.textContent = INSTALL_CMDS[currentOs];
+          copyBtn.textContent = 'Copy command';
+          copyBtn.classList.remove('is-copied');
+        });
+      });
+
+      copyBtn.addEventListener('click', async () => {
+        const text = INSTALL_CMDS[currentOs];
+        try {
+          await navigator.clipboard.writeText(text);
+          copyBtn.textContent = 'Copied';
+          copyBtn.classList.add('is-copied');
+          setTimeout(() => {
+            copyBtn.textContent = 'Copy command';
+            copyBtn.classList.remove('is-copied');
+          }, 1800);
+        } catch {
+          const sel = window.getSelection();
+          const range = document.createRange();
+          range.selectNodeContents(cmdDisplay);
+          sel.removeAllRanges();
+          sel.addRange(range);
+        }
+      });
+    })();
+  </script>
+</body>
+</html>

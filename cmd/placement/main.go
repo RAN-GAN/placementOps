@@ -283,6 +283,7 @@ func main() {
 			fmt.Fprintf(os.Stderr, "Failed to bind web port: %v\n", err)
 			os.Exit(1)
 		}
+		config.SyncExistingShortcuts(cfg.URL)
 
 		srv := server.NewServer(repo, profilePath, cfg.Host, cfg.Port)
 		var updateReady atomic.Bool

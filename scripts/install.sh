@@ -130,15 +130,26 @@ install_placement_binary() {
     info "Verified SHA256 and installed: $BIN_PATH"
   fi
 
-  if [ "$OS" = "linux" ] && command -v setcap >/dev/null 2>&1; then
-    if [ "$(id -u)" -eq 0 ]; then
-      setcap 'cap_net_bind_service=+ep' "$BIN_PATH" >/dev/null 2>&1 || true
-    elif command -v sudo >/dev/null 2>&1; then
-      if sudo -n setcap 'cap_net_bind_service=+ep' "$BIN_PATH" >/dev/null 2>&1; then
-        info "Enabled port 80 capability on $BIN_PATH"
-      elif has_tty; then
-        info "Enabling port 80 capability so http://placement.localhost works without a port number (sudo)..."
-        sudo setcap 'cap_net_bind_service=+ep' "$BIN_PATH" || warn "Skipped port 80 capability; PlacementOps will use port 8080/1708."
+  if [ "$OS" = "linux" ]; then
+    local unpriv_start
+    unpriv_start="$(cat /proc/sys/net/ipv4/ip_unprivileged_port_start 2>/dev/null || echo 1024)"
+    if [ "$unpriv_start" -gt 80 ]; then
+      local port80_cmd='printf "net.ipv4.ip_unprivileged_port_start=80\n" > /etc/sysctl.d/99-placementops.conf && sysctl -p /etc/sysctl.d/99-placementops.conf >/dev/null'
+      if [ "$(id -u)" -eq 0 ]; then
+        sh -c "$port80_cmd" 2>/dev/null || setcap 'cap_net_bind_service=+ep' "$BIN_PATH" >/dev/null 2>&1 || true
+      elif command -v sudo >/dev/null 2>&1; then
+        if sudo -n sh -c "$port80_cmd" 2>/dev/null; then
+          info "Enabled port 80 for http://placement.localhost (persists across updates)"
+        elif has_tty; then
+          info "Enabling port 80 so http://placement.localhost works automatically (sudo)..."
+          if sudo sh -c "$port80_cmd" 2>/dev/null; then
+            info "Enabled port 80 for http://placement.localhost (persists across updates)"
+          elif command -v setcap >/dev/null 2>&1; then
+            sudo setcap 'cap_net_bind_service=+ep' "$BIN_PATH" || warn "Skipped port 80 setup; PlacementOps will use port 8080/1708."
+          else
+            warn "Skipped port 80 setup; PlacementOps will use port 8080/1708."
+          fi
+        fi
       fi
     fi
   fi

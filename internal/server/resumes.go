@@ -742,7 +742,7 @@ func (s *Server) handleResumeAssistant(w http.ResponseWriter, r *http.Request, i
 		s.mu.Unlock()
 	}()
 
-	sse.Send("status", map[string]string{"message": "Asking agy to review and update your Typst resume…"})
+	sse.Send("status", map[string]string{"message": "Asking Pops to review and update your Typst resume…"})
 
 	var promptBuf strings.Builder
 	fmt.Fprintf(&promptBuf, "User request: %s\n\n", req.Prompt)
@@ -804,7 +804,7 @@ func (s *Server) handleResumeAssistant(w http.ResponseWriter, r *http.Request, i
 		}
 	} else if status == "ok" {
 		status = "error"
-		errMessage = "agy returned an empty response"
+		errMessage = "Pops returned an empty response"
 		sse.Send("error", map[string]string{"message": errMessage})
 	}
 
@@ -883,7 +883,7 @@ func (s *Server) handleImportResumeFromProfile(w http.ResponseWriter, r *http.Re
 		s.mu.Unlock()
 	}()
 
-	sse.Send("status", map[string]string{"message": "Launching agy to import your resume into ats-classic Typst…"})
+	sse.Send("status", map[string]string{"message": "Launching Pops to import your resume into ats-classic Typst…"})
 
 	var promptBuf strings.Builder
 	promptBuf.WriteString("Convert the candidate's resume into a clean 1-page ats-classic Typst Master Resume.\n\n")
@@ -913,7 +913,7 @@ func (s *Server) handleImportResumeFromProfile(w http.ResponseWriter, r *http.Re
 		sourceContent, summary, _ := parseResumeSourceOutput(finalText)
 		if strings.TrimSpace(sourceContent) == "" {
 			status = "error"
-			errMessage = "could not extract a valid Typst source block from agy output"
+			errMessage = "could not extract a valid Typst source block from Pops output"
 			sse.Send("error", map[string]string{"message": errMessage})
 		} else {
 			isMaster := true
@@ -971,7 +971,7 @@ func (s *Server) handleImportResumeFromProfile(w http.ResponseWriter, r *http.Re
 		}
 	} else if status == "ok" {
 		status = "error"
-		errMessage = "agy returned an empty response while importing the resume"
+		errMessage = "Pops returned an empty response while importing the resume"
 		sse.Send("error", map[string]string{"message": errMessage})
 	}
 
@@ -1083,7 +1083,7 @@ func (s *Server) handleTailorPlacementResume(w http.ResponseWriter, r *http.Requ
 		sourceContent, summary, selectedProjects := parseResumeSourceOutput(finalText)
 		if strings.TrimSpace(sourceContent) == "" {
 			status = "error"
-			errMessage = "could not extract a valid tailored Typst source block from agy output"
+			errMessage = "could not extract a valid tailored Typst source block from Pops output"
 			sse.Send("error", map[string]string{"message": errMessage})
 		} else {
 			notes := summary
@@ -1142,7 +1142,7 @@ func (s *Server) handleTailorPlacementResume(w http.ResponseWriter, r *http.Requ
 		}
 	} else if status == "ok" {
 		status = "error"
-		errMessage = "agy returned an empty response while tailoring the resume"
+		errMessage = "Pops returned an empty response while tailoring the resume"
 		sse.Send("error", map[string]string{"message": errMessage})
 	}
 
@@ -1254,7 +1254,7 @@ func (s *Server) runResumeAgyTurn(
 	if runErr != nil {
 		status = "error"
 		if errors.Is(runErr, context.DeadlineExceeded) {
-			errMessage = "agy timed out waiting for a response — try again or use a shorter prompt"
+			errMessage = "Pops timed out waiting for a response — try again or use a shorter prompt"
 		} else if errMessage == "" {
 			errMessage = runErr.Error()
 		}

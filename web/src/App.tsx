@@ -272,7 +272,7 @@ function AppInner() {
       { id: 'a-add', label: 'Add a drive', run: () => route.openAdd() },
       { id: 'a-onboarding', label: 'Run onboarding / Import resume', run: () => route.navigate('onboarding') },
       { id: 'a-profile', label: 'Edit profile', run: () => (profile ? setProfileOpen(true) : route.navigate('onboarding')) },
-      { id: 'a-agy', label: 'Ask agy', run: () => setAssistantOpen(true) },
+      { id: 'a-agy', label: 'Ask Pops', run: () => setAssistantOpen(true) },
     ];
     const drives = placements.map((p) => ({ id: `d-${p.id}`, label: `${p.company_name} — ${p.role}`, run: () => route.openDrive(p.id) }));
     const all = [...actions, ...drives];
@@ -401,10 +401,10 @@ function AppInner() {
             <Command className="w-3.5 h-3.5" />
           </button>
 
-          <button onClick={() => setAssistantOpen(true)} title="Ask agy" aria-label="Ask agy"
+          <button onClick={() => setAssistantOpen(true)} title="Ask Pops" aria-label="Ask Pops"
             className="flex h-8 items-center gap-1.5 rounded-control border border-hair px-2.5 text-[12px] text-ink-2 hover:border-hair-strong hover:bg-card-hover hover:text-white shrink-0">
             <Sparkles className="w-3.5 h-3.5" />
-            <span className="hidden md:inline">Ask agy</span>
+            <span className="hidden md:inline">Ask Pops</span>
           </button>
 
           <button onClick={route.openAdd} aria-label="Add drive"
@@ -501,7 +501,7 @@ function AppInner() {
 
       <AgentDrawer open={assistantOpen} request={agentRequest}
         onClose={() => setAssistantOpen(false)}
-        onPipelineRefresh={() => { fetchData(true); push('Tracker updated by agy.', 'success'); }} />
+        onPipelineRefresh={() => { fetchData(true); push('Tracker updated by Pops.', 'success'); }} />
 
       {profileOpen && profile && (
         <ProfileEditor

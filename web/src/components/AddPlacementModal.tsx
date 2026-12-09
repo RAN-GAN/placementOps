@@ -268,7 +268,7 @@ export const AddPlacementModal: React.FC<Props> = ({ onClose, onAdd, onRunAgent,
         <div className="h-14 flex-none flex items-center gap-3 px-4 border-b border-hair">
           <div className="min-w-0 flex-1">
             <h3 className="text-[14px] font-semibold text-ink">Add campus recruitment drive</h3>
-            <p className="text-[11px] text-ink-4 mt-0.5">Let agy ingest a notice, or enter the drive yourself.</p>
+            <p className="text-[11px] text-ink-4 mt-0.5">Let Pops ingest a notice, or enter the drive yourself.</p>
           </div>
           <button onClick={onClose} aria-label="Close" className="grid place-items-center h-8 w-8 rounded-control text-ink-2 hover:text-white hover:bg-[#1a1a1d]"><X className="w-4 h-4" /></button>
         </div>
@@ -298,9 +298,9 @@ export const AddPlacementModal: React.FC<Props> = ({ onClose, onAdd, onRunAgent,
               </div>
               <AttachmentPills files={attachments} uploading={isUploading} onRemove={(path) => setAttachments((prev) => prev.filter((f) => f.path !== path))} />
               <div>
-                <label htmlFor="agent-notice" className={LABEL}>Message to agy</label>
+                <label htmlFor="agent-notice" className={LABEL}>Message to Pops</label>
                 <textarea id="agent-notice" rows={6} value={agentPrompt} onChange={(e) => setAgentPrompt(e.target.value)}
-                  placeholder="Paste a WhatsApp, Telegram, or email notice here. Or describe what you want agy to do with the attached documents…"
+                  placeholder="Paste a WhatsApp, Telegram, or email notice here. Or describe what you want Pops to do with the attached documents…"
                   className="w-full resize-none rounded-control border border-hair bg-[#08080a] p-3 font-mono text-[12px] leading-relaxed text-ink outline-none placeholder:text-ink-4 transition-colors focus:border-hair-strong focus:bg-[#0b0b0d]" />
               </div>
               <div className="flex flex-wrap gap-1.5">
@@ -309,13 +309,13 @@ export const AddPlacementModal: React.FC<Props> = ({ onClose, onAdd, onRunAgent,
                 ))}
               </div>
               <div className="rounded-card border border-hair bg-[#070709] px-3 py-2.5 text-[11px] leading-relaxed text-ink-3">
-                <span className="text-ink-2">How it works:</span> agy reads <code className="font-mono text-ink-2">profile.json</code>, evaluates eligibility and fit, and saves or updates the drive in your tracker automatically.
+                <span className="text-ink-2">How it works:</span> Pops reads <code className="font-mono text-ink-2">profile.json</code>, evaluates eligibility and fit, and saves or updates the drive in your tracker automatically.
               </div>
             </div>
             <div className="flex-none flex items-center justify-end gap-2 border-t border-hair bg-panel px-4 py-3">
               <button type="button" onClick={onClose} className="h-9 rounded-control border border-hair px-3 text-[12px] text-ink-2 hover:border-hair-strong hover:text-white">Cancel</button>
               <button type="submit" disabled={agentDisabled} className="inline-flex h-9 items-center gap-1.5 rounded-control border border-white/25 bg-[#ededed] px-3 text-[12px] font-semibold text-black hover:bg-white disabled:cursor-not-allowed disabled:opacity-40">
-                <Sparkles className="h-3.5 w-3.5" />{isUploading ? 'Uploading…' : 'Evaluate with agy'}
+                <Sparkles className="h-3.5 w-3.5" />{isUploading ? 'Uploading…' : 'Evaluate with Pops'}
               </button>
             </div>
           </form>

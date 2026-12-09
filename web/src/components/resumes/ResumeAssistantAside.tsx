@@ -75,7 +75,7 @@ export const ResumeAssistantAside: React.FC<Props> = ({
 
     if (!customPrompt) setPrompt('');
     setStreamError('');
-    setStatusText('Connecting to agy…');
+    setStatusText('Connecting to Pops…');
     setStreaming(true);
 
     const optimisticUser: ResumeAssistantMessage = {
@@ -118,7 +118,7 @@ export const ResumeAssistantAside: React.FC<Props> = ({
       );
     } catch (err: any) {
       if (err?.name !== 'AbortError') {
-        setStreamError(err?.message || 'Failed to reach agy assistant.');
+        setStreamError(err?.message || 'Failed to reach Pops assistant.');
       }
     } finally {
       abortRef.current = null;
@@ -220,7 +220,7 @@ export const ResumeAssistantAside: React.FC<Props> = ({
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
         {messages.length === 0 && !streaming && (
           <div className="rounded-card border border-hair bg-card p-3 text-[12px] leading-relaxed text-ink-3">
-            Ask <span className="font-mono text-ink-2">agy</span> to tighten spacing to 1 page,
+            Ask <span className="font-medium text-ink-2">Pops</span> to tighten spacing to 1 page,
             reorder projects, or rewrite bullets using your real projects from{' '}
             <span className="font-mono text-ink-2">profile.json</span> and{' '}
             <span className="font-mono text-ink-2">cv.md</span>. Proposals stay staged until you
@@ -320,7 +320,7 @@ export const ResumeAssistantAside: React.FC<Props> = ({
                 void handleSend();
               }
             }}
-            placeholder="Ask agy to edit this resume…"
+            placeholder="Ask Pops to edit this resume…"
             className="min-h-[54px] flex-1 resize-none rounded-control border border-hair bg-card px-2.5 py-1.5 text-[12px] text-ink placeholder:text-ink-4 outline-none focus:border-hair-strong"
           />
           {streaming ? (

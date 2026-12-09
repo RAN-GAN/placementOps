@@ -142,7 +142,7 @@ export const ProfileEditor: React.FC<Props> = ({ profile, onClose, onSave, onOpe
 
   return (
     <div className="fixed inset-0 z-modal bg-black/75 anim-fade flex items-center justify-center p-4" onClick={(e) => { if (e.target === e.currentTarget) requestClose(); }}>
-      <div role="dialog" aria-modal="true" aria-label="Edit candidate profile" className="w-full max-w-[760px] max-h-[92vh] flex flex-col rounded-sheet border border-hair-strong bg-panel overflow-hidden shadow-2xl">
+      <div role="dialog" aria-modal="true" aria-label="Edit candidate profile" className="w-full max-w-[760px] h-[min(700px,90vh)] flex flex-col rounded-sheet border border-hair-strong bg-panel overflow-hidden shadow-2xl">
         <div className="h-14 flex-none flex items-center gap-3 px-4 border-b border-hair">
           <div className="grid h-8 w-8 place-items-center rounded-control border border-hair text-ink-3">
             <Pencil className="h-3.5 w-3.5" />
@@ -189,7 +189,7 @@ export const ProfileEditor: React.FC<Props> = ({ profile, onClose, onSave, onOpe
           </div>
         )}
 
-        <div className="flex-1 min-h-0 overflow-y-auto p-4">
+        <div className="flex-1 min-h-0 overflow-y-auto [scrollbar-gutter:stable] p-4">
           {tab === 'basics' && (
             <div className="space-y-4">
               <div className="space-y-3">
@@ -383,8 +383,8 @@ export const ProfileEditor: React.FC<Props> = ({ profile, onClose, onSave, onOpe
           )}
 
           {tab === 'json' && (
-            <div className="space-y-2">
-              <div className="flex items-center justify-between gap-3">
+            <div className="h-full flex flex-col gap-2">
+              <div className="flex flex-none items-center justify-between gap-3">
                 <div className={PROFILE_SECTION_CLASS}>Raw profile.json</div>
                 <button
                   type="button"
@@ -405,9 +405,9 @@ export const ProfileEditor: React.FC<Props> = ({ profile, onClose, onSave, onOpe
                 value={rawText}
                 onChange={(e) => { setRawText(e.target.value); setRawError(''); }}
                 spellCheck={false}
-                className="h-[46vh] w-full resize-none rounded-control border border-hair bg-[#08080a] p-3 font-mono text-[11px] leading-relaxed text-ink outline-none transition-colors focus:border-hair-strong"
+                className="flex-1 min-h-[240px] w-full resize-none rounded-control border border-hair bg-[#08080a] p-3 font-mono text-[11px] leading-relaxed text-ink outline-none transition-colors focus:border-hair-strong"
               />
-              <p className="text-[11px] text-ink-4">Edits apply when you switch tabs or save. Invalid JSON is rejected.</p>
+              <p className="flex-none text-[11px] text-ink-4">Edits apply when you switch tabs or save. Invalid JSON is rejected.</p>
             </div>
           )}
         </div>

@@ -251,7 +251,7 @@ export const PlacementDetail: React.FC<Props> = ({ placement, onClose, onStatusC
     if (tailoring) return;
     setTailoring(true);
     setTailorError('');
-    setTailorStatus('Tailoring resume with agy…');
+    setTailorStatus('Tailoring resume with Pops…');
     setActiveTab('overview');
 
     const ac = new AbortController();
@@ -270,7 +270,7 @@ export const PlacementDetail: React.FC<Props> = ({ placement, onClose, onStatusC
             if (event === 'status' && data?.message) {
               setTailorStatus(String(data.message));
             } else if (event === 'tool' && data?.name) {
-              setTailorStatus(`agy running ${String(data.name)}…`);
+              setTailorStatus(`Pops running ${String(data.name)}…`);
             } else if (event === 'text') {
               setTailorStatus('Composing tailored Typst resume…');
             } else if (event === 'tailored_resume' && data?.resume) {
@@ -447,7 +447,7 @@ export const PlacementDetail: React.FC<Props> = ({ placement, onClose, onStatusC
             </button>
             <button type="button" onClick={() => onAskAgy(placement, placement.needs_reverify ? 'reverify' : 'assist')}
               className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-control border border-hair text-[12px] text-ink-2 hover:border-hair-strong hover:text-white transition-colors">
-              <Sparkles className="w-3 h-3" />Ask agy
+              <Sparkles className="w-3 h-3" />Ask Pops
             </button>
             <button type="button" onClick={() => { setEditing(false); setActiveTab('report'); }}
               className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-control border text-[12px] transition-colors ${activeTab === 'report' && !editing ? 'border-hair-strong bg-[#141416] text-white' : 'border-hair text-ink-2 hover:border-hair-strong hover:text-white'}`}>
@@ -576,7 +576,7 @@ export const PlacementDetail: React.FC<Props> = ({ placement, onClose, onStatusC
                   <div className="flex items-center gap-1.5">
                     <button type="button" onClick={() => onAskAgy(placement, 'reverify')}
                       className="inline-flex items-center gap-1 h-7 px-2.5 rounded-control border border-[#4a3512] bg-[#1f190b] text-[11px] font-medium text-[#fcd34d] hover:text-white">
-                      <Sparkles className="w-3 h-3" />Re-verify with agy
+                      <Sparkles className="w-3 h-3" />Re-verify with Pops
                     </button>
                     <button type="button" onClick={() => void onUpdateDetails(placement.id, { company_name: placement.company_name, role: placement.role, needs_reverify: false })}
                       className="h-7 px-2 rounded-control text-[11px] text-ink-3 hover:text-white">

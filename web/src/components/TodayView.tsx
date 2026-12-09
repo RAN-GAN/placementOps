@@ -135,7 +135,7 @@ export const TodayView: React.FC<Props> = ({ placements, profile, onOpen, onAdd,
                 </div>
                 <h3 className="text-[16px] font-semibold text-ink tracking-[-0.01em]">No drives yet</h3>
                 <p className="mt-1 text-[12px] text-ink-3 max-w-[340px] mx-auto leading-relaxed">
-                  Paste a placement notice and agy will evaluate your eligibility, extract details, and save it to your tracker automatically.
+                  Paste a placement notice and Pops will evaluate your eligibility, extract details, and save it to your tracker automatically.
                 </p>
                 <div className="mt-4 flex items-center justify-center gap-2">
                   <button onClick={onAskAgy} className="h-8 px-3 rounded-control border border-white/20 bg-[#ededed] text-black text-[12px] font-semibold inline-flex items-center gap-1.5 hover:bg-white">
@@ -239,7 +239,7 @@ export const TodayView: React.FC<Props> = ({ placements, profile, onOpen, onAdd,
 
             <section className="rounded-lg border border-hair bg-panel p-3 flex gap-2">
               <button onClick={onAskAgy} className="flex-1 h-9 rounded-control border border-hair text-[12px] text-ink-2 hover:border-hair-strong hover:text-white inline-flex items-center justify-center gap-1.5">
-                <Sparkles className="w-3.5 h-3.5" /> Ask agy
+                <Sparkles className="w-3.5 h-3.5" /> Ask Pops
               </button>
               <button onClick={onAdd} className="flex-1 h-9 rounded-control border border-white/20 bg-[#ededed] text-black text-[12px] font-semibold hover:bg-white inline-flex items-center justify-center gap-1.5">
                 <Plus className="w-3.5 h-3.5" /> Add drive

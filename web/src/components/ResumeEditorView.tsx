@@ -329,7 +329,7 @@ export const ResumeEditorView: React.FC<Props> = ({
             if (event === 'status' && data?.message) {
               setImportStatus(String(data.message));
             } else if (event === 'tool' && data?.name) {
-              setImportStatus(`agy running ${String(data.name)}…`);
+              setImportStatus(`Pops running ${String(data.name)}…`);
             } else if (event === 'imported_resume' && data?.resume) {
               applyBundle({
                 resume: data.resume,
@@ -489,7 +489,7 @@ export const ResumeEditorView: React.FC<Props> = ({
                 className="sm:col-span-2 flex items-center justify-between rounded-card border border-white/20 bg-[#ededed] px-4 py-3 text-left text-black transition-colors hover:bg-white disabled:opacity-50"
               >
                 <div>
-                  <div className="text-[13px] font-semibold">Import from Uploaded Resume PDF (agy)</div>
+                  <div className="text-[13px] font-semibold">Import from Uploaded Resume PDF (Pops)</div>
                   <div className="mt-0.5 text-[11px] text-black/70">
                     Converts {onboardingStatus?.resume?.name || 'your uploaded PDF'} into ats-classic Typst while preserving links & metrics.
                   </div>
@@ -639,7 +639,7 @@ export const ResumeEditorView: React.FC<Props> = ({
                     <Sparkles className="h-3.5 w-3.5" />Import uploaded PDF
                   </div>
                   <div className="mt-0.5 truncate text-[11px] text-ink-3">
-                    {onboardingStatus.resume.name || 'Via agy'}
+                    {onboardingStatus.resume.name || 'Via Pops'}
                   </div>
                 </button>
               )}
@@ -675,7 +675,7 @@ export const ResumeEditorView: React.FC<Props> = ({
 
             <div className="border-t border-hair pt-3">
               <label className="mb-1 block text-[11px] font-medium text-ink-2">
-                Or paste LaTeX (.tex) / Markdown to convert via agy
+                Or paste LaTeX (.tex) / Markdown to convert via Pops
               </label>
               <textarea
                 rows={4}

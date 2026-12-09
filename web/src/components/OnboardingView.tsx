@@ -346,7 +346,7 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
     setSaveStep('done');
     setAgyStep('active');
     setParseStep('pending');
-    setLiveHint('Checking if Antigravity (agy) is ready…');
+    setLiveHint('Checking if Pops (agy CLI) is ready…');
     setAnalyzeError('');
 
     let agentCheck: AgentStatus;
@@ -354,7 +354,7 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
       agentCheck = await fetchAgentStatus();
       setAgyStatus(agentCheck);
     } catch {
-      agentCheck = { available: false, error: 'Could not verify agy on this device.' };
+      agentCheck = { available: false, error: 'Could not verify Pops on this device.' };
       setAgyStatus(agentCheck);
     }
 
@@ -771,7 +771,7 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
 
               <h1 className="text-[26px] font-semibold tracking-[-0.025em] text-ink">
                 {agyStep === 'blocked'
-                  ? 'Install agy to auto-fill from your resume'
+                  ? 'Set up Pops (agy CLI) to auto-fill from your resume'
                   : parseStep === 'error' || saveStep === 'error'
                     ? 'Could not finish automatic setup'
                     : parseStep === 'done'
@@ -781,7 +781,7 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
 
               <p className="text-[14px] leading-relaxed text-ink-3">
                 {agyStep === 'blocked'
-                  ? 'Your resume is safely saved. To extract your details automatically, install the agy CLI and check again — or continue manually.'
+                  ? 'Your resume is safely saved. To extract your details automatically, install the agy CLI so Pops can run and check again — or continue manually.'
                   : liveHint || 'Preparing your details for review…'}
               </p>
             </div>
@@ -800,7 +800,7 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
               <div className="flex items-center gap-3.5 px-5 py-4">
                 <StepIcon state={agyStep} />
                 <div className="min-w-0 flex-1">
-                  <div className="text-[14px] font-medium text-ink">Check Antigravity (agy)</div>
+                  <div className="text-[14px] font-medium text-ink">Check Pops (agy CLI)</div>
                   <div className="text-[12px] text-ink-4 truncate mt-0.5">
                     {agyStep === 'done' && agyStatus?.path
                       ? `Ready (${agyStatus.path})`
@@ -822,7 +822,7 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
                         ? liveHint || 'Reading resume…'
                         : parseStep === 'error'
                           ? 'Extraction stopped'
-                          : 'Waiting for agy'}
+                          : 'Waiting for Pops'}
                   </div>
                 </div>
               </div>
@@ -831,7 +831,7 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
             {agyStep === 'blocked' && (
               <div className="rounded-2xl border border-[#4a3512] bg-[#140e05] p-5 space-y-4 anim-apple-enter">
                 <div className="space-y-1.5">
-                  <div className="text-[14px] font-medium text-ink">How to set up agy</div>
+                  <div className="text-[14px] font-medium text-ink">How to set up Pops</div>
                   <p className="text-[13px] leading-relaxed text-ink-3">
                     Install the Antigravity CLI (<code className="font-mono text-ink-2">agy</code>) so it is available in your terminal <code className="font-mono text-ink-2">PATH</code> or <code className="font-mono text-ink-2">~/.local/bin/agy</code>, then verify it:
                   </p>

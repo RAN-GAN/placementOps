@@ -391,7 +391,7 @@ func (s *Server) handleOnboardingParseResume(w http.ResponseWriter, r *http.Requ
 		s.mu.Unlock()
 	}()
 
-	sse.Send("status", map[string]string{"message": "Launching agy to inspect your resume…"})
+	sse.Send("status", map[string]string{"message": "Launching Pops to inspect your resume…"})
 
 	stepTexts := map[int]string{}
 	lastError := ""
@@ -481,7 +481,7 @@ func (s *Server) handleOnboardingParseResume(w http.ResponseWriter, r *http.Requ
 		}
 	} else if status == "ok" {
 		status = "error"
-		errMessage = "agy returned an empty response while parsing the resume"
+		errMessage = "Pops returned an empty response while parsing the resume"
 		sse.Send("error", map[string]string{"message": errMessage})
 	}
 
@@ -502,7 +502,7 @@ func extractParsedProfilePayload(text string) (map[string]any, []string, []strin
 		return hasEdu || hasSkills
 	})
 	if raw == "" {
-		return nil, nil, nil, fmt.Errorf("could not extract a valid profile JSON block from agy output")
+		return nil, nil, nil, fmt.Errorf("could not extract a valid profile JSON block from Pops output")
 	}
 
 	var envelope map[string]any

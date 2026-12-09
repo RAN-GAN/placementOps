@@ -605,7 +605,7 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, request, onClose
       <aside
         role="dialog"
         aria-modal="true"
-        aria-label="agy assistant"
+        aria-label="Pops assistant"
         className="relative flex h-full w-full max-w-[520px] flex-col border-l border-hair-strong bg-panel shadow-[-24px_0_60px_rgba(0,0,0,0.55)] anim-drawer"
       >
         <header className="flex h-[52px] flex-none items-center gap-2.5 border-b border-hair px-3">
@@ -614,10 +614,10 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, request, onClose
           </div>
           <div className="min-w-0">
             <div className="flex items-center gap-1.5">
-              <span className="text-[12.5px] font-semibold tracking-[-0.015em] text-ink">agy assistant</span>
+              <span className="text-[12.5px] font-semibold tracking-[-0.015em] text-ink">Pops</span>
               <span
                 className={`h-1.5 w-1.5 rounded-full ${unavailable ? 'bg-bad' : 'bg-ok'}`}
-                title={unavailable ? 'agy unavailable' : 'agy ready'}
+                title={unavailable ? 'Pops unavailable' : 'Pops ready'}
               />
             </div>
             <div className="truncate font-mono text-[11px] text-ink-4">
@@ -729,7 +729,7 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, request, onClose
         {unavailable && (
           <div className="flex flex-none items-start gap-2 border-b border-[#3b1d1d] bg-[#170d0d] px-3 py-2 text-[11px] text-[#f87171]">
             <AlertCircle className="mt-px h-3.5 w-3.5 shrink-0" />
-            <span>{status?.error || 'agy CLI was not found on this machine.'}</span>
+            <span>{status?.error || 'Pops (agy CLI) was not found on this machine.'}</span>
           </div>
         )}
 
@@ -757,7 +757,7 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, request, onClose
               </div>
               <h3 className="text-[13px] font-semibold text-ink">Placement copilot</h3>
               <p className="mt-1 max-w-[300px] text-[11px] leading-relaxed text-ink-3">
-                Paste a notice, drop a document, or ask about your pipeline. agy reads your profile,
+                Paste a notice, drop a document, or ask about your pipeline. Pops reads your profile,
                 evaluates eligibility, and updates your tracker automatically.
               </p>
               <div className="mt-4 flex flex-wrap justify-center gap-1.5">
@@ -815,7 +815,7 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, request, onClose
                   <div key={item.key} className="max-w-full">
                     <div className="mb-1 flex items-center gap-1.5">
                       <Bot className="h-3 w-3 text-ink-3" />
-                      <span className="text-[11px] uppercase tracking-[0.08em] text-ink-4">agy</span>
+                      <span className="text-[11px] uppercase tracking-[0.08em] text-ink-4">Pops</span>
                       {item.streaming && <Loader2 className="h-2.5 w-2.5 animate-spin text-ink-4" />}
                     </div>
                     {((item.streaming && item.activity) || (!item.streaming && item.tools && item.tools.length > 0)) && (
@@ -869,7 +869,7 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, request, onClose
                 }
               }}
               rows={2}
-              placeholder="Ask agy about a drive, paste a notice, or attach a document…"
+              placeholder="Ask Pops about a drive, paste a notice, or attach a document…"
               className="max-h-36 min-h-[52px] w-full resize-none bg-transparent px-2.5 py-2 text-[11.5px] leading-relaxed text-ink outline-none placeholder:text-ink-4"
             />
             <div className="flex items-center gap-1 border-t border-hair px-1.5 py-1.5">

@@ -361,7 +361,7 @@ func (s *Server) handleAgentStream(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if errMessage == "" && status == "error" {
-		errMessage = "agy run failed"
+		errMessage = "Pops run failed"
 	}
 
 	if finalText != "" {

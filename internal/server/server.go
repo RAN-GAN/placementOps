@@ -11,10 +11,12 @@ import (
 	"io/fs"
 	"mime"
 	"mime/multipart"
+	"net"
 	"net/http"
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -41,6 +43,46 @@ type Server struct {
 	resumeConvIDs map[int64]string
 }
 
+func buildAgentExtraEnv(rootDir string, port int) []string {
+	apiURL := fmt.Sprintf("http://127.0.0.1:%d", port)
+	env := []string{
+		"PLACEMENT_DATA_DIR=" + rootDir,
+		"PLACEMENT_API_URL=" + apiURL,
+	}
+
+	var extraDirs []string
+	if exe, err := os.Executable(); err == nil && exe != "" {
+		extraDirs = append(extraDirs, filepath.Dir(exe))
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		extraDirs = append(extraDirs,
+			filepath.Join(home, ".local", "bin"),
+			filepath.Join(home, "bin"),
+		)
+	}
+	if runtime.GOOS == "darwin" {
+		extraDirs = append(extraDirs, "/opt/homebrew/bin", "/usr/local/bin")
+	} else if runtime.GOOS == "windows" {
+		if localAppData := strings.TrimSpace(os.Getenv("LOCALAPPDATA")); localAppData != "" {
+			extraDirs = append(extraDirs,
+				filepath.Join(localAppData, "PlacementOps"),
+				filepath.Join(localAppData, "agy", "bin"),
+			)
+		}
+	}
+
+	existingPath := os.Getenv("PATH")
+	parts := make([]string, 0, len(extraDirs)+1)
+	parts = append(parts, extraDirs...)
+	if existingPath != "" {
+		parts = append(parts, existingPath)
+	}
+	if len(parts) > 0 {
+		env = append(env, "PATH="+strings.Join(parts, string(os.PathListSeparator)))
+	}
+	return env
+}
+
 func NewServer(repo *db.Repository, profilePath string, host string, port int) *Server {
 	if host == "" {
 		host = "127.0.0.1"
@@ -54,6 +96,7 @@ func NewServer(repo *db.Repository, profilePath string, host string, port int) *
 		UploadsDir: filepath.Join(rootDir, "data", "uploads"),
 		MaxWorkers: 3,
 		IdleTTL:    10 * time.Minute,
+		ExtraEnv:   buildAgentExtraEnv(rootDir, port),
 	})
 	return &Server{
 		repo:        repo,
@@ -146,8 +189,22 @@ func (s *Server) Handler() http.Handler {
 }
 
 func (s *Server) Start() error {
-	addr := fmt.Sprintf("%s:%d", s.host, s.port)
+	addr := net.JoinHostPort(s.host, strconv.Itoa(s.port))
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return err
+	}
+	return s.StartListener(ln)
+}
+
+func (s *Server) StartListener(ln net.Listener) error {
+	addr := ln.Addr().String()
 	fmt.Printf("\n🚀 Web Dashboard running at http://%s\n", addr)
+	if s.port == 80 {
+		fmt.Printf("   URL: http://placement.localhost\n")
+	} else {
+		fmt.Printf("   URL: http://placement.localhost:%d\n", s.port)
+	}
 	fmt.Printf("   Press Ctrl+C to stop the server\n\n")
 
 	httpSrv := &http.Server{
@@ -159,7 +216,7 @@ func (s *Server) Start() error {
 	s.httpServer = httpSrv
 	s.mu.Unlock()
 
-	err := httpSrv.ListenAndServe()
+	err := httpSrv.Serve(ln)
 	if err == http.ErrServerClosed {
 		return nil
 	}
@@ -884,17 +941,8 @@ func (s *Server) handleAgentCancel(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 	if cancel != nil {
 		cancel()
-		if strings.TrimSpace(os.Getenv("AGY_BRIDGE_URL")) != "" {
-			_ = agent.CancelViaBridge(r.Context(), id, id)
-		}
 		writeJSON(w, http.StatusOK, map[string]string{"status":"cancelling"})
 		return
-	}
-	if strings.TrimSpace(os.Getenv("AGY_BRIDGE_URL")) != "" {
-		if err := agent.CancelViaBridge(r.Context(), id, id); err == nil {
-			writeJSON(w, http.StatusOK, map[string]string{"status":"cancelling"})
-			return
-		}
 	}
 	http.Error(w, "no active run for conversation", http.StatusNotFound)
 }

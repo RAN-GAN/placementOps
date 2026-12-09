@@ -17,7 +17,9 @@ import (
 	"time"
 
 	"placement-tracker/internal/agent"
+	"placement-tracker/internal/config"
 	"placement-tracker/internal/db"
+	"placement-tracker/internal/defaults"
 	"placement-tracker/internal/models"
 	"placement-tracker/internal/server"
 	"placement-tracker/internal/updater"
@@ -27,15 +29,19 @@ func defaultDataDir() string {
 	if v := strings.TrimSpace(os.Getenv("PLACEMENT_DATA_DIR")); v != "" {
 		return expandHome(v)
 	}
-	if xdg := strings.TrimSpace(os.Getenv("XDG_DATA_HOME")); xdg != "" {
-		// not the default, but respect if user explicitly wants? keep simple: only use when no project found
-		_ = xdg
-	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return ".placement-tracker"
+		return "placementOps"
 	}
-	return filepath.Join(home, ".placement-tracker")
+	primary := filepath.Join(home, "placementOps")
+	if _, err := os.Stat(primary); err == nil {
+		return primary
+	}
+	legacy := filepath.Join(home, ".placement-tracker")
+	if _, err := os.Stat(filepath.Join(legacy, "placements.db")); err == nil {
+		return legacy
+	}
+	return primary
 }
 
 func expandHome(p string) string {
@@ -96,7 +102,10 @@ func ensureDataLayout(root string) error {
 			return err
 		}
 	}
-	// bootstrap canonical files if missing
+	if err := defaults.Seed(root); err != nil {
+		return err
+	}
+	// bootstrap canonical files if missing (fallback if Seed skipped inside source checkout)
 	appPath := filepath.Join(root, "data", "applications.md")
 	if _, err := os.Stat(appPath); os.IsNotExist(err) {
 		_ = os.WriteFile(appPath, []byte("# Campus Placement Applications Tracker\n\n> Canonical human-readable table of all evaluated campus recruitment drives.\n> Total Drives: **0** | Last Updated: `-`\n\n| # | Company | Role | Tier | CTC | Verdict | Match | Status | Deadline | Apply Link | Report |\n| :---: | :--- | :--- | :---: | :--- | :---: | :---: | :---: | :--- | :---: | :---: |\n"), 0644)
@@ -116,7 +125,7 @@ Usage:
 
 Commands:
   web                  Launch embedded React web dashboard server
-  bridge               Launch host-side agy CLI HTTP bridge server
+  url                  Print saved placement.localhost URL from config.json
   record               Record or update a placement notice (JSON from flag, file, or stdin)
   update               Update an existing placement by ID (JSON from flag, file, or stdin)
   list                 Print placement drives table in terminal
@@ -125,7 +134,7 @@ Commands:
   get                  View full details of a placement (e.g., get 1)
   sync                 Re-sync applications.md and reports from SQLite database
   profile              Display candidate profile summary
-  doctor               Check local setup (profile, db, data files, agy, bridge)
+  doctor               Check local setup (profile, db, data files, agy)
   export               Export data bundle (profile+db+data+reports+uploads) as zip
   import               Import data bundle zip into data dir
   self-update          Check for and install the latest release from GitHub
@@ -133,15 +142,8 @@ Commands:
   help                 Show help information
 
 Flags for 'web':
-  --port <port>        Port to serve on (env: PLACEMENT_PORT, default: 8080)
+  --port <port>        Port to serve on (env: PLACEMENT_PORT, 0 = auto: config, 80, 8080, 1708)
   --host <host>        Host to bind on (env: PLACEMENT_HOST, default: 127.0.0.1)
-
-Flags for 'bridge':
-  --host <host>        Host to bind on (env: AGY_BRIDGE_HOST, default: 0.0.0.0)
-  --port <port>        Port to serve on (env: AGY_BRIDGE_PORT, default: 8091)
-  --data-dir <dir>     Workspace directory for agy (default: resolved data dir)
-  --api-url <url>      PlacementOps API URL injected into agy as PLACEMENT_API_URL
-  --token <token>      Bearer auth token (env: AGY_BRIDGE_TOKEN)
 
 Flags for 'record' / 'update':
   --id <id>            Placement ID (for 'update', or passed as first positional arg)
@@ -154,15 +156,13 @@ Flags for 'list':
   --search <query>     Search by company, role, or skill
 
 Environment:
-  PLACEMENT_DATA_DIR   Override data directory (default: project root or ~/.placement-tracker)
+  PLACEMENT_DATA_DIR   Override data directory (default: project root or ~/placementOps)
   PLACEMENT_HOST       Default host for 'web'
   PLACEMENT_PORT       Default port for 'web'
   PLACEMENT_API_URL        Route CLI mutations/queries through running PlacementOps HTTP API
-  PLACEMENT_NO_AUTO_UPDATE Set to 1/true to disable background auto-updates in web/bridge
+  PLACEMENT_NO_AUTO_UPDATE Set to 1/true to disable background auto-updates in web
   PLACEMENT_UPDATE_INTERVAL Auto-update check interval (e.g. 6h, default: 6h)
   PLACEMENT_UPDATE_REPO    Override GitHub owner/repo for updates (default: RAN-GAN/placementOps)
-  AGY_BRIDGE_URL           Route container agent calls through host agy bridge
-  AGY_BRIDGE_TOKEN         Bearer token for host agy bridge
   AGY_BIN / AGY_PATH       Override path to agy CLI`)
 }
 
@@ -174,11 +174,20 @@ func main() {
 		os.Exit(0)
 	}
 
-	// support: placement --data-dir <dir> <command> ...
-	args := os.Args[1:]
-	if len(args) >= 2 && args[0] == "--data-dir" {
-		os.Setenv("PLACEMENT_DATA_DIR", args[1])
-		args = args[2:]
+	// support: placement [--data-dir <dir>] <command> [--data-dir <dir>] ...
+	rawArgs := os.Args[1:]
+	args := make([]string, 0, len(rawArgs))
+	for i := 0; i < len(rawArgs); i++ {
+		if rawArgs[i] == "--data-dir" && i+1 < len(rawArgs) {
+			os.Setenv("PLACEMENT_DATA_DIR", rawArgs[i+1])
+			i++
+			continue
+		}
+		if strings.HasPrefix(rawArgs[i], "--data-dir=") {
+			os.Setenv("PLACEMENT_DATA_DIR", strings.TrimPrefix(rawArgs[i], "--data-dir="))
+			continue
+		}
+		args = append(args, rawArgs[i])
 	}
 	if len(args) == 0 {
 		printUsage()
@@ -206,12 +215,15 @@ func main() {
 		_ = ensureDataLayout(rootDir)
 		runDoctor(rootDir, dbPath, profilePath)
 		return
-	case "bridge":
-		if err := ensureDataLayout(rootDir); err != nil {
-			fmt.Fprintf(os.Stderr, "Error preparing data directory (%s): %v\n", rootDir, err)
-			os.Exit(1)
+	case "url":
+		cfg, _ := config.Load(rootDir)
+		if cfg.URL != "" {
+			fmt.Println(cfg.URL)
+		} else if cfg.Port > 0 {
+			fmt.Println(config.FormatURL(cfg.Port))
+		} else {
+			fmt.Println(config.FormatURL(80))
 		}
-		runBridge(rootDir, cmdArgs)
 		return
 	case "export":
 		if err := ensureDataLayout(rootDir); err != nil {
@@ -255,18 +267,24 @@ func main() {
 		if defaultHost == "" {
 			defaultHost = "127.0.0.1"
 		}
-		defaultPort := 8080
+		defaultPort := 0
 		if rawPort := strings.TrimSpace(os.Getenv("PLACEMENT_PORT")); rawPort != "" {
 			if p, pErr := strconv.Atoi(rawPort); pErr == nil && p > 0 {
 				defaultPort = p
 			}
 		}
 		fs := flag.NewFlagSet("web", flag.ExitOnError)
-		port := fs.Int("port", defaultPort, "Port to serve on")
+		port := fs.Int("port", defaultPort, "Port to serve on (0 = auto: saved config, 80, 8080, 1708)")
 		host := fs.String("host", defaultHost, "Host to bind on")
 		_ = fs.Parse(cmdArgs)
 
-		srv := server.NewServer(repo, profilePath, *host, *port)
+		ln, cfg, err := config.ResolveAndListen(rootDir, *host, *port)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Failed to bind web port: %v\n", err)
+			os.Exit(1)
+		}
+
+		srv := server.NewServer(repo, profilePath, cfg.Host, cfg.Port)
 		var updateReady atomic.Bool
 		updateCtx, cancelUpdate := context.WithCancel(context.Background())
 		defer cancelUpdate()
@@ -296,7 +314,7 @@ func main() {
 			_ = database.Close()
 			os.Exit(0)
 		}()
-		if err := srv.Start(); err != nil {
+		if err := srv.StartListener(ln); err != nil {
 			cancelUpdate()
 			fmt.Fprintf(os.Stderr, "Server error: %v\n", err)
 			srv.Close()
@@ -641,7 +659,7 @@ func runDoctor(rootDir, dbPath, profilePath string) {
 	_, err = os.Stat(filepath.Join(rootDir, "resumes"))
 	check("resumes/", err == nil, filepath.Join(rootDir, "resumes"))
 
-	// Remote API & bridge checks
+	// Remote API check
 	if apiURL := remoteAPIURL(); apiURL != "" {
 		err := newRemoteClient(apiURL).Health()
 		detail := apiURL
@@ -650,24 +668,12 @@ func runDoctor(rootDir, dbPath, profilePath string) {
 		}
 		check("PLACEMENT_API_URL", err == nil, detail)
 	}
-	if bridge := strings.TrimSpace(os.Getenv("AGY_BRIDGE_URL")); bridge != "" {
-		st, err := agent.CheckBridgeStatus(context.Background())
-		detail := fmt.Sprintf("%s (mode=%s, warm=%v)", bridge, st.Mode, st.Warm)
-		if err != nil || !st.Available {
-			errMsg := st.Error
-			if errMsg == "" && err != nil {
-				errMsg = err.Error()
-			}
-			detail = fmt.Sprintf("%s (%s)", bridge, errMsg)
-		}
-		check("AGY_BRIDGE_URL", err == nil && st.Available, detail)
-	}
 
 	// agy check
 	if path, err := agent.FindBinary(); err == nil {
 		check("agy", true, path)
 	} else {
-		check("agy", false, "not found in PATH (optional; set AGY_BIN/AGY_PATH or AGY_BRIDGE_URL)")
+		check("agy", false, "not found in PATH (optional; set AGY_BIN/AGY_PATH)")
 	}
 
 	fmt.Println()
@@ -706,93 +712,6 @@ func printPlacementsTable(placements []models.Placement) {
 		)
 	}
 	fmt.Printf("\nTotal: %d drives listed.\n\n", len(placements))
-}
-
-func runBridge(defaultDataDir string, cmdArgs []string) {
-	defaultHost := strings.TrimSpace(os.Getenv("AGY_BRIDGE_HOST"))
-	if defaultHost == "" {
-		defaultHost = "0.0.0.0"
-	}
-	defaultPort := 8091
-	if rawPort := strings.TrimSpace(os.Getenv("AGY_BRIDGE_PORT")); rawPort != "" {
-		if p, err := strconv.Atoi(rawPort); err == nil && p > 0 {
-			defaultPort = p
-		}
-	}
-	defaultAPIURL := remoteAPIURL()
-	if defaultAPIURL == "" {
-		webPort := strings.TrimSpace(os.Getenv("PLACEMENT_PORT"))
-		if webPort == "" {
-			webPort = "8080"
-		}
-		defaultAPIURL = "http://127.0.0.1:" + webPort
-	}
-	defaultToken := strings.TrimSpace(os.Getenv("AGY_BRIDGE_TOKEN"))
-
-	fs := flag.NewFlagSet("bridge", flag.ExitOnError)
-	host := fs.String("host", defaultHost, "Host to bind on")
-	port := fs.Int("port", defaultPort, "Port to listen on")
-	dataDir := fs.String("data-dir", defaultDataDir, "Workspace directory for agy")
-	apiURL := fs.String("api-url", defaultAPIURL, "PlacementOps API URL injected into agy")
-	token := fs.String("token", defaultToken, "Bearer token required on /status, /turn, /cancel")
-	_ = fs.Parse(cmdArgs)
-
-	resolvedDir := expandHome(strings.TrimSpace(*dataDir))
-	if resolvedDir == "" {
-		resolvedDir = defaultDataDir
-	}
-	if err := ensureDataLayout(resolvedDir); err != nil {
-		fmt.Fprintf(os.Stderr, "Error preparing bridge data dir (%s): %v\n", resolvedDir, err)
-		os.Exit(1)
-	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-
-	var updateReady atomic.Bool
-	updateCtx, cancelUpdate := context.WithCancel(context.Background())
-	defer cancelUpdate()
-
-	autoUpdater := updater.NewAutoUpdater(updater.AutoUpdateConfig{
-		CurrentVersion:  updater.Version,
-		RequireChecksum: true,
-		InitialDelay:    updater.DefaultInitialDelay,
-		CheckInterval:   updater.IntervalFromEnv(),
-		OnLog: func(format string, args ...any) {
-			fmt.Printf("[updater] "+format+"\n", args...)
-		},
-		OnUpdateInstalled: func(res *updater.CheckResult) {
-			fmt.Printf("🔄 Update %s installed; restarting bridge...\n", res.LatestVersion)
-			updateReady.Store(true)
-			stop()
-		},
-	})
-	go autoUpdater.RunLoop(updateCtx)
-
-	fmt.Printf("🌉 PlacementOps agy bridge listening on http://%s:%d\n", *host, *port)
-	fmt.Printf("   Data dir: %s | API URL: %s\n", resolvedDir, *apiURL)
-	if *token == "" {
-		fmt.Println("   Warning: AGY_BRIDGE_TOKEN is empty; bridge endpoints are unauthenticated")
-	}
-
-	if err := agent.StartBridgeServer(ctx, agent.BridgeConfig{
-		Host:    *host,
-		Port:    *port,
-		DataDir: resolvedDir,
-		APIURL:  *apiURL,
-		Token:   *token,
-	}); err != nil {
-		cancelUpdate()
-		fmt.Fprintf(os.Stderr, "Bridge error: %v\n", err)
-		os.Exit(1)
-	}
-	cancelUpdate()
-	if updateReady.Load() {
-		if err := updater.Relaunch(updater.RestartOptions{}); err != nil {
-			fmt.Fprintf(os.Stderr, "Failed to relaunch after update: %v\n", err)
-			os.Exit(1)
-		}
-	}
 }
 
 func runSelfUpdate(cmdArgs []string) {

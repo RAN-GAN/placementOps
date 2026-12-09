@@ -4,9 +4,9 @@ Local-first campus placement tracker and resume workspace. Combines a Go server,
 
 ## Install
 
-### Docker + Host Bridge (Recommended)
+### One-Command Native Install (Recommended)
 
-Runs the web UI in a background Docker container while keeping `agy` CLI and Google auth native on your machine via `placement bridge`. No Go or Node.js required on the host.
+Downloads the SHA256-verified native `placement` binary from GitHub Releases, installs `agy` if missing, selects the first available port (`80`, `8080`, or `1708`) and saves it to `config.json`, registers an always-on background service, and creates a desktop shortcut. No Docker, Go, or Node.js required.
 
 **Linux / macOS:**
 
@@ -22,44 +22,24 @@ irm https://raw.githubusercontent.com/RAN-GAN/placementOps/master/scripts/instal
 
 If you already cloned the repo, run `./scripts/install.sh` (or `make install`) / `.\scripts\install.ps1` from the repo root instead.
 
-The installer clones the repo into `~/placementOps` (`%USERPROFILE%\placementOps` on Windows, override with `PLACEMENT_INSTALL_DIR`), installs/starts Docker and `agy` if missing, extracts the native `placement` CLI, starts the container on the first free port (`80`, `8080`, or `1708`), and registers an always-on `placement bridge` service.
+Data is stored in `~/placementOps` (`%USERPROFILE%\placementOps` on Windows; override with `PLACEMENT_DATA_DIR`).
 
-Open `http://placement.localhost` (or `:8080` / `:1708` if port `80` was busy). The installer opens this URL automatically once the service is ready.
+Open `http://placement.localhost` (or `:8080` / `:1708` if port `80` was busy) or use the **PlacementOps** desktop/app shortcut. The installer opens this URL automatically once the service is ready.
 
-Useful management commands (from `~/placementOps`):
-
-```bash
-make docker-up       # start or rebuild container
-make docker-down     # stop container
-make docker-logs     # tail container logs
-```
-
-Bridge service status:
+Background service status:
 
 ```bash
-systemctl --user status placement-bridge.service   # Linux
-launchctl list | grep placementops                 # macOS
-Get-ScheduledTask -TaskName PlacementOpsBridge     # Windows
+systemctl --user status placementops.service   # Linux
+launchctl list | grep placementops           # macOS
+Get-ScheduledTask -TaskName PlacementOps     # Windows
 ```
 
 <details>
-<summary>Manual Docker Compose or migrating existing data</summary>
-
-Manual setup:
-
-```bash
-cp .env.example .env   # set a random AGY_BRIDGE_TOKEN
-mkdir -p placement-data
-make docker-up
-placement bridge --host 0.0.0.0 --port 8091 --data-dir ./placement-data --api-url http://127.0.0.1:80 --token "<token>"
-```
-
-Migrating from an existing local checkout into `./placement-data`:
+<summary>Migrating existing data into ~/placementOps</summary>
 
 ```bash
 ./placement export --out backup.zip
-placement --data-dir ./placement-data import --in backup.zip
-docker compose restart
+placement --data-dir ~/placementOps import --in backup.zip
 ```
 
 </details>
@@ -142,11 +122,11 @@ Canonical files (`data/applications.md`, `data/status-log.tsv`, `reports/`) stay
 
 ## CLI & Environment
 
-Pass `--data-dir <dir>` before any subcommand to target a specific data directory (defaults to the repo root or `~/.placement-tracker`).
+Pass `--data-dir <dir>` before any subcommand to target a specific data directory (defaults to the repo root or `~/placementOps`).
 
 ```text
-placement web [--host 127.0.0.1] [--port 8080]
-placement bridge [--host 0.0.0.0] [--port 8091] [--data-dir dir] [--api-url url] [--token tok]
+placement web [--host 127.0.0.1] [--port 0]
+placement url
 placement list [--status <status>] [--search <query>]
 placement get <id>
 placement record --json '<json>' | --json-file <path>
@@ -154,16 +134,15 @@ placement update <id> --json '<json>' | --json-file <path>
 placement status <id> <status> [note]
 placement notes <id> <text>
 placement sync [--check]
-placement profile | doctor | export --out <zip> | import --in <zip>
+placement profile | doctor | self-update | export --out <zip> | import --in <zip>
 ```
 
 Key environment variables:
 
-- `PLACEMENT_DATA_DIR`, `PLACEMENT_HOST`, `PLACEMENT_PORT` — data path and server bind address
-- `PLACEMENT_API_URL` — route CLI commands through a running server's HTTP API (set by `placement bridge`)
+- `PLACEMENT_DATA_DIR`, `PLACEMENT_HOST`, `PLACEMENT_PORT` — data path and server bind address (`PLACEMENT_PORT=0` auto-selects `config.json` -> `80` -> `8080` -> `1708`)
+- `PLACEMENT_API_URL` — route CLI commands through a running server's HTTP API (automatically passed to `agy` by `placement web`)
 - `PLACEMENT_AGENT_MODE` — set to `cold` to disable warm `agy` workers
 - `AGY_BIN` / `AGY_PATH` — path to `agy` binary if outside `PATH`
-- `AGY_BRIDGE_URL`, `AGY_BRIDGE_PORT`, `AGY_BRIDGE_TOKEN` — container-to-host bridge settings
 
 ## Development
 
@@ -173,4 +152,4 @@ make test       # go test ./...
 make release    # cross-compile linux/darwin/windows binaries to dist/
 ```
 
-Layout: `cmd/placement/` (CLI), `internal/agent/` (`agy` runner, pool, bridge), `internal/db/` (SQLite + markdown sync), `internal/resume/` (Typst templates), `internal/server/` (HTTP/SSE API + embedded SPA), `web/` (React + Vite + Typst WASM), `scripts/` (installers).
+Layout: `cmd/placement/` (CLI), `internal/agent/` (`agy` runner & warm pool), `internal/config/` (port & URL config), `internal/db/` (SQLite + markdown sync), `internal/defaults/` (embedded workspace defaults), `internal/resume/` (Typst templates), `internal/server/` (HTTP/SSE API + embedded SPA), `internal/updater/` (SHA256 self-updater), `web/` (React + Vite + Typst WASM), `scripts/` (installers).

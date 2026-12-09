@@ -65,7 +65,7 @@ type Event struct {
 	Result         *Result
 }
 
-// Status describes whether the agy runtime is reachable (locally or via bridge).
+// Status describes whether the local agy runtime is reachable.
 type Status struct {
 	Available bool   `json:"available"`
 	Path      string `json:"path,omitempty"`
@@ -135,13 +135,9 @@ func FindBinary() (string, error) {
 	return "", fmt.Errorf("agy CLI not found in PATH or ~/.local/bin")
 }
 
-// CheckAvailability checks AGY_BRIDGE_URL first (2s HTTP timeout) and falls
-// back to local FindBinary().
+// CheckAvailability checks whether the local agy CLI is installed and runnable.
 func CheckAvailability(ctx context.Context) Status {
-	if bridgeURL() != "" {
-		st, _ := CheckBridgeStatus(ctx)
-		return st
-	}
+	_ = ctx
 	path, err := FindBinary()
 	if err != nil {
 		return Status{Available: false, Mode: "local", Error: err.Error()}
@@ -191,9 +187,6 @@ func BuildPromptWithSystem(preamble, prompt string, attachments []models.Uploade
 // Run executes agy and invokes emit for every normalized event. It returns the
 // terminal result, if the CLI produced one.
 func Run(ctx context.Context, opts Options, emit func(Event)) (*Result, error) {
-	if bridgeURL() != "" {
-		return RunViaBridge(ctx, opts, emit)
-	}
 	binary, err := FindBinary()
 	if err != nil {
 		return nil, err

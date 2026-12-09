@@ -7,7 +7,7 @@ This repository is an **Agent-Enabled PLacementOps** designed for college placem
 - **Local-first & Private**: No cloud database or credentials required.
 - **Canonical Files**: `data/applications.md` (summary table), `reports/NNN-*.md` (detailed reports), and `data/status-log.tsv` (append-only ledger) are the permanent single source of truth.
 - **Derived SQLite**: `placements.db` is an index for high-speed queries from the Web Dashboard, agent assistant, and CLI.
-- **Agent Command Center**: `placement web` (or `./placement web` from source) serves the dashboard, `POST /api/upload` for documents, and `POST /api/agent/stream` to run `agy` with live SSE output. Conversations persist in `agent_conversations` and `agent_messages`. In Docker deployments, `placement bridge` runs on the host and sets `PLACEMENT_API_URL` so host `agy` CLI mutations route safely through the container's HTTP API.
+- **Agent Command Center**: `placement web` (or `./placement web` from source) serves the dashboard, `POST /api/upload` for documents, and `POST /api/agent/stream` to run `agy` directly with live SSE output. Conversations persist in `agent_conversations` and `agent_messages`. `placement web` injects `PLACEMENT_DATA_DIR` and `PLACEMENT_API_URL` into `agy` so CLI mutations route cleanly through the running server's HTTP API.
 - **Candidate Profile**: `profile.json` holds the candidate's academic standing (degree, branch, CGPA, grad year, backlogs) and tech skills. Treat it as personal/local data (gitignored). Start from `profile.example.json`. The dashboard's profile editor reads/writes it via `GET`/`PUT /api/profile`; saves are atomic and keep the previous version at `profile.json.bak`.
   - **Degree eligibility rule**: Always compare the notice's allowed degree/program against the candidate's actual degree from `profile.json`. If a notice restricts eligibility to degrees that do not include the candidate's degree (for example B.E/B.Tech-only when the candidate is in a different program), mark the verdict **`INELIGIBLE`** and explain why.
 
@@ -27,8 +27,8 @@ When the user runs `agy` in this directory and types `/placement <message>`:
 
 ## Quick Commands
 (Prefix with `./placement` if running directly from a source checkout without `placement` on `PATH`.)
-- Launch Web Dashboard + agent server: `placement web --port 8080`
-- Launch Host `agy` Bridge (for Docker mode): `placement bridge --port 8091`
+- Launch Web Dashboard + agent server: `placement web` (auto-selects `80 -> 8080 -> 1708` and saves to `config.json`)
+- Print saved dashboard URL: `placement url`
 - Check setup: `placement doctor`
 - List Placements: `placement list`
 - View a Placement: `placement get <id>`

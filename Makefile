@@ -1,4 +1,4 @@
-.PHONY: all build build-web build-cli web clean test sync release release-linux release-darwin release-windows release-checksums doctor docker-up docker-down docker-logs install
+.PHONY: all build build-web build-cli web clean test sync release release-linux release-darwin release-windows release-checksums doctor install
 
 # Default to the active Go environment while allowing GOPATH overrides
 GOPATH ?= $(shell go env GOPATH)
@@ -67,15 +67,6 @@ release-checksums:
 
 install:
 	@./scripts/install.sh
-
-docker-up:
-	@docker compose up -d --build
-
-docker-down:
-	@docker compose down
-
-docker-logs:
-	@docker compose logs -f --tail=100
 
 clean:
 	@rm -f $(BINARY)

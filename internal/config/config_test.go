@@ -75,3 +75,35 @@ func TestResolveAndListenFallsBackWhenPortBusy(t *testing.T) {
 		t.Fatalf("expected config.json to exist: %v", err)
 	}
 }
+
+func TestResolveAndListenPrefersPrimaryPortWhenAvailable(t *testing.T) {
+	dir := t.TempDir()
+
+	p1, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("Listen p1: %v", err)
+	}
+	primaryPort := p1.Addr().(*net.TCPAddr).Port
+	_ = p1.Close()
+
+	p2, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("Listen p2: %v", err)
+	}
+	fallbackPort := p2.Addr().(*net.TCPAddr).Port
+	_ = p2.Close()
+
+	if err := Save(dir, Config{Host: "127.0.0.1", Port: fallbackPort, URL: FormatURL(fallbackPort)}); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+
+	ln, cfg, err := resolveAndListenWithCandidates(dir, "127.0.0.1", 0, []int{primaryPort, fallbackPort})
+	if err != nil {
+		t.Fatalf("resolveAndListenWithCandidates: %v", err)
+	}
+	defer ln.Close()
+
+	if cfg.Port != primaryPort {
+		t.Fatalf("expected primary port %d when free, got %d", primaryPort, cfg.Port)
+	}
+}

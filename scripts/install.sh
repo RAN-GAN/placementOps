@@ -133,8 +133,13 @@ install_placement_binary() {
   if [ "$OS" = "linux" ] && command -v setcap >/dev/null 2>&1; then
     if [ "$(id -u)" -eq 0 ]; then
       setcap 'cap_net_bind_service=+ep' "$BIN_PATH" >/dev/null 2>&1 || true
-    elif command -v sudo >/dev/null 2>&1 && sudo -n true >/dev/null 2>&1; then
-      sudo -n setcap 'cap_net_bind_service=+ep' "$BIN_PATH" >/dev/null 2>&1 || true
+    elif command -v sudo >/dev/null 2>&1; then
+      if sudo -n setcap 'cap_net_bind_service=+ep' "$BIN_PATH" >/dev/null 2>&1; then
+        info "Enabled port 80 capability on $BIN_PATH"
+      elif has_tty; then
+        info "Enabling port 80 capability so http://placement.localhost works without a port number (sudo)..."
+        sudo setcap 'cap_net_bind_service=+ep' "$BIN_PATH" || warn "Skipped port 80 capability; PlacementOps will use port 8080/1708."
+      fi
     fi
   fi
 

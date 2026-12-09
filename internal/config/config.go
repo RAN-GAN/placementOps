@@ -111,7 +111,13 @@ func resolveAndListenWithCandidates(dataDir, host string, requestedPort int, def
 	existing, _ := Load(dataDir)
 	candidates := make([]int, 0, len(defaultCandidates)+1)
 	seen := map[int]bool{}
-	if existing.Port > 0 {
+	// Always prefer port 80 (or the highest-priority candidate) first when available,
+	// while keeping any previously selected fallback port ahead of lower-priority ones.
+	if len(defaultCandidates) > 0 {
+		candidates = append(candidates, defaultCandidates[0])
+		seen[defaultCandidates[0]] = true
+	}
+	if existing.Port > 0 && !seen[existing.Port] {
 		candidates = append(candidates, existing.Port)
 		seen[existing.Port] = true
 	}

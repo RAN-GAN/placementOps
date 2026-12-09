@@ -216,6 +216,18 @@ func (s *Server) StartListener(ln net.Listener) error {
 	s.httpServer = httpSrv
 	s.mu.Unlock()
 
+	// Modern Linux/macOS/Windows resolve *.localhost to ::1 (IPv6) as well as 127.0.0.1.
+	// Bind [::1]:<port> alongside 127.0.0.1:<port> so http://placement.localhost works on IPv6 too.
+	if s.host == "127.0.0.1" {
+		if tcpAddr, ok := ln.Addr().(*net.TCPAddr); ok && tcpAddr.Port > 0 {
+			if ln6, err6 := net.Listen("tcp6", net.JoinHostPort("::1", strconv.Itoa(tcpAddr.Port))); err6 == nil {
+				go func() {
+					_ = httpSrv.Serve(ln6)
+				}()
+			}
+		}
+	}
+
 	err := httpSrv.Serve(ln)
 	if err == http.ErrServerClosed {
 		return nil

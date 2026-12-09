@@ -40,9 +40,10 @@ func TestAgentStreamAutoAppliesDecisionAndUpdatesExistingDrive(t *testing.T) {
 	// Fake cold agy binary that returns an evaluation JSON block in its final response
 	// without executing the CLI directly.
 	fakeAgy := filepath.Join(dir, "fake-agy")
-	script := "#!/bin/sh\n" +
-		`echo '{"event":"init","conversation_id":"conv-auto-1"}'` + "\n" +
-		`echo '{"event":"result","result":{"conversation_id":"conv-auto-1","status":"SUCCESS","response":"Updated drive:\n` + "```" + `json\n{\"company_name\":\"Trainery One India\",\"role\":\"Software Engineering Intern\",\"oa_date\":\"2026-12-14\",\"match_score\":88,\"eligibility_verdict\":\"ELIGIBLE\",\"status\":\"OA Scheduled\"}\n` + "```" + `"}}'` + "\n"
+	script := "#!/bin/sh\ncat <<'EOF'\n" +
+		`{"event":"init","conversation_id":"conv-auto-1"}` + "\n" +
+		`{"event":"result","result":{"conversation_id":"conv-auto-1","status":"SUCCESS","response":"Updated drive:\n` + "```" + `json\n{\"company_name\":\"Trainery One India\",\"role\":\"Software Engineering Intern\",\"oa_date\":\"2026-12-14\",\"match_score\":88,\"eligibility_verdict\":\"ELIGIBLE\",\"status\":\"OA Scheduled\"}\n` + "```" + `"}}` + "\n" +
+		"EOF\n"
 	if err := os.WriteFile(fakeAgy, []byte(script), 0o755); err != nil {
 		t.Fatalf("write fake agy: %v", err)
 	}

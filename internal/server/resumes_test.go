@@ -178,8 +178,10 @@ func TestResumeAssistantAndTailorPlacementSSE(t *testing.T) {
 	// Mock agy binary returning structured JSON for assistant & tailor
 	fakeAgy := filepath.Join(dir, "fake-agy")
 	script := `#!/bin/sh
-echo '{"event":"init","conversation_id":"conv-resume-1"}'
-echo '{"event":"result","result":{"conversation_id":"conv-resume-1","status":"SUCCESS","response":"` + "```" + `json\n{\"reply\":\"Tightened bullets for 1 page.\",\"source_content\":\"#set text(font: \\\"New Computer Modern\\\")\\\\n= PRADEEP\\\\n- Rendis in Go\",\"summary\":\"Selected Rendis and tightened bullets.\",\"selected_projects\":[\"Rendis\"]}\n` + "```" + `"}}'
+cat <<'EOF'
+{"event":"init","conversation_id":"conv-resume-1"}
+{"event":"result","result":{"conversation_id":"conv-resume-1","status":"SUCCESS","response":"` + "```" + `json\n{\"reply\":\"Tightened bullets for 1 page.\",\"source_content\":\"#set text(font: \\\"New Computer Modern\\\")\\\\n= PRADEEP\\\\n- Rendis in Go\",\"summary\":\"Selected Rendis and tightened bullets.\",\"selected_projects\":[\"Rendis\"]}\n` + "```" + `"}}
+EOF
 `
 	if err := os.WriteFile(fakeAgy, []byte(script), 0o755); err != nil {
 		t.Fatal(err)

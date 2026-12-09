@@ -44,6 +44,9 @@ scratch/
 .DS_Store
 Thumbs.db
 
+# Local docs / specs
+docs/
+
 # Docker / runtime env & data
 .env
 placement-data/

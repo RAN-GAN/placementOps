@@ -9,6 +9,7 @@ import {
   Copy,
   Download,
   FileText,
+  Globe,
   GraduationCap,
   Layers,
   Lock,
@@ -264,6 +265,7 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
   const [resumeTextPreview, setResumeTextPreview] = useState<string | null>(null);
   const [verifyError, setVerifyError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [copiedSiteUrl, setCopiedSiteUrl] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const parseAbortRef = useRef<AbortController | null>(null);
@@ -548,6 +550,11 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
   const isPdfResume = Boolean(resumeMeta?.name?.toLowerCase().endsWith('.pdf'));
   const allExpanded = Object.values(openSections).every(Boolean);
 
+  const activePort = typeof window !== 'undefined' ? window.location.port : '';
+  const portSuffix = activePort && activePort !== '80' && activePort !== '443' ? `:${activePort}` : '';
+  const primarySiteUrl = `http://placement.localhost${portSuffix}`;
+  const fallbackSiteUrl = `http://127.0.0.1${portSuffix}`;
+
   return (
     <div className="h-[100dvh] w-screen bg-canvas text-ink flex flex-col overflow-hidden">
       <input
@@ -635,6 +642,38 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
                     <div className="text-[15px] font-medium text-ink">Private on your computer</div>
                     <p className="text-[14px] leading-relaxed text-ink-3 mt-0.5">
                       No sign-ups or cloud uploads. Your resume and profile stay right here on your machine.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-start gap-4">
+                  <div className="grid h-9 w-9 shrink-0 place-items-center rounded-lg border border-hair bg-panel text-ink-2 mt-0.5">
+                    <Globe className="h-4.5 w-4.5" />
+                  </div>
+                  <div className="min-w-0 flex-1 space-y-2">
+                    <div className="text-[15px] font-medium text-ink">Access anytime in your browser</div>
+                    <p className="text-[14px] leading-relaxed text-ink-3">
+                      Runs locally in the background. Open or bookmark this URL whenever you want to return:
+                    </p>
+                    <div className="flex items-center gap-2 rounded-lg border border-hair bg-panel px-3 py-2">
+                      <code className="flex-1 truncate font-mono text-[12.5px] text-ink">
+                        {primarySiteUrl}
+                      </code>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void navigator.clipboard?.writeText(primarySiteUrl);
+                          setCopiedSiteUrl(true);
+                          window.setTimeout(() => setCopiedSiteUrl(false), 1500);
+                        }}
+                        className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[12px] text-ink-3 hover:text-white transition-colors"
+                      >
+                        {copiedSiteUrl ? <Check className="h-3.5 w-3.5 text-ok" /> : <Copy className="h-3.5 w-3.5" />}
+                        {copiedSiteUrl ? 'Copied' : 'Copy'}
+                      </button>
+                    </div>
+                    <p className="text-[12px] text-ink-4">
+                      Fallback address: <code className="font-mono text-ink-3">{fallbackSiteUrl}</code>
                     </p>
                   </div>
                 </div>

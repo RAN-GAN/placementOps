@@ -336,7 +336,7 @@ write_env_file() {
     tz_val="${TZ:-UTC}"
   fi
   cat > .env <<EOF
-PLACEMENT_DOMAIN=placements.localhost
+PLACEMENT_DOMAIN=placement.localhost
 PLACEMENT_PORT=${port}
 PLACEMENT_DATA_DIR=./placement-data
 AGY_BRIDGE_URL=http://host.docker.internal:8091
@@ -386,28 +386,28 @@ start_container_with_fallback() {
 }
 
 configure_hosts_best_effort() {
-  log "Checking placements.localhost resolution..."
-  if grep -qE '^[[:space:]]*127\.0\.0\.1[[:space:]].*\bplacements\.localhost\b' /etc/hosts 2>/dev/null; then
-    info "placements.localhost already present in /etc/hosts."
+  log "Checking placement.localhost resolution..."
+  if grep -qE '^[[:space:]]*127\.0\.0\.1[[:space:]].*\bplacement\.localhost\b' /etc/hosts 2>/dev/null; then
+    info "placement.localhost already present in /etc/hosts."
     return 0
   fi
 
   local resolved=0
-  if command -v getent >/dev/null 2>&1 && getent hosts placements.localhost >/dev/null 2>&1; then
+  if command -v getent >/dev/null 2>&1 && getent hosts placement.localhost >/dev/null 2>&1; then
     resolved=1
   fi
   if [ "$resolved" -eq 1 ]; then
-    info "placements.localhost already resolves locally."
+    info "placement.localhost already resolves locally."
     return 0
   fi
 
   if has_tty; then
-    printf "    Add '127.0.0.1 placements.localhost' to /etc/hosts (optional; modern browsers resolve *.localhost natively)? [y/N] "
+    printf "    Add '127.0.0.1 placement.localhost' to /etc/hosts (optional; modern browsers resolve *.localhost natively)? [y/N] "
     read -r reply </dev/tty
     case "${reply:-N}" in
       [yY]*)
-        if printf "\n127.0.0.1 placements.localhost\n" | sudo tee -a /etc/hosts >/dev/null; then
-          info "Added placements.localhost to /etc/hosts."
+        if printf "\n127.0.0.1 placement.localhost\n" | sudo tee -a /etc/hosts >/dev/null; then
+          info "Added placement.localhost to /etc/hosts."
         else
           warn "Could not update /etc/hosts; modern browsers still resolve *.localhost natively."
         fi
@@ -529,11 +529,41 @@ verify_health() {
   info "Agent bridge status: ${agent_json}"
 }
 
-print_summary() {
-  local url="http://placements.localhost"
-  if [ "$PLACEMENT_PORT" != "80" ]; then
-    url="http://placements.localhost:${PLACEMENT_PORT}"
+dashboard_url() {
+  if [ "$PLACEMENT_PORT" = "80" ]; then
+    printf "http://placement.localhost"
+  else
+    printf "http://placement.localhost:%s" "$PLACEMENT_PORT"
   fi
+}
+
+open_dashboard_url() {
+  if [ "${PLACEMENT_NO_OPEN:-0}" = "1" ]; then
+    return 0
+  fi
+  local url
+  url="$(dashboard_url)"
+  if [ "$OS" = "darwin" ]; then
+    if command -v open >/dev/null 2>&1; then
+      info "Opening $url in your browser..."
+      open "$url" >/dev/null 2>&1 || true
+    fi
+  elif [ "$OS" = "linux" ]; then
+    if [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; then
+      if command -v xdg-open >/dev/null 2>&1; then
+        info "Opening $url in your browser..."
+        nohup xdg-open "$url" >/dev/null 2>&1 &
+      elif command -v gio >/dev/null 2>&1; then
+        info "Opening $url in your browser..."
+        nohup gio open "$url" >/dev/null 2>&1 &
+      fi
+    fi
+  fi
+}
+
+print_summary() {
+  local url
+  url="$(dashboard_url)"
 
   printf "\n\033[1;32mPlacementOps is installed and running!\033[0m\n\n"
   printf "  Dashboard URL : %s\n" "$url"
@@ -556,6 +586,7 @@ main() {
   install_bridge_service
   verify_health
   print_summary
+  open_dashboard_url
 }
 
 main "$@"

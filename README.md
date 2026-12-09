@@ -24,7 +24,7 @@ If you already cloned the repo, run `./scripts/install.sh` (or `make install`) /
 
 The installer clones the repo into `~/placementOps` (`%USERPROFILE%\placementOps` on Windows, override with `PLACEMENT_INSTALL_DIR`), installs/starts Docker and `agy` if missing, extracts the native `placement` CLI, starts the container on the first free port (`80`, `8080`, or `1708`), and registers an always-on `placement bridge` service.
 
-Open `http://placements.localhost` (or `:8080` / `:1708` if port `80` was busy).
+Open `http://placement.localhost` (or `:8080` / `:1708` if port `80` was busy). The installer opens this URL automatically once the service is ready.
 
 Useful management commands (from `~/placementOps`):
 

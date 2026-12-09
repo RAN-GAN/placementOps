@@ -259,7 +259,7 @@ function Write-EnvFile([int]$Port, [string]$Token) {
     $tz = Get-ExistingEnvVar "TZ"
     if (-not $tz) { $tz = "UTC" }
     @"
-PLACEMENT_DOMAIN=placements.localhost
+PLACEMENT_DOMAIN=placement.localhost
 PLACEMENT_PORT=$Port
 PLACEMENT_DATA_DIR=./placement-data
 AGY_BRIDGE_URL=http://host.docker.internal:8091
@@ -298,19 +298,19 @@ function Start-ContainerWithFallback {
 }
 
 function Configure-HostsBestEffort {
-    Write-Step "Checking placements.localhost hosts entry..."
+    Write-Step "Checking placement.localhost hosts entry..."
     $hostsPath = Join-Path $env:SystemRoot "System32\drivers\etc\hosts"
     if (Test-Path $hostsPath) {
         $content = Get-Content $hostsPath -Raw -ErrorAction SilentlyContinue
-        if ($content -match "(?m)^\s*127\.0\.0\.1\s+.*\bplacements\.localhost\b") {
-            Write-Info "placements.localhost already present in hosts file."
+        if ($content -match "(?m)^\s*127\.0\.0\.1\s+.*\bplacement\.localhost\b") {
+            Write-Info "placement.localhost already present in hosts file."
             return
         }
     }
     $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
     if ($isAdmin) {
-        Add-Content -Path $hostsPath -Value "`r`n127.0.0.1 placements.localhost"
-        Write-Info "Added placements.localhost to $hostsPath."
+        Add-Content -Path $hostsPath -Value "`r`n127.0.0.1 placement.localhost"
+        Write-Info "Added placement.localhost to $hostsPath."
     } else {
         Write-Info "Non-admin shell: skipping hosts edit (Chrome/Edge/Firefox resolve *.localhost to 127.0.0.1 natively)."
     }
@@ -370,7 +370,7 @@ Configure-HostsBestEffort
 Install-BridgeTask -PlacementExe $placementExe -Port $deploy.Port -Token $deploy.Token
 Verify-Health -Port $deploy.Port
 
-$url = if ($deploy.Port -eq 80) { "http://placements.localhost" } else { "http://placements.localhost:$($deploy.Port)" }
+$url = if ($deploy.Port -eq 80) { "http://placement.localhost" } else { "http://placement.localhost:$($deploy.Port)" }
 Write-Host ""
 Write-Host "PlacementOps is installed and running!" -ForegroundColor Green
 Write-Host ""
@@ -378,6 +378,11 @@ Write-Host "  Dashboard URL : $url"
 Write-Host "  Fallback URL  : http://127.0.0.1:$($deploy.Port)"
 Write-Host "  Data folder   : $(Join-Path $RepoDir 'placement-data')"
 Write-Host "  Host CLI      : $placementExe"
+Write-Host ""
+if (-not $env:PLACEMENT_NO_OPEN) {
+    Write-Info "Opening $url in your browser..."
+    try { Start-Process $url | Out-Null } catch {}
+}
 Write-Host ""
 Write-Host "  To migrate existing data from a local checkout:"
 Write-Host "    .\placement.exe export --out backup.zip"

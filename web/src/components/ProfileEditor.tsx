@@ -2,7 +2,8 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle, Braces, Code2, Download, FileText, Loader2, Pencil, Plus, Sparkles, Trash2, X,
 } from 'lucide-react';
-import { CandidateProfile } from '../types';
+import { CandidateProfile, TelemetryStatus } from '../types';
+import { updateTelemetryPreferences } from '../lib/api';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
 import {
   KNOWN_TOP_LEVEL,
@@ -27,6 +28,8 @@ import { formatBytes } from '../lib/format';
 
 interface Props {
   profile: CandidateProfile;
+  telemetry?: TelemetryStatus;
+  onTelemetryChange?: (next: TelemetryStatus) => void;
   onClose: () => void;
   onSave: (profile: CandidateProfile) => Promise<void>;
   onOpenOnboarding?: () => void;
@@ -45,7 +48,9 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'json', label: 'JSON' },
 ];
 
-export const ProfileEditor: React.FC<Props> = ({ profile, onClose, onSave, onOpenOnboarding }) => {
+export const ProfileEditor: React.FC<Props> = ({
+  profile, telemetry, onTelemetryChange, onClose, onSave, onOpenOnboarding,
+}) => {
   const initialRaw = useMemo(() => JSON.stringify(profile, null, 2), [profile]);
   const [draft, setDraft] = useState<any>(() => clone(profile));
   const [tab, setTab] = useState<Tab>('basics');
@@ -54,6 +59,28 @@ export const ProfileEditor: React.FC<Props> = ({ profile, onClose, onSave, onOpe
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [confirmClose, setConfirmClose] = useState(false);
+  const [telemetryEnabled, setTelemetryEnabled] = useState<boolean>(telemetry?.config_enabled ?? true);
+  const [telemetrySaving, setTelemetrySaving] = useState(false);
+
+  useEffect(() => {
+    if (telemetry) {
+      setTelemetryEnabled(telemetry.config_enabled);
+    }
+  }, [telemetry]);
+
+  const handleToggleTelemetry = async () => {
+    const next = !telemetryEnabled;
+    setTelemetrySaving(true);
+    try {
+      const updated = await updateTelemetryPreferences({ enabled: next, notice_seen: true });
+      setTelemetryEnabled(updated.config_enabled);
+      onTelemetryChange?.(updated);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not update telemetry preference.');
+    } finally {
+      setTelemetrySaving(false);
+    }
+  };
 
   const serialized = JSON.stringify(draft);
   const dirty = serialized !== JSON.stringify(profile);
@@ -253,6 +280,35 @@ export const ProfileEditor: React.FC<Props> = ({ profile, onClose, onSave, onOpe
                     No resume saved yet. Use <span className="text-ink-2">Import resume</span> to save your PDF/DOCX/MD resume for future use.
                   </div>
                 )}
+              </div>
+
+              <div className="space-y-2 pt-2 border-t border-hair">
+                <div className={PROFILE_SECTION_CLASS}>Privacy &amp; Telemetry</div>
+                <div className="flex items-center justify-between gap-3 rounded-card border border-hair bg-[#08080a] px-3 py-2.5">
+                  <div className="min-w-0">
+                    <div className="text-[12px] font-medium text-ink">Anonymous usage telemetry</div>
+                    <div className="text-[11px] text-ink-4 mt-0.5">
+                      Enabled by default. Sends feature counts, OS &amp; version only — never profile.json, resumes, or company data.
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={telemetryEnabled}
+                    disabled={telemetrySaving}
+                    onClick={() => void handleToggleTelemetry()}
+                    className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border transition-colors ${
+                      telemetryEnabled ? 'border-white/30 bg-[#e4e4e7]' : 'border-hair-strong bg-[#18181b]'
+                    }`}
+                    title="Toggle anonymous usage telemetry"
+                  >
+                    <span
+                      className={`inline-block h-3.5 w-3.5 transform rounded-full transition-transform ${
+                        telemetryEnabled ? 'translate-x-4 bg-black' : 'translate-x-0.5 bg-ink-3'
+                      }`}
+                    />
+                  </button>
+                </div>
               </div>
             </div>
           )}

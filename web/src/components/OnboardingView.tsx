@@ -32,6 +32,7 @@ import {
   deleteResume,
   fetchAgentStatus,
   streamResumeParse,
+  updateTelemetryPreferences,
   uploadResume,
 } from '../lib/api';
 import {
@@ -550,6 +551,28 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
   const isPdfResume = Boolean(resumeMeta?.name?.toLowerCase().endsWith('.pdf'));
   const allExpanded = Object.values(openSections).every(Boolean);
 
+  const [telemetryEnabled, setTelemetryEnabled] = useState<boolean>(
+    onboardingStatus?.telemetry?.config_enabled ?? true,
+  );
+  const [telemetrySaving, setTelemetrySaving] = useState(false);
+
+  useEffect(() => {
+    if (onboardingStatus?.telemetry) {
+      setTelemetryEnabled(onboardingStatus.telemetry.config_enabled);
+    }
+  }, [onboardingStatus?.telemetry]);
+
+  const handleToggleTelemetry = async () => {
+    const next = !telemetryEnabled;
+    setTelemetrySaving(true);
+    try {
+      const updated = await updateTelemetryPreferences({ enabled: next, notice_seen: true });
+      setTelemetryEnabled(updated.config_enabled);
+    } finally {
+      setTelemetrySaving(false);
+    }
+  };
+
   const activePort = typeof window !== 'undefined' ? window.location.port : '';
   const portSuffix = activePort && activePort !== '80' && activePort !== '443' ? `:${activePort}` : '';
   const primarySiteUrl = `http://placement.localhost${portSuffix}`;
@@ -643,6 +666,31 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
                     <p className="text-[14px] leading-relaxed text-ink-3 mt-0.5">
                       No sign-ups or cloud uploads. Your resume and profile stay right here on your machine.
                     </p>
+                    <div className="mt-2.5 flex items-center justify-between gap-3 rounded-lg border border-hair bg-panel px-3 py-2">
+                      <div className="min-w-0">
+                        <div className="text-[12.5px] font-medium text-ink">Anonymous usage telemetry</div>
+                        <div className="text-[11.5px] text-ink-4">
+                          Feature counts, OS &amp; version only — zero profile, resume, or company data.
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={telemetryEnabled}
+                        disabled={telemetrySaving}
+                        onClick={() => void handleToggleTelemetry()}
+                        className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border transition-colors ${
+                          telemetryEnabled ? 'border-white/30 bg-[#e4e4e7]' : 'border-hair-strong bg-[#18181b]'
+                        }`}
+                        title="Toggle anonymous usage telemetry"
+                      >
+                        <span
+                          className={`inline-block h-3.5 w-3.5 transform rounded-full transition-transform ${
+                            telemetryEnabled ? 'translate-x-4 bg-black' : 'translate-x-0.5 bg-ink-3'
+                          }`}
+                        />
+                      </button>
+                    </div>
                   </div>
                 </div>
 

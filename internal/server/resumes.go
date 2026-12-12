@@ -20,6 +20,7 @@ import (
 	"placement-tracker/internal/agent"
 	"placement-tracker/internal/models"
 	"placement-tracker/internal/resume"
+	"placement-tracker/internal/telemetry"
 )
 
 const resumeImportPreamble = `You are the PlacementOps Resume Architect running inside the local placement-tracker repository.
@@ -555,6 +556,10 @@ func (s *Server) uploadResumePDFHandler(w http.ResponseWriter, r *http.Request, 
 		http.Error(w, "failed to save PDF metadata: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
+	s.telemetry.Track(telemetry.Event{
+		Event:  telemetry.EventResumeCompiled,
+		Status: "ok",
+	})
 	writeJSON(w, http.StatusOK, updated)
 }
 
@@ -808,6 +813,14 @@ func (s *Server) handleResumeAssistant(w http.ResponseWriter, r *http.Request, i
 		sse.Send("error", map[string]string{"message": errMessage})
 	}
 
+	durMs := int64(duration * 1000)
+	s.telemetry.Track(telemetry.Event{
+		Event:      telemetry.EventAgentRun,
+		Feature:    "resume_assistant",
+		Status:     status,
+		DurationMs: &durMs,
+	})
+
 	sse.Send("done", map[string]any{
 		"status":           status,
 		"error":            errMessage,
@@ -974,6 +987,16 @@ func (s *Server) handleImportResumeFromProfile(w http.ResponseWriter, r *http.Re
 		errMessage = "Pops returned an empty response while importing the resume"
 		sse.Send("error", map[string]string{"message": errMessage})
 	}
+
+	durMs := int64(duration * 1000)
+	hasAtt := len(agyAttachments) > 0
+	s.telemetry.Track(telemetry.Event{
+		Event:          telemetry.EventAgentRun,
+		Feature:        "resume_import",
+		Status:         status,
+		DurationMs:     &durMs,
+		HasAttachments: &hasAtt,
+	})
 
 	sse.Send("done", map[string]any{
 		"status":           status,
@@ -1145,6 +1168,14 @@ func (s *Server) handleTailorPlacementResume(w http.ResponseWriter, r *http.Requ
 		errMessage = "Pops returned an empty response while tailoring the resume"
 		sse.Send("error", map[string]string{"message": errMessage})
 	}
+
+	durMs := int64(duration * 1000)
+	s.telemetry.Track(telemetry.Event{
+		Event:      telemetry.EventAgentRun,
+		Feature:    "resume_tailor",
+		Status:     status,
+		DurationMs: &durMs,
+	})
 
 	sse.Send("done", map[string]any{
 		"status":           status,

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"mime"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 
 	"placement-tracker/internal/agent"
 	"placement-tracker/internal/models"
+	"placement-tracker/internal/telemetry"
 )
 
 const resumeParsePreamble = `You are the PlacementOps onboarding assistant running inside the local placement-tracker repository.
@@ -136,6 +138,7 @@ func (s *Server) handleOnboardingStatus(w http.ResponseWriter, r *http.Request) 
 		"agy":              agyStatus,
 		"resume":           resumeInfo,
 		"placements_count": placementsCount,
+		"telemetry":        s.telemetryStatusSnapshot(),
 	})
 }
 
@@ -453,7 +456,11 @@ func (s *Server) handleOnboardingParseResume(w http.ResponseWriter, r *http.Requ
 		}
 	}
 	if runErr != nil {
-		status = "error"
+		if errors.Is(runErr, context.Canceled) {
+			status = "cancelled"
+		} else {
+			status = "error"
+		}
 		if errMessage == "" {
 			errMessage = runErr.Error()
 		}
@@ -479,10 +486,21 @@ func (s *Server) handleOnboardingParseResume(w http.ResponseWriter, r *http.Requ
 		sse.Send("error", map[string]string{"message": errMessage})
 	}
 
+	dur := time.Since(turnStart)
+	durMs := dur.Milliseconds()
+	hasAtt := true
+	s.telemetry.Track(telemetry.Event{
+		Event:          telemetry.EventAgentRun,
+		Feature:        "onboarding_parse",
+		Status:         status,
+		DurationMs:     &durMs,
+		HasAttachments: &hasAtt,
+	})
+
 	sse.Send("done", map[string]any{
 		"status":           status,
 		"error":            errMessage,
-		"duration_seconds": time.Since(turnStart).Seconds(),
+		"duration_seconds": dur.Seconds(),
 	})
 }
 

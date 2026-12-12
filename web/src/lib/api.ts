@@ -6,6 +6,7 @@ import {
   ResumeBundle,
   ResumeMeta,
   ResumeRecord,
+  TelemetryStatus,
   UploadedFile,
 } from '../types';
 
@@ -80,6 +81,39 @@ export async function fetchOnboardingStatus(): Promise<OnboardingStatus> {
   const res = await fetch('/api/onboarding/status');
   if (!res.ok) throw await errorFromResponse(res);
   return (await res.json()) as OnboardingStatus;
+}
+
+export async function fetchTelemetryStatus(): Promise<TelemetryStatus> {
+  const res = await fetch('/api/telemetry');
+  if (!res.ok) throw await errorFromResponse(res);
+  return (await res.json()) as TelemetryStatus;
+}
+
+export async function updateTelemetryPreferences(payload: {
+  enabled?: boolean;
+  notice_seen?: boolean;
+}): Promise<TelemetryStatus> {
+  const res = await fetch('/api/telemetry', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw await errorFromResponse(res);
+  return (await res.json()) as TelemetryStatus;
+}
+
+export function sendTelemetryPing(view: string, activeSeconds: number): void {
+  if (activeSeconds <= 0) return;
+  try {
+    void fetch('/api/telemetry/ping', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ view, active_seconds: Math.round(activeSeconds) }),
+      keepalive: true,
+    }).catch(() => {});
+  } catch {
+    // Ignore local ping failures.
+  }
 }
 
 export async function uploadResume(file: File): Promise<ResumeMeta> {

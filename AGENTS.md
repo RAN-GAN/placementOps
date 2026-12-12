@@ -5,6 +5,7 @@ This repository is an **Agent-Enabled PLacementOps** designed for college placem
 ## Architecture & Principles (Inspired by career-ops)
 
 - **Local-first & Private**: No cloud database or credentials required.
+- **Anonymous Telemetry (Opt-out)**: PlacementOps sends only anonymous usage counts (`install_id` UUID, event type, `agy` feature/status/duration, drive action/status, coarse active UI minutes, OS/arch, and binary version) — never `profile.json`, company names, resumes, or notice text. Disable anytime via `placement telemetry off`, `PLACEMENT_TELEMETRY=0`, `DO_NOT_TRACK=1`, or the Setup UI toggle.
 - **Canonical Files**: `data/applications.md` (summary table), `reports/NNN-*.md` (detailed reports), and `data/status-log.tsv` (append-only ledger) are the permanent single source of truth.
 - **Derived SQLite**: `placements.db` is an index for high-speed queries from the Web Dashboard, agent assistant, and CLI.
 - **Agent Command Center**: `placement web` (or `./placement web` from source) serves the dashboard, `POST /api/upload` for documents, and `POST /api/agent/stream` to run `agy` directly with live SSE output. Conversations persist in `agent_conversations` and `agent_messages`. `placement web` injects `PLACEMENT_DATA_DIR` and `PLACEMENT_API_URL` into `agy` so CLI mutations route cleanly through the running server's HTTP API.

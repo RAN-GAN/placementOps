@@ -1,0 +1,14 @@
+{
+  "name": "placementops-telemetry",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Free-tier Cloudflare Worker + D1 anonymous telemetry and dashboard for PlacementOps",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "db:create": "wrangler d1 create placementops-telemetry",
+    "db:migrate:local": "wrangler d1 migrations apply placementops-telemetry --local",
+    "db:migrate:remote": "wrangler d1 migrations apply placementops-telemetry --remote",
+    "secret:password": "wrangler secret put DASHBOARD_PASSWORD"
+  }
+}

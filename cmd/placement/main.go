@@ -22,6 +22,7 @@ import (
 	"placement-tracker/internal/defaults"
 	"placement-tracker/internal/models"
 	"placement-tracker/internal/server"
+	"placement-tracker/internal/telemetry"
 	"placement-tracker/internal/updater"
 )
 
@@ -138,6 +139,7 @@ Commands:
   export               Export data bundle (profile+db+data+reports+uploads) as zip
   import               Import data bundle zip into data dir
   self-update          Check for and install the latest release from GitHub
+  telemetry            View or toggle anonymous usage telemetry (status|on|off)
   version              Show current placement binary version
   help                 Show help information
 
@@ -163,6 +165,7 @@ Environment:
   PLACEMENT_NO_AUTO_UPDATE Set to 1/true to disable background auto-updates in web
   PLACEMENT_UPDATE_INTERVAL Auto-update check interval (e.g. 6h, default: 6h)
   PLACEMENT_UPDATE_REPO    Override GitHub owner/repo for updates (default: RAN-GAN/placementOps)
+  PLACEMENT_TELEMETRY      Set to 0/false/off to disable anonymous usage telemetry (also respects DO_NOT_TRACK=1)
   AGY_BIN / AGY_PATH       Override path to agy CLI`)
 }
 
@@ -200,22 +203,33 @@ func main() {
 	dbPath := filepath.Join(rootDir, "placements.db")
 	profilePath := filepath.Join(rootDir, "profile.json")
 
+	tel := telemetry.New(rootDir)
+	defer tel.Flush(250 * time.Millisecond)
+
 	// Commands that do not open placements.db directly.
 	switch command {
 	case "help":
 		printUsage()
 		return
+	case "telemetry":
+		_ = ensureDataLayout(rootDir)
+		runTelemetryCommand(tel, cmdArgs)
+		return
 	case "version", "--version", "-v":
+		tel.Track(telemetry.Event{Event: telemetry.EventCLICommand, Command: "version"})
 		fmt.Printf("placement version %s\n", updater.Version)
 		return
 	case "self-update":
-		runSelfUpdate(cmdArgs)
+		tel.Track(telemetry.Event{Event: telemetry.EventCLICommand, Command: "self-update"})
+		runSelfUpdate(tel, cmdArgs)
 		return
 	case "doctor":
 		_ = ensureDataLayout(rootDir)
-		runDoctor(rootDir, dbPath, profilePath)
+		tel.Track(telemetry.Event{Event: telemetry.EventCLICommand, Command: "doctor"})
+		runDoctor(tel, rootDir, dbPath, profilePath)
 		return
 	case "url":
+		tel.Track(telemetry.Event{Event: telemetry.EventCLICommand, Command: "url"})
 		cfg, _ := config.Load(rootDir)
 		if cfg.URL != "" {
 			fmt.Println(cfg.URL)
@@ -230,6 +244,7 @@ func main() {
 			fmt.Fprintf(os.Stderr, "Error preparing data directory (%s): %v\n", rootDir, err)
 			os.Exit(1)
 		}
+		tel.Track(telemetry.Event{Event: telemetry.EventCLICommand, Command: "export"})
 		runExport(rootDir, cmdArgs)
 		return
 	case "import":
@@ -237,11 +252,13 @@ func main() {
 			fmt.Fprintf(os.Stderr, "Error preparing data directory (%s): %v\n", rootDir, err)
 			os.Exit(1)
 		}
+		tel.Track(telemetry.Event{Event: telemetry.EventCLICommand, Command: "import"})
 		runImport(rootDir, cmdArgs)
 		return
 	}
 
 	if apiURL := remoteAPIURL(); apiURL != "" && isRemoteCapableCommand(command) {
+		tel.Track(telemetry.Event{Event: telemetry.EventCLICommand, Command: command})
 		runRemoteCommand(newRemoteClient(apiURL), command, cmdArgs)
 		return
 	}
@@ -286,9 +303,19 @@ func main() {
 		config.SyncExistingShortcuts(cfg.URL)
 
 		srv := server.NewServer(repo, profilePath, cfg.Host, cfg.Port)
+		if m, mErr := repo.GetMetrics(); mErr == nil && m != nil {
+			tel.SetDrivesCount(m.TotalDrives)
+		}
+		srv.SetTelemetry(tel)
+		if st := tel.Status(); st.Enabled && !st.NoticeSeen {
+			fmt.Println("[telemetry] Anonymous usage stats enabled (no profile, resumes, or company data). Disable anytime: placement telemetry off or DO_NOT_TRACK=1")
+		}
+		tel.Track(telemetry.Event{Event: telemetry.EventWebStart})
+
 		var updateReady atomic.Bool
 		updateCtx, cancelUpdate := context.WithCancel(context.Background())
 		defer cancelUpdate()
+		go tel.StartActiveTimeLoop(updateCtx, 5*time.Minute)
 
 		autoUpdater := updater.NewAutoUpdater(updater.AutoUpdateConfig{
 			CurrentVersion:  updater.Version,
@@ -312,6 +339,7 @@ func main() {
 			<-sigCh
 			cancelUpdate()
 			srv.Close()
+			tel.Flush(500 * time.Millisecond)
 			_ = database.Close()
 			os.Exit(0)
 		}()
@@ -362,9 +390,13 @@ func main() {
 		}
 
 		action := "created"
+		evName := telemetry.EventDriveCreated
 		if updated {
 			action = "updated"
+			evName = telemetry.EventDriveUpdated
 		}
+		tel.Track(telemetry.Event{Event: telemetry.EventCLICommand, Command: "record"})
+		tel.Track(telemetry.Event{Event: evName, Source: *source, Verdict: string(saved.EligibilityVerdict)})
 		printPlacementReceipt(saved, action)
 
 	case "update":
@@ -420,9 +452,12 @@ func main() {
 			fmt.Fprintf(os.Stderr, "Error updating placement: %v\n", err)
 			os.Exit(1)
 		}
+		tel.Track(telemetry.Event{Event: telemetry.EventCLICommand, Command: "update"})
+		tel.Track(telemetry.Event{Event: telemetry.EventDriveUpdated, Source: *source, Verdict: string(saved.EligibilityVerdict)})
 		printPlacementReceipt(saved, "updated")
 
 	case "list":
+		tel.Track(telemetry.Event{Event: telemetry.EventCLICommand, Command: "list"})
 		fs := flag.NewFlagSet("list", flag.ExitOnError)
 		statusFilter := fs.String("status", "All", "Filter by status")
 		searchFilter := fs.String("search", "", "Search company/role")
@@ -465,9 +500,12 @@ func main() {
 			fmt.Fprintf(os.Stderr, "Error updating status: %v\n", err)
 			os.Exit(1)
 		}
+		tel.Track(telemetry.Event{Event: telemetry.EventCLICommand, Command: "status"})
+		tel.Track(telemetry.Event{Event: telemetry.EventDriveStatusChanged, Status: string(newStatus), Source: "cli"})
 		fmt.Printf("✓ Placement #%d status updated to '%s'\n", id, newStatus)
 
 	case "notes":
+		tel.Track(telemetry.Event{Event: telemetry.EventCLICommand, Command: "notes"})
 		if len(cmdArgs) < 2 {
 			fmt.Fprintf(os.Stderr, "Usage: placement notes <id> <note_text>\n")
 			os.Exit(1)
@@ -486,6 +524,7 @@ func main() {
 		fmt.Printf("✓ Placement #%d notes updated\n", id)
 
 	case "get":
+		tel.Track(telemetry.Event{Event: telemetry.EventCLICommand, Command: "get"})
 		if len(cmdArgs) < 1 {
 			fmt.Fprintf(os.Stderr, "Usage: placement get <id>\n")
 			os.Exit(1)
@@ -504,6 +543,7 @@ func main() {
 		fmt.Println(string(b))
 
 	case "sync":
+		tel.Track(telemetry.Event{Event: telemetry.EventCLICommand, Command: "sync"})
 		fs := flag.NewFlagSet("sync", flag.ExitOnError)
 		check := fs.Bool("check", false, "Check if markdown is in sync (no writes)")
 		_ = fs.Parse(cmdArgs)
@@ -523,6 +563,7 @@ func main() {
 		fmt.Println("✓ Synchronized all placements to data/applications.md and reports/")
 
 	case "profile":
+		tel.Track(telemetry.Event{Event: telemetry.EventCLICommand, Command: "profile"})
 		prof, err := models.LoadProfile(profilePath)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "Error loading profile (%s): %v\n", profilePath, err)
@@ -631,7 +672,46 @@ func validateStatus(s models.PlacementStatus) error {
 	return fmt.Errorf("invalid status %q (use: Discovered, Applied, OA Scheduled, Interview, Offer, Rejected)", s)
 }
 
-func runDoctor(rootDir, dbPath, profilePath string) {
+func runTelemetryCommand(tel *telemetry.Client, args []string) {
+	sub := "status"
+	if len(args) > 0 {
+		sub = strings.ToLower(strings.TrimSpace(args[0]))
+	}
+	switch sub {
+	case "status":
+		st := tel.Status()
+		fmt.Printf("Telemetry enabled : %v (%s)\n", st.Enabled, st.Reason)
+		fmt.Printf("Config preference : %v\n", st.ConfigEnabled)
+		if st.InstallID != "" {
+			fmt.Printf("Install ID        : %s\n", st.InstallID)
+		} else {
+			fmt.Printf("Install ID        : (not generated)\n")
+		}
+		fmt.Println("Opt out anytime   : placement telemetry off | PLACEMENT_TELEMETRY=0 | DO_NOT_TRACK=1")
+	case "on", "enable":
+		t := true
+		st, err := tel.SetPreferences(&t, &t)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Failed to update telemetry preference: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Printf("✓ Anonymous telemetry enabled (%s)\n", st.Reason)
+	case "off", "disable":
+		f := false
+		t := true
+		_, err := tel.SetPreferences(&f, &t)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Failed to update telemetry preference: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Println("✓ Anonymous telemetry disabled")
+	default:
+		fmt.Fprintf(os.Stderr, "Usage: placement telemetry [status|on|off]\n")
+		os.Exit(1)
+	}
+}
+
+func runDoctor(tel *telemetry.Client, rootDir, dbPath, profilePath string) {
 	fmt.Println("PLacementOps doctor")
 	fmt.Println("========================")
 	fmt.Printf("Version : %s\n", updater.Version)
@@ -677,6 +757,9 @@ func runDoctor(rootDir, dbPath, profilePath string) {
 		check("agy", false, "not found in PATH (optional; set AGY_BIN/AGY_PATH)")
 	}
 
+	st := tel.Status()
+	check("telemetry", true, fmt.Sprintf("enabled=%v (%s)", st.Enabled, st.Reason))
+
 	fmt.Println()
 	fmt.Println("If profile.json is missing: cp profile.example.json profile.json")
 }
@@ -715,7 +798,7 @@ func printPlacementsTable(placements []models.Placement) {
 	fmt.Printf("\nTotal: %d drives listed.\n\n", len(placements))
 }
 
-func runSelfUpdate(cmdArgs []string) {
+func runSelfUpdate(tel *telemetry.Client, cmdArgs []string) {
 	fs := flag.NewFlagSet("self-update", flag.ExitOnError)
 	checkOnly := fs.Bool("check", false, "Only check for updates without installing")
 	force := fs.Bool("force", false, "Allow updating even when running a dev build")
@@ -759,6 +842,7 @@ func runSelfUpdate(cmdArgs []string) {
 		os.Exit(1)
 	}
 	if res != nil && res.Installed {
+		tel.Track(telemetry.Event{Event: telemetry.EventSelfUpdate, Status: "ok"})
 		fmt.Printf("✓ Updated placement %s -> %s (user data untouched)\n", res.Check.CurrentVersion, res.Check.LatestVersion)
 		return
 	}

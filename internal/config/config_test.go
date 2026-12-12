@@ -93,7 +93,15 @@ func TestResolveAndListenPrefersPrimaryPortWhenAvailable(t *testing.T) {
 	fallbackPort := p2.Addr().(*net.TCPAddr).Port
 	_ = p2.Close()
 
-	if err := Save(dir, Config{Host: "127.0.0.1", Port: fallbackPort, URL: FormatURL(fallbackPort)}); err != nil {
+	enabled := false
+	if err := Save(dir, Config{
+		Host:                "127.0.0.1",
+		Port:                fallbackPort,
+		URL:                 FormatURL(fallbackPort),
+		InstallID:           "550e8400-e29b-41d4-a716-446655440000",
+		TelemetryEnabled:    &enabled,
+		TelemetryNoticeSeen: true,
+	}); err != nil {
 		t.Fatalf("Save: %v", err)
 	}
 
@@ -105,5 +113,14 @@ func TestResolveAndListenPrefersPrimaryPortWhenAvailable(t *testing.T) {
 
 	if cfg.Port != primaryPort {
 		t.Fatalf("expected primary port %d when free, got %d", primaryPort, cfg.Port)
+	}
+	if cfg.InstallID != "550e8400-e29b-41d4-a716-446655440000" {
+		t.Fatalf("expected InstallID preserved, got %q", cfg.InstallID)
+	}
+	if cfg.TelemetryEnabled == nil || *cfg.TelemetryEnabled {
+		t.Fatalf("expected TelemetryEnabled=false preserved, got %v", cfg.TelemetryEnabled)
+	}
+	if !cfg.TelemetryNoticeSeen {
+		t.Fatalf("expected TelemetryNoticeSeen=true preserved")
 	}
 }

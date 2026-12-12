@@ -25,6 +25,7 @@ import (
 	"placement-tracker/internal/agent"
 	"placement-tracker/internal/db"
 	"placement-tracker/internal/models"
+	"placement-tracker/internal/telemetry"
 	"placement-tracker/internal/updater"
 )
 
@@ -41,6 +42,12 @@ type Server struct {
 	agentCancels  map[string]context.CancelFunc
 	agentPool     *agent.Pool
 	resumeConvIDs map[int64]string
+	telemetry     *telemetry.Client
+}
+
+// SetTelemetry attaches an optional anonymous telemetry client to the server.
+func (s *Server) SetTelemetry(t *telemetry.Client) {
+	s.telemetry = t
 }
 
 func buildAgentExtraEnv(rootDir string, port int) []string {
@@ -123,6 +130,9 @@ func (s *Server) Close() {
 	if s.agentPool != nil {
 		s.agentPool.Close()
 	}
+	if s.telemetry != nil {
+		s.telemetry.Flush(500 * time.Millisecond)
+	}
 }
 
 func (s *Server) Handler() http.Handler {
@@ -152,6 +162,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/agent/conversations/", s.handleAgentConversationByID)
 	mux.HandleFunc("/api/resumes", s.handleResumes)
 	mux.HandleFunc("/api/resumes/", s.handleResumeRoutes)
+	mux.HandleFunc("/api/telemetry", s.handleTelemetrySettings)
+	mux.HandleFunc("/api/telemetry/ping", s.handleTelemetryPing)
 
 	// Embedded SPA Static Files
 	embeddedSub, err := fs.Sub(distFS, "dist")
@@ -290,9 +302,10 @@ func (s *Server) handlePlacements(w http.ResponseWriter, r *http.Request) {
 		if strings.TrimSpace(p.Source) == "" {
 			p.Source = "web_manual"
 		}
+		isUpdate := p.ID > 0
 		var saved *models.Placement
 		var err error
-		if p.ID > 0 {
+		if isUpdate {
 			saved, err = s.repo.MergeUpdatePlacement(p.ID, &p, p.Source)
 		} else {
 			saved, err = s.repo.AddPlacement(&p, p.Source)
@@ -301,6 +314,15 @@ func (s *Server) handlePlacements(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "failed to save placement: "+err.Error(), http.StatusInternalServerError)
 			return
 		}
+		evName := telemetry.EventDriveCreated
+		if isUpdate {
+			evName = telemetry.EventDriveUpdated
+		}
+		s.telemetry.Track(telemetry.Event{
+			Event:   evName,
+			Source:  p.Source,
+			Verdict: string(saved.EligibilityVerdict),
+		})
 		writeJSON(w, http.StatusCreated, saved)
 
 	default:
@@ -338,6 +360,15 @@ func (s *Server) handlePlacementRecord(w http.ResponseWriter, r *http.Request) {
 	if updated {
 		status = http.StatusOK
 	}
+	evName := telemetry.EventDriveCreated
+	if updated {
+		evName = telemetry.EventDriveUpdated
+	}
+	s.telemetry.Track(telemetry.Event{
+		Event:   evName,
+		Source:  source,
+		Verdict: string(saved.EligibilityVerdict),
+	})
 	writeJSON(w, status, map[string]any{
 		"placement": saved,
 		"updated":   updated,
@@ -429,6 +460,11 @@ func (s *Server) handlePlacementByID(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}
+			s.telemetry.Track(telemetry.Event{
+				Event:   telemetry.EventDriveUpdated,
+				Source:  "web",
+				Verdict: string(saved.EligibilityVerdict),
+			})
 			writeJSON(w, http.StatusOK, saved)
 
 		case http.MethodDelete:
@@ -437,6 +473,10 @@ func (s *Server) handlePlacementByID(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}
+			s.telemetry.Track(telemetry.Event{
+				Event:  telemetry.EventDriveDeleted,
+				Source: "web",
+			})
 			writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
 
 		default:
@@ -470,6 +510,11 @@ func (s *Server) handlePlacementByID(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
+		s.telemetry.Track(telemetry.Event{
+			Event:  telemetry.EventDriveStatusChanged,
+			Status: string(newStatus),
+			Source: "web",
+		})
 		writeJSON(w, http.StatusOK, map[string]string{"status": "updated"})
 
 	case "notes":

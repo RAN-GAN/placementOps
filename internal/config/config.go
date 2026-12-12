@@ -13,11 +13,14 @@ import (
 // DefaultPortCandidates defines the auto-selection fallback order.
 var DefaultPortCandidates = []int{80, 8080, 1708}
 
-// Config stores persistent local server settings under <dataDir>/config.json.
+// Config stores persistent local settings under <dataDir>/config.json.
 type Config struct {
-	Host string `json:"host"`
-	Port int    `json:"port"`
-	URL  string `json:"url"`
+	Host                string `json:"host"`
+	Port                int    `json:"port"`
+	URL                 string `json:"url"`
+	InstallID           string `json:"install_id,omitempty"`
+	TelemetryEnabled    *bool  `json:"telemetry_enabled,omitempty"`
+	TelemetryNoticeSeen bool   `json:"telemetry_notice_seen,omitempty"`
 }
 
 // ConfigPath returns the config.json path inside dataDir.
@@ -90,6 +93,8 @@ func resolveAndListenWithCandidates(dataDir, host string, requestedPort int, def
 		host = "127.0.0.1"
 	}
 
+	existing, _ := Load(dataDir)
+
 	if requestedPort > 0 {
 		addr := net.JoinHostPort(host, strconv.Itoa(requestedPort))
 		ln, err := net.Listen("tcp", addr)
@@ -97,9 +102,12 @@ func resolveAndListenWithCandidates(dataDir, host string, requestedPort int, def
 			return nil, Config{}, fmt.Errorf("listen %s: %w", addr, err)
 		}
 		cfg := Config{
-			Host: host,
-			Port: requestedPort,
-			URL:  FormatURL(requestedPort),
+			Host:                host,
+			Port:                requestedPort,
+			URL:                 FormatURL(requestedPort),
+			InstallID:           existing.InstallID,
+			TelemetryEnabled:    existing.TelemetryEnabled,
+			TelemetryNoticeSeen: existing.TelemetryNoticeSeen,
 		}
 		if err := Save(dataDir, cfg); err != nil {
 			_ = ln.Close()
@@ -108,7 +116,6 @@ func resolveAndListenWithCandidates(dataDir, host string, requestedPort int, def
 		return ln, cfg, nil
 	}
 
-	existing, _ := Load(dataDir)
 	candidates := make([]int, 0, len(defaultCandidates)+1)
 	seen := map[int]bool{}
 	// Always prefer port 80 (or the highest-priority candidate) first when available,
@@ -137,9 +144,12 @@ func resolveAndListenWithCandidates(dataDir, host string, requestedPort int, def
 			continue
 		}
 		cfg := Config{
-			Host: host,
-			Port: p,
-			URL:  FormatURL(p),
+			Host:                host,
+			Port:                p,
+			URL:                 FormatURL(p),
+			InstallID:           existing.InstallID,
+			TelemetryEnabled:    existing.TelemetryEnabled,
+			TelemetryNoticeSeen: existing.TelemetryNoticeSeen,
 		}
 		if err := Save(dataDir, cfg); err != nil {
 			_ = ln.Close()

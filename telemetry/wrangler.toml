@@ -1,0 +1,17 @@
+name = "placementops-telemetry"
+main = "src/index.ts"
+compatibility_date = "2025-12-01"
+workers_dev = true
+
+# Free-tier Cloudflare D1 database.
+# Create once with: npx wrangler d1 create placementops-telemetry
+# Then replace database_id below with the printed UUID.
+[[d1_databases]]
+binding = "DB"
+database_name = "placementops-telemetry"
+database_id = "c8b67d81-470b-44dc-81fa-c01bada5717f"
+migrations_dir = "migrations"
+
+# Free-tier daily retention cleanup (deletes raw events older than 180 days).
+[triggers]
+crons = ["0 3 * * *"]

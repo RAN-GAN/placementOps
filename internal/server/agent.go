@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -16,6 +17,7 @@ import (
 
 	"placement-tracker/internal/agent"
 	"placement-tracker/internal/models"
+	"placement-tracker/internal/telemetry"
 )
 
 type agentStreamRequest struct {
@@ -348,7 +350,11 @@ func (s *Server) handleAgentStream(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if runErr != nil {
-		status = "error"
+		if errors.Is(runErr, context.Canceled) {
+			status = "cancelled"
+		} else {
+			status = "error"
+		}
 		if errMessage == "" {
 			errMessage = runErr.Error()
 		}
@@ -396,12 +402,24 @@ func (s *Server) handleAgentStream(w http.ResponseWriter, r *http.Request) {
 
 	// duration_seconds from agy is cumulative for a warm process, so report the
 	// wall-clock time of this turn instead.
+	dur := time.Since(turnStart)
+	durMs := dur.Milliseconds()
+	hasAtt := len(attachments) > 0
+	mutated := cliMutated || pipelineDirty
+	s.telemetry.Track(telemetry.Event{
+		Event:          telemetry.EventAgentRun,
+		Feature:        "chat",
+		Status:         status,
+		DurationMs:     &durMs,
+		HasAttachments: &hasAtt,
+		DidMutateDrive: &mutated,
+	})
 	done := map[string]any{
 		"conversation_id":  conversationID,
 		"status":           status,
 		"error":            errMessage,
 		"response":         finalText,
-		"duration_seconds": time.Since(turnStart).Seconds(),
+		"duration_seconds": dur.Seconds(),
 	}
 	if result != nil {
 		done["num_turns"] = 1

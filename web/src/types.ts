@@ -181,6 +181,15 @@ export interface ResumeMeta {
   uploaded_at: string;
 }
 
+export interface TelemetryStatus {
+  enabled: boolean;
+  config_enabled: boolean;
+  notice_seen: boolean;
+  reason: string;
+  install_id?: string;
+  configured: boolean;
+}
+
 export interface OnboardingStatus {
   profile_exists: boolean;
   profile_complete: boolean;
@@ -195,6 +204,7 @@ export interface OnboardingStatus {
     uploaded_at?: string;
   };
   placements_count: number;
+  telemetry?: TelemetryStatus;
 }
 
 export interface CandidateProfile {

@@ -14,7 +14,7 @@ import { AgentDrawer, AgentRequest } from './components/AgentDrawer';
 import { ToastProvider, useToast } from './ui/Toast';
 import { ConfirmDialog } from './ui/ConfirmDialog';
 import { useHashRoute, applyFilters, ViewId } from './lib/useFilters';
-import { fetchOnboardingStatus } from './lib/api';
+import { fetchOnboardingStatus, sendTelemetryPing, updateTelemetryPreferences } from './lib/api';
 import {
   Kanban, Table2, BarChart3, Plus, RefreshCw, Sparkles,
   Target, Search, X, Command, Pencil, Compass, FileCode2,
@@ -100,6 +100,77 @@ function AppInner() {
   }, [push]);
 
   useEffect(() => { fetchData(); }, [fetchData]);
+
+  // Coarse active-time tracker (sent only to local Go server; respects opt-out)
+  const telemetryEnabled = onboardingStatus?.telemetry?.enabled !== false;
+  const activeViewKey = assistantOpen ? 'agent_drawer' : route.view;
+  const activeViewRef = useRef(activeViewKey);
+  const activeSecRef = useRef(0);
+  const lastActivityRef = useRef(Date.now());
+
+  useEffect(() => {
+    const prevView = activeViewRef.current;
+    if (prevView !== activeViewKey && activeSecRef.current > 0 && telemetryEnabled) {
+      sendTelemetryPing(prevView, activeSecRef.current);
+      activeSecRef.current = 0;
+    }
+    activeViewRef.current = activeViewKey;
+  }, [activeViewKey, telemetryEnabled]);
+
+  useEffect(() => {
+    if (!telemetryEnabled) {
+      activeSecRef.current = 0;
+      return;
+    }
+    const markActive = () => {
+      lastActivityRef.current = Date.now();
+    };
+    const flushActive = () => {
+      if (activeSecRef.current > 0) {
+        sendTelemetryPing(activeViewRef.current, activeSecRef.current);
+        activeSecRef.current = 0;
+      }
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') flushActive();
+      else markActive();
+    };
+
+    window.addEventListener('pointerdown', markActive, { passive: true });
+    window.addEventListener('keydown', markActive, { passive: true });
+    window.addEventListener('scroll', markActive, { passive: true });
+    window.addEventListener('pagehide', flushActive);
+    document.addEventListener('visibilitychange', onVisibility);
+
+    const tick = window.setInterval(() => {
+      if (document.visibilityState === 'visible' && Date.now() - lastActivityRef.current < 60_000) {
+        activeSecRef.current += 1;
+        if (activeSecRef.current >= 60) {
+          flushActive();
+        }
+      }
+    }, 1000);
+
+    return () => {
+      window.clearInterval(tick);
+      window.removeEventListener('pointerdown', markActive);
+      window.removeEventListener('keydown', markActive);
+      window.removeEventListener('scroll', markActive);
+      window.removeEventListener('pagehide', flushActive);
+      document.removeEventListener('visibilitychange', onVisibility);
+      flushActive();
+    };
+  }, [telemetryEnabled]);
+
+  const handleTelemetryChoice = async (enabled: boolean) => {
+    try {
+      const updated = await updateTelemetryPreferences({ enabled, notice_seen: true });
+      setOnboardingStatus((prev) => (prev ? { ...prev, telemetry: updated } : prev));
+      push(enabled ? 'Anonymous telemetry enabled.' : 'Anonymous telemetry disabled.', 'info');
+    } catch {
+      push('Could not save telemetry preference.', 'error');
+    }
+  };
 
   // keyboard shortcuts
   useEffect(() => {
@@ -414,6 +485,31 @@ function AppInner() {
           </button>
         </header>
 
+        {/* One-time telemetry transparency notice */}
+        {onboardingStatus?.telemetry?.configured && onboardingStatus.telemetry.enabled && !onboardingStatus.telemetry.notice_seen && (
+          <div className="flex-none border-b border-hair bg-panel/90 px-4 py-2 text-[12px] flex flex-wrap items-center justify-between gap-2">
+            <span className="text-ink-2">
+              PlacementOps sends anonymous feature &amp; OS/version counts to improve the tool — never your profile, resumes, or company data. Change anytime in Profile.
+            </span>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => void handleTelemetryChoice(false)}
+                className="h-7 rounded-control border border-hair px-2.5 text-[11px] text-ink-3 hover:border-hair-strong hover:text-white"
+              >
+                Disable
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleTelemetryChoice(true)}
+                className="h-7 rounded-control border border-hair-strong bg-[#1b1b1f] px-2.5 text-[11px] font-medium text-white hover:bg-[#25252b]"
+              >
+                Got it
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Content */}
         <main className="flex-1 min-h-0 flex flex-col overflow-hidden">
           {route.view === 'pipeline' && (
@@ -506,6 +602,11 @@ function AppInner() {
       {profileOpen && profile && (
         <ProfileEditor
           profile={profile}
+          telemetry={onboardingStatus?.telemetry}
+          onTelemetryChange={(next) => {
+            setOnboardingStatus((prev) => (prev ? { ...prev, telemetry: next } : prev));
+            push(next.config_enabled ? 'Anonymous telemetry enabled.' : 'Anonymous telemetry disabled.', 'info');
+          }}
           onClose={() => setProfileOpen(false)}
           onSave={handleSaveProfile}
           onOpenOnboarding={() => route.navigate('onboarding')}

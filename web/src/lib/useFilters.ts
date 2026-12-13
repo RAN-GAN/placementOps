@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Placement } from '../types';
 
-export type ViewId = 'pipeline' | 'table' | 'insights' | 'resumes' | 'onboarding';
+export type ViewId = 'pipeline' | 'table' | 'insights' | 'resumes' | 'mock-interview' | 'onboarding';
 export type SortKey = 'recent' | 'deadline' | 'fit' | 'package' | 'company';
 
 export interface Filters {
@@ -28,6 +28,7 @@ function parseHash(): { view: ViewId; driveId: number | null; resumeId: number |
   let view: ViewId = 'pipeline';
   if (path.includes('onboarding') || path === 'setup') view = 'onboarding';
   else if (path.includes('resume')) view = 'resumes';
+  else if (path.includes('mock-interview') || path.includes('interview')) view = 'mock-interview';
   else if (path.includes('pipeline') || path === 'kanban' || path === '') view = 'pipeline';
   else if (path.includes('table')) view = 'table';
   else if (path.includes('insights') || path === 'analytics') view = 'insights';
@@ -91,10 +92,14 @@ export function useHashRoute() {
     navigate('resumes', state.filters, { driveId: null, resumeId: resumeId ?? null, modal: null });
   }, [navigate, state.filters]);
 
+  const openMockInterview = useCallback((driveId?: number | null) => {
+    navigate('mock-interview', state.filters, { driveId: driveId ?? null, resumeId: null, modal: null });
+  }, [navigate, state.filters]);
+
   const openAdd = useCallback(() => navigate(state.view, state.filters, { driveId: state.driveId, modal: 'add' }), [navigate, state.view, state.filters, state.driveId]);
   const closeAdd = useCallback(() => navigate(state.view, state.filters, { driveId: state.driveId, modal: null, replace: true }), [navigate, state.view, state.filters, state.driveId]);
 
-  return { ...state, navigate, setFilters, openDrive, closeDrive, openResume, openAdd, closeAdd };
+  return { ...state, navigate, setFilters, openDrive, closeDrive, openResume, openMockInterview, openAdd, closeAdd };
 }
 
 export function applyFilters(placements: Placement[], filters: Filters): Placement[] {

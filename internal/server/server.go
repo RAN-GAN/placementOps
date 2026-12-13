@@ -3,8 +3,8 @@ package server
 import (
 	"bytes"
 	"context"
-	"encoding/csv"
 	"embed"
+	"encoding/csv"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -24,6 +24,7 @@ import (
 
 	"placement-tracker/internal/agent"
 	"placement-tracker/internal/db"
+	"placement-tracker/internal/interview"
 	"placement-tracker/internal/models"
 	"placement-tracker/internal/telemetry"
 	"placement-tracker/internal/updater"
@@ -33,16 +34,21 @@ import (
 var distFS embed.FS
 
 type Server struct {
-	repo          *db.Repository
-	profilePath   string
-	port          int
-	host          string
-	mu            sync.Mutex
-	httpServer    *http.Server
-	agentCancels  map[string]context.CancelFunc
-	agentPool     *agent.Pool
-	resumeConvIDs map[int64]string
-	telemetry     *telemetry.Client
+	repo              *db.Repository
+	profilePath       string
+	port              int
+	host              string
+	mu                sync.Mutex
+	httpServer        *http.Server
+	agentCancels      map[string]context.CancelFunc
+	agentPool         *agent.Pool
+	interviewMgr      *interview.Manager
+	resumeConvIDs     map[int64]string
+	telemetry         *telemetry.Client
+	versionMu         sync.Mutex
+	versionCache      *VersionStatus
+	versionCheckedAt  time.Time
+	versionCheckerCfg *updater.CheckerConfig
 }
 
 // SetTelemetry attaches an optional anonymous telemetry client to the server.
@@ -98,20 +104,26 @@ func NewServer(repo *db.Repository, profilePath string, host string, port int) *
 		port = 8080
 	}
 	rootDir := filepath.Dir(profilePath)
+	extraEnv := buildAgentExtraEnv(rootDir, port)
 	pool := agent.NewPool(agent.PoolConfig{
 		Cwd:        rootDir,
 		UploadsDir: filepath.Join(rootDir, "data", "uploads"),
 		MaxWorkers: 3,
 		IdleTTL:    10 * time.Minute,
-		ExtraEnv:   buildAgentExtraEnv(rootDir, port),
+		ExtraEnv:   extraEnv,
+	})
+	interviewMgr := interview.NewManager(interview.ManagerConfig{
+		ExtraEnv:              extraEnv,
+		EnableAutoStartSignal: true,
 	})
 	return &Server{
-		repo:        repo,
-		profilePath: profilePath,
-		host:        host,
-		port:        port,
+		repo:          repo,
+		profilePath:   profilePath,
+		host:          host,
+		port:          port,
 		agentCancels:  map[string]context.CancelFunc{},
 		agentPool:     pool,
+		interviewMgr:  interviewMgr,
 		resumeConvIDs: map[int64]string{},
 	}
 }
@@ -127,6 +139,9 @@ func (s *Server) Close() {
 		_ = httpSrv.Shutdown(ctx)
 		cancel()
 	}
+	if s.interviewMgr != nil {
+		s.interviewMgr.Close()
+	}
 	if s.agentPool != nil {
 		s.agentPool.Close()
 	}
@@ -141,6 +156,7 @@ func (s *Server) Handler() http.Handler {
 
 	// API Routes
 	mux.HandleFunc("/api/health", s.handleHealth)
+	mux.HandleFunc("/api/version", s.handleVersion)
 	mux.HandleFunc("/api/sync", s.handleSync)
 	mux.HandleFunc("/api/placements", s.handlePlacements)
 	mux.HandleFunc("/api/placements/record", s.handlePlacementRecord)
@@ -160,6 +176,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/agent/cancel", s.handleAgentCancel)
 	mux.HandleFunc("/api/agent/conversations", s.handleAgentConversations)
 	mux.HandleFunc("/api/agent/conversations/", s.handleAgentConversationByID)
+	mux.HandleFunc("/api/interview/status", s.handleInterviewStatus)
+	mux.HandleFunc("/api/interview/sessions", s.handleInterviewSessions)
+	mux.HandleFunc("/api/interview/sessions/", s.handleInterviewSessionRoutes)
+	mux.HandleFunc("/api/interview/history", s.handleInterviewHistory)
+	mux.HandleFunc("/api/interview/history/", s.handleInterviewHistoryByID)
 	mux.HandleFunc("/api/resumes", s.handleResumes)
 	mux.HandleFunc("/api/resumes/", s.handleResumeRoutes)
 	mux.HandleFunc("/api/telemetry", s.handleTelemetrySettings)
@@ -786,6 +807,20 @@ func (s *Server) handleReportContent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	content := s.loadReportBytes(p)
+
+	w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+	if r.URL.Query().Get("download") == "1" {
+		filename := fmt.Sprintf("report-%03d.md", p.ReportNumber)
+		if p.ReportPath != "" {
+			filename = filepath.Base(p.ReportPath)
+		}
+		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filename))
+	}
+	_, _ = w.Write(content)
+}
+
+func (s *Server) loadReportBytes(p *models.Placement) []byte {
 	var content []byte
 	if p.ReportPath != "" {
 		rootDir := filepath.Dir(s.profilePath)
@@ -806,19 +841,9 @@ func (s *Server) handleReportContent(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if content == nil {
-		// Fallback to on-the-fly markdown generator
 		content = []byte(db.GenerateReportMarkdown(p))
 	}
-
-	w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
-	if r.URL.Query().Get("download") == "1" {
-		filename := fmt.Sprintf("report-%03d.md", p.ReportNumber)
-		if p.ReportPath != "" {
-			filename = filepath.Base(p.ReportPath)
-		}
-		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filename))
-	}
-	_, _ = w.Write(content)
+	return content
 }
 
 func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
@@ -918,22 +943,34 @@ func writeJSON(w http.ResponseWriter, status int, data interface{}) {
 }
 
 func (s *Server) handleExportJSON(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet { http.Error(w, "method not allowed", http.StatusMethodNotAllowed); return }
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
 	list, err := s.repo.ListPlacements("All", "")
-	if err != nil { http.Error(w, err.Error(), http.StatusInternalServerError); return }
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	w.Header().Set("Content-Disposition", "attachment; filename=placements-export.json")
 	writeJSON(w, http.StatusOK, list)
 }
 
 func (s *Server) handleExportCSV(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet { http.Error(w, "method not allowed", http.StatusMethodNotAllowed); return }
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
 	list, err := s.repo.ListPlacements("All", "")
-	if err != nil { http.Error(w, err.Error(), http.StatusInternalServerError); return }
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	var buf bytes.Buffer
 	cw := csv.NewWriter(&buf)
-	_ = cw.Write([]string{"report_number","company_name","role","tier","ctc","status","eligibility_verdict","match_score","deadline","oa_date","interview_date","apply_url","source","contact_person","contact_email","follow_up_date","rejection_reason","notes"})
+	_ = cw.Write([]string{"report_number", "company_name", "role", "tier", "ctc", "status", "eligibility_verdict", "match_score", "deadline", "oa_date", "interview_date", "apply_url", "source", "contact_person", "contact_email", "follow_up_date", "rejection_reason", "notes"})
 	for _, p := range list {
-		_ = cw.Write([]string{fmt.Sprintf("%d",p.ReportNumber), p.CompanyName, p.Role, p.Tier, p.CTC, string(p.Status), string(p.EligibilityVerdict), fmt.Sprintf("%d",p.MatchScore), p.Deadline, p.OADate, p.InterviewDate, p.ApplyURL, p.Source, p.ContactPerson, p.ContactEmail, p.FollowUpDate, p.RejectionReason, p.Notes})
+		_ = cw.Write([]string{fmt.Sprintf("%d", p.ReportNumber), p.CompanyName, p.Role, p.Tier, p.CTC, string(p.Status), string(p.EligibilityVerdict), fmt.Sprintf("%d", p.MatchScore), p.Deadline, p.OADate, p.InterviewDate, p.ApplyURL, p.Source, p.ContactPerson, p.ContactEmail, p.FollowUpDate, p.RejectionReason, p.Notes})
 	}
 	cw.Flush()
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
@@ -989,8 +1026,13 @@ func isValidVerdict(v models.EligibilityVerdict) bool {
 }
 
 func (s *Server) handleAgentCancel(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost { http.Error(w, "method not allowed", http.StatusMethodNotAllowed); return }
-	var body struct{ ConversationID string `json:"conversation_id"` }
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var body struct {
+		ConversationID string `json:"conversation_id"`
+	}
 	_ = json.NewDecoder(r.Body).Decode(&body)
 	id := strings.TrimSpace(body.ConversationID)
 	s.mu.Lock()
@@ -998,7 +1040,7 @@ func (s *Server) handleAgentCancel(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 	if cancel != nil {
 		cancel()
-		writeJSON(w, http.StatusOK, map[string]string{"status":"cancelling"})
+		writeJSON(w, http.StatusOK, map[string]string{"status": "cancelling"})
 		return
 	}
 	http.Error(w, "no active run for conversation", http.StatusNotFound)

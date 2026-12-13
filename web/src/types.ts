@@ -262,3 +262,101 @@ export interface ResumeBundle {
   source_content: string;
   assistant_messages: ResumeAssistantMessage[];
 }
+
+export type InterviewState =
+  | 'starting'
+  | 'connecting_voice'
+  | 'voice_live'
+  | 'auth_required'
+  | 'stopping'
+  | 'stopped'
+  | 'error';
+
+export interface DefaultResumeInfo {
+  exists: boolean;
+  source_label?: string;
+  name?: string;
+  path?: string;
+  is_binary?: boolean;
+}
+
+export interface InterviewStatus {
+  available: boolean;
+  pty_supported: boolean;
+  path?: string;
+  version?: string;
+  authenticated?: boolean;
+  auth_detail?: string;
+  error?: string;
+  active_session_id?: string;
+  active_state?: string;
+  default_resume?: DefaultResumeInfo;
+}
+
+export interface InterviewSetupRequest {
+  placement_id?: number;
+  include_profile: boolean;
+  include_resume: boolean;
+  include_report: boolean;
+  interview_focus: string;
+  custom_company?: string;
+  custom_role?: string;
+  pasted_context?: string;
+  attachments?: UploadedFile[];
+  authorize_files?: boolean;
+  authorized_paths?: string[];
+}
+
+export interface InterviewSessionResponse {
+  session_id: string;
+  state: InterviewState;
+}
+
+export interface InterviewTurn {
+  seq?: number;
+  speaker: 'interviewer' | 'candidate' | 'system' | string;
+  text: string;
+  timestamp: number;
+}
+
+export interface MockInterviewRecord {
+  id: string;
+  placement_id?: number | null;
+  company_name: string;
+  role: string;
+  interview_focus: string;
+  status: string;
+  end_reason: string;
+  started_at: string;
+  ended_at?: string;
+  duration_seconds: number;
+  transcript: InterviewTurn[];
+  raw_log: string;
+  feedback_status: 'pending' | 'generating' | 'ready' | 'failed' | string;
+  overall_score: number;
+  verdict: string;
+  feedback_markdown: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface InterviewWSEvent {
+  type: 'output' | 'status' | 'warning' | 'error' | 'transcript';
+  state?: InterviewState;
+  code?: string;
+  message?: string;
+  data_b64?: string;
+  turn?: InterviewTurn;
+  timestamp: number;
+}
+
+export interface AppVersionStatus {
+  current_version: string;
+  latest_version?: string;
+  update_available: boolean;
+  is_dev: boolean;
+  release_url?: string;
+  published_at?: string;
+  checked_at?: string;
+  error?: string;
+}

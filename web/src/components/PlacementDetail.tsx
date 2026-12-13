@@ -9,7 +9,7 @@ import {
 import { compileToPDF } from '../lib/typstCompiler';
 import {
   X, ExternalLink, Clock, CheckCircle2, AlertTriangle, XCircle, FileText,
-  Save, Trash2, Copy, Check, History, Loader2, Download, Pencil, Sparkles, FileCode2,
+  Save, Trash2, Copy, Check, History, Loader2, Download, Pencil, Sparkles, FileCode2, Mic,
 } from 'lucide-react';
 
 interface Props {
@@ -19,6 +19,7 @@ interface Props {
   onNotesUpdate: (id: number, notes: string) => Promise<void> | void;
   onUpdateDetails: (id: number, patch: Partial<Placement>) => Promise<void>;
   onAskAgy: (placement: Placement, mode?: 'assist' | 'reverify') => void;
+  onMockInterview?: (placement: Placement) => void;
   onOpenResume?: (resumeId: number) => void;
   onDelete: (id: number) => void;
 }
@@ -116,7 +117,7 @@ function splitCsv(s: string): string[] {
   return s.split(',').map((item) => item.trim()).filter(Boolean);
 }
 
-export const PlacementDetail: React.FC<Props> = ({ placement, onClose, onStatusChange, onNotesUpdate, onUpdateDetails, onAskAgy, onOpenResume, onDelete }) => {
+export const PlacementDetail: React.FC<Props> = ({ placement, onClose, onStatusChange, onNotesUpdate, onUpdateDetails, onAskAgy, onMockInterview, onOpenResume, onDelete }) => {
   const [notes, setNotes] = useState(placement.notes || '');
   const [savedNotes, setSavedNotes] = useState(placement.notes || '');
   const [isSavingNotes, setIsSavingNotes] = useState(false);
@@ -449,6 +450,12 @@ export const PlacementDetail: React.FC<Props> = ({ placement, onClose, onStatusC
               className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-control border border-hair text-[12px] text-ink-2 hover:border-hair-strong hover:text-white transition-colors">
               <Sparkles className="w-3 h-3" />Ask Pops
             </button>
+            {onMockInterview && (
+              <button type="button" onClick={() => onMockInterview(placement)}
+                className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-control border border-hair text-[12px] text-ink-2 hover:border-hair-strong hover:text-white transition-colors">
+                <Mic className="w-3 h-3" />Mock Interview
+              </button>
+            )}
             <button type="button" onClick={() => { setEditing(false); setActiveTab('report'); }}
               className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-control border text-[12px] transition-colors ${activeTab === 'report' && !editing ? 'border-hair-strong bg-[#141416] text-white' : 'border-hair text-ink-2 hover:border-hair-strong hover:text-white'}`}>
               <FileText className="w-3 h-3" />Open report

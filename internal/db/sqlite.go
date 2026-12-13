@@ -183,6 +183,29 @@ func (d *DB) migrate() error {
 		created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 	);
 	CREATE INDEX IF NOT EXISTS idx_resume_assistant_resume ON resume_assistant_messages(resume_id);
+
+	CREATE TABLE IF NOT EXISTS mock_interviews (
+		id TEXT PRIMARY KEY,
+		placement_id INTEGER REFERENCES placements(id) ON DELETE SET NULL,
+		company_name TEXT NOT NULL DEFAULT '',
+		role TEXT NOT NULL DEFAULT '',
+		interview_focus TEXT NOT NULL DEFAULT '',
+		status TEXT NOT NULL DEFAULT 'starting',
+		end_reason TEXT NOT NULL DEFAULT '',
+		started_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+		ended_at DATETIME,
+		duration_seconds INTEGER NOT NULL DEFAULT 0,
+		transcript_json TEXT NOT NULL DEFAULT '[]',
+		raw_log TEXT NOT NULL DEFAULT '',
+		feedback_status TEXT NOT NULL DEFAULT 'pending',
+		overall_score INTEGER NOT NULL DEFAULT 0,
+		verdict TEXT NOT NULL DEFAULT '',
+		feedback_markdown TEXT NOT NULL DEFAULT '',
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+		updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+	);
+	CREATE INDEX IF NOT EXISTS idx_mock_interviews_created ON mock_interviews(created_at DESC);
+	CREATE INDEX IF NOT EXISTS idx_mock_interviews_placement ON mock_interviews(placement_id);
 	`
 	if _, err := d.Exec(schema); err != nil {
 		return err

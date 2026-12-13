@@ -1,0 +1,919 @@
+//go:build !windows
+
+package interview
+
+import (
+	"context"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/creack/pty"
+	"placement-tracker/internal/agent"
+	"placement-tracker/internal/models"
+)
+
+const maxBacklog = 256 * 1024
+
+// StagedFile describes a file explicitly authorized during setup that should be
+// staged into the isolated session directory before agy launches.
+type StagedFile struct {
+	DisplayName string
+	SourcePath  string
+}
+
+// Manager owns the active spoken mock interview PTY session.
+type Manager struct {
+	cfg ManagerConfig
+
+	mu       sync.Mutex
+	active   *Session
+	sessions map[string]*Session
+
+	probeMu sync.Mutex
+	probeAt time.Time
+	probeAv *Availability
+}
+
+// NewManager creates a mock interview PTY session manager.
+func NewManager(cfg ManagerConfig) *Manager {
+	return &Manager{
+		cfg:      cfg.withDefaults(),
+		sessions: map[string]*Session{},
+	}
+}
+
+// CheckAvailability checks agy binary, version, Google OAuth status, and PTY support.
+func (m *Manager) CheckAvailability(ctx context.Context, refresh bool) Availability {
+	av := Availability{PTYSupported: true}
+
+	binary := m.cfg.Binary
+	if binary == "" {
+		found, err := agent.FindBinary()
+		if err != nil {
+			av.Available = false
+			av.Error = err.Error() + ". Install agy or set AGY_BIN to enable spoken Mock Interviews."
+			return av
+		}
+		binary = found
+	}
+	av.Available = true
+	av.Path = binary
+
+	m.mu.Lock()
+	if m.active != nil && !m.active.IsEnded() {
+		av.ActiveSessionID = m.active.ID()
+		av.ActiveState = string(m.active.State())
+	}
+	m.mu.Unlock()
+
+	m.probeMu.Lock()
+	cached := m.probeAv
+	fresh := cached != nil && cached.Path == binary && time.Since(m.probeAt) < 30*time.Second
+	m.probeMu.Unlock()
+
+	if !refresh && fresh {
+		av.Version = cached.Version
+		av.Authenticated = cached.Authenticated
+		av.AuthMode = cached.AuthMode
+		av.AuthDetail = cached.AuthDetail
+		return av
+	}
+
+	probeCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+
+	env := filterInterviewEnv(os.Environ(), m.cfg.ExtraEnv)
+	if verOut, verErr := runProbeCmd(probeCtx, binary, env, "--version"); verErr == nil {
+		av.Version = strings.TrimSpace(verOut)
+	}
+	authOut, authErr := runProbeCmd(probeCtx, binary, env, "login", "--status")
+	authText := strings.TrimSpace(authOut)
+	if authErr == nil {
+		av.Authenticated = true
+		av.AuthMode = "cli_login"
+		if authText == "" {
+			authText = "Signed in"
+		}
+		av.AuthDetail = authText
+	} else if hasDesktopAuthSession(env) {
+		av.Authenticated = true
+		av.AuthMode = "keyring_auto"
+		av.AuthDetail = "Keyring / IDE session (auto sign-in on launch)"
+	} else {
+		av.Authenticated = false
+		av.AuthMode = "sign_in_required"
+		if authText != "" {
+			av.AuthDetail = authText
+		} else {
+			av.AuthDetail = "Not signed in; run `agy login`"
+		}
+	}
+
+	m.probeMu.Lock()
+	copyAv := av
+	m.probeAv = &copyAv
+	m.probeAt = time.Now()
+	m.probeMu.Unlock()
+
+	return av
+}
+
+func runProbeCmd(ctx context.Context, binary string, env []string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, binary, args...)
+	cmd.Env = env
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+func envLookup(env []string, key string) string {
+	for _, kv := range env {
+		if k, v, ok := strings.Cut(kv, "="); ok && k == key {
+			return v
+		}
+	}
+	return ""
+}
+
+// hasDesktopAuthSession detects Antigravity IDE / desktop keyring state on the
+// host when `agy login --status` reports not signed in yet still auto-authenticates
+// on interactive launch.
+func hasDesktopAuthSession(env []string) bool {
+	home := strings.TrimSpace(envLookup(env, "HOME"))
+	if home == "" {
+		return false
+	}
+	for _, rel := range []string{
+		filepath.Join(".config", "Antigravity"),
+		filepath.Join(".config", "antigravity"),
+		filepath.Join(".gemini", "antigravity-cli", "installation_id"),
+		filepath.Join(".gemini", "antigravity"),
+	} {
+		if _, err := os.Stat(filepath.Join(home, rel)); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// Start launches agy inside a freshly isolated session directory using a PTY.
+func (m *Manager) Start(ctx context.Context, setup SetupContext, staged []StagedFile, onEnd func(*Session)) (*Session, error) {
+	_ = ctx
+
+	binary := m.cfg.Binary
+	if binary == "" {
+		found, err := agent.FindBinary()
+		if err != nil {
+			return nil, fmt.Errorf("agy CLI unavailable: %w", err)
+		}
+		binary = found
+	}
+
+	m.mu.Lock()
+	if m.active != nil && !m.active.IsEnded() {
+		m.mu.Unlock()
+		return nil, ErrSessionActive
+	}
+	m.mu.Unlock()
+
+	sessionDir, err := os.MkdirTemp("", "placement-mock-interview-*")
+	if err != nil {
+		return nil, fmt.Errorf("failed to create isolated session directory: %w", err)
+	}
+
+	if len(staged) > 0 {
+		authDir := filepath.Join(sessionDir, "authorized")
+		if mkErr := os.MkdirAll(authDir, 0o700); mkErr != nil {
+			_ = os.RemoveAll(sessionDir)
+			return nil, fmt.Errorf("failed to create authorized file staging directory: %w", mkErr)
+		}
+		for i, sf := range staged {
+			if strings.TrimSpace(sf.SourcePath) == "" {
+				continue
+			}
+			base := filepath.Base(sf.DisplayName)
+			if base == "" || base == "." || base == string(filepath.Separator) {
+				base = fmt.Sprintf("context-%d", i+1)
+			}
+			dstPath := filepath.Join(authDir, fmt.Sprintf("%d_%s", i+1, base))
+			if copyErr := copyFile(sf.SourcePath, dstPath); copyErr != nil {
+				_ = os.RemoveAll(sessionDir)
+				return nil, fmt.Errorf("failed to stage authorized file %q: %w", sf.DisplayName, copyErr)
+			}
+			setup.AuthorizedPaths = append(setup.AuthorizedPaths, filepath.ToSlash(filepath.Join("authorized", filepath.Base(dstPath))))
+		}
+	}
+
+	prompt := BuildInterviewPrompt(setup)
+	if writeErr := os.WriteFile(filepath.Join(sessionDir, "GEMINI.md"), []byte(prompt), 0o600); writeErr != nil {
+		_ = os.RemoveAll(sessionDir)
+		return nil, fmt.Errorf("failed to stage interview instructions: %w", writeErr)
+	}
+	cmd := exec.Command(binary)
+	cmd.Dir = sessionDir
+	cmd.Env = filterInterviewEnv(os.Environ(), m.cfg.ExtraEnv)
+
+	ptmx, err := pty.StartWithSize(cmd, &pty.Winsize{
+		Rows: defaultPTYRows,
+		Cols: defaultPTYCols,
+	})
+	if err != nil {
+		_ = os.RemoveAll(sessionDir)
+		return nil, fmt.Errorf("failed to allocate PTY for agy: %w", err)
+	}
+
+	now := time.Now().UTC()
+	s := &Session{
+		id:         newSessionID(),
+		cfg:        m.cfg,
+		cmd:        cmd,
+		ptmx:       ptmx,
+		sessionDir: sessionDir,
+		startedAt:  now,
+		state:      StateStarting,
+		analyzer:   newOutputAnalyzer(),
+		subs:       map[chan Event]struct{}{},
+		readDone:   make(chan struct{}),
+		exited:     make(chan struct{}),
+		stopCh:     make(chan struct{}),
+		onEnd:      onEnd,
+	}
+
+	s.recordEvent(Event{
+		Type:      "status",
+		State:     StateStarting,
+		Code:      "usage_reminder",
+		Message:   "Preparing agy in an isolated directory... Wait for 'Interview Started' before speaking. Watch `/usage` on trial Pro quotas.",
+		Timestamp: now.UnixMilli(),
+	})
+
+	m.mu.Lock()
+	m.active = s
+	m.sessions[s.id] = s
+	m.mu.Unlock()
+
+	go s.readLoop()
+	go s.waitLoop(func() {
+		m.mu.Lock()
+		if m.active == s {
+			m.active = nil
+		}
+		m.mu.Unlock()
+	})
+	go s.authWatchdogLoop()
+	if !m.cfg.DisableAutoVoice {
+		go s.autoTriggerVoiceLoop()
+	}
+
+	return s, nil
+}
+
+// Get returns a session by ID.
+func (m *Manager) Get(id string) (*Session, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s, ok := m.sessions[id]
+	if !ok {
+		return nil, ErrSessionNotFound
+	}
+	return s, nil
+}
+
+// Close stops any active session and waits for process cleanup.
+func (m *Manager) Close() {
+	m.mu.Lock()
+	s := m.active
+	m.mu.Unlock()
+	if s != nil {
+		_ = s.StopWithReason("server_shutdown")
+	}
+}
+
+// Session represents one live agy PTY mock interview process.
+type Session struct {
+	id         string
+	cfg        ManagerConfig
+	cmd        *exec.Cmd
+	ptmx       *os.File
+	sessionDir string
+	startedAt  time.Time
+	onEnd      func(*Session)
+
+	mu              sync.Mutex
+	state           SessionState
+	endReason       string
+	ended           bool
+	endedAt         time.Time
+	exitErr         error
+	ptyClosed       bool
+	voiceSent       bool
+	trustSent       bool
+	startSignalSent bool
+	agentEndSent    bool
+	lastOutputAt    time.Time
+	analyzer        *outputAnalyzer
+	backlog         []Event
+	backlogSz       int
+	subs            map[chan Event]struct{}
+
+	stopOnce sync.Once
+	stopCh   chan struct{}
+	readDone chan struct{}
+	exited   chan struct{}
+}
+
+// ID returns the session identifier.
+func (s *Session) ID() string { return s.id }
+
+// SessionDir returns the isolated temporary workspace path for the session.
+func (s *Session) SessionDir() string { return s.sessionDir }
+
+// StartedAt returns the UTC start time of the session.
+func (s *Session) StartedAt() time.Time { return s.startedAt }
+
+// State returns the current session state.
+func (s *Session) State() SessionState {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.state
+}
+
+// EndReason returns why the session ended (e.g., user_stopped, agent_ended, disconnected).
+func (s *Session) EndReason() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.endReason
+}
+
+// EndedAt returns when the process exited.
+func (s *Session) EndedAt() time.Time {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.endedAt
+}
+
+// IsEnded reports whether the underlying process has exited.
+func (s *Session) IsEnded() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.ended
+}
+
+// TranscriptSnapshot returns a copy of parsed speaker turns and cleaned raw lines.
+func (s *Session) TranscriptSnapshot() ([]models.InterviewTurn, string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.analyzer.transcript.snapshot()
+}
+
+// Subscribe registers a live event listener and returns buffered replay events
+// plus an unsubscribe callback.
+func (s *Session) Subscribe() ([]Event, <-chan Event, func()) {
+	ch := make(chan Event, 128)
+	s.mu.Lock()
+	replay := make([]Event, len(s.backlog))
+	copy(replay, s.backlog)
+	if !s.ended {
+		s.subs[ch] = struct{}{}
+	} else {
+		close(ch)
+	}
+	s.mu.Unlock()
+
+	unsub := func() {
+		s.mu.Lock()
+		if _, ok := s.subs[ch]; ok {
+			delete(s.subs, ch)
+			close(ch)
+		}
+		s.mu.Unlock()
+	}
+	return replay, ch, unsub
+}
+
+// SendRaw writes raw terminal input (such as xterm.js capability query replies)
+// directly to the PTY without appending a carriage return.
+func (s *Session) SendRaw(data string) error {
+	if data == "" {
+		return nil
+	}
+	return s.writePTY([]byte(data))
+}
+
+// SendNote writes a mid-session text note or instruction to the PTY followed by CR
+// and records it explicitly in the speaker transcript.
+func (s *Session) SendNote(text string) error {
+	cleaned := strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", " "), "\n", " "))
+	if cleaned == "" {
+		return fmt.Errorf("note text is empty")
+	}
+	if err := s.writePTY([]byte(cleaned)); err != nil {
+		return err
+	}
+
+	turn := models.InterviewTurn{
+		Speaker:   "candidate",
+		Text:      "[Note] " + cleaned,
+		Timestamp: time.Now().UnixMilli(),
+	}
+	s.mu.Lock()
+	turn = s.analyzer.transcript.appendExplicit(turn)
+	s.mu.Unlock()
+	s.recordEvent(Event{
+		Type:      "transcript",
+		Turn:      &turn,
+		Timestamp: turn.Timestamp,
+	})
+
+	time.Sleep(150 * time.Millisecond)
+	return s.writePTY([]byte("\r"))
+}
+
+// TriggerVoice sends `/voice live` followed by a brief pause and CR so Ink's
+// slash-command autocomplete submits the full command reliably.
+func (s *Session) TriggerVoice() error {
+	s.mu.Lock()
+	s.voiceSent = true
+	if s.state == StateStarting {
+		s.state = StateConnectingVoice
+	}
+	s.mu.Unlock()
+	s.recordEvent(Event{
+		Type:      "status",
+		State:     StateConnectingVoice,
+		Code:      "connecting_voice",
+		Message:   "Starting /voice live...",
+		Timestamp: time.Now().UnixMilli(),
+	})
+	return s.writeSlashCommand("/voice live")
+}
+
+func (s *Session) writeLineWithPause(line string) error {
+	if err := s.writePTY([]byte(line)); err != nil {
+		return err
+	}
+	time.Sleep(150 * time.Millisecond)
+	return s.writePTY([]byte("\r"))
+}
+
+func (s *Session) writeSlashCommand(cmd string) error {
+	return s.writeLineWithPause(cmd)
+}
+
+// Resize updates the PTY window dimensions and virtual transcript screen.
+func (s *Session) Resize(cols, rows uint16) error {
+	if cols == 0 || rows == 0 {
+		return nil
+	}
+	s.mu.Lock()
+	ptmx := s.ptmx
+	closed := s.ptyClosed || s.ended
+	if s.analyzer != nil && s.analyzer.transcript != nil {
+		s.analyzer.transcript.resize(int(cols), int(rows))
+	}
+	s.mu.Unlock()
+	if closed || ptmx == nil {
+		return nil
+	}
+	return pty.Setsize(ptmx, &pty.Winsize{Rows: rows, Cols: cols})
+}
+
+// Stop stops the session with reason "user_stopped".
+func (s *Session) Stop() error {
+	return s.StopWithReason("user_stopped")
+}
+
+// StopWithReason executes clean teardown: `/voice stop`, interrupt/close PTY,
+// process-group termination escalation if needed, process reap, and temp cleanup.
+func (s *Session) StopWithReason(reason string) error {
+	s.stopOnce.Do(func() {
+		close(s.stopCh)
+
+		s.mu.Lock()
+		alreadyEnded := s.ended
+		if s.endReason == "" {
+			s.endReason = reason
+		}
+		if !alreadyEnded {
+			s.state = StateStopping
+		}
+		s.mu.Unlock()
+
+		if !alreadyEnded {
+			msg := "Stopping voice session (/voice stop)..."
+			if reason == "agent_ended" {
+				msg = "Interviewer ended the mock interview. Wrapping up voice mode..."
+			}
+			s.recordEvent(Event{
+				Type:      "status",
+				State:     StateStopping,
+				Code:      "voice_stopping",
+				Message:   msg,
+				Timestamp: time.Now().UnixMilli(),
+			})
+
+			// 1. Gracefully ask agy to stop live voice mode first (with slash-menu pause).
+			_ = s.writeSlashCommand("/voice stop")
+			if !s.waitExit(s.cfg.StopVoiceGrace) {
+				// 2. Ask TUI to exit cleanly and send Ctrl+C interrupt.
+				_ = s.writeSlashCommand("/exit")
+				_ = s.writePTY([]byte("\x03"))
+				_ = s.waitExit(s.cfg.StopExitGrace)
+			}
+
+			// 3. Close PTY master fd (delivers SIGHUP to controlling session).
+			s.closePTY()
+
+			// 4. Escalate to process group SIGTERM -> SIGKILL if still alive.
+			if !s.waitExit(s.cfg.KillGrace) {
+				s.signalGroup(syscall.SIGTERM)
+				if !s.waitExit(s.cfg.KillGrace) {
+					s.signalGroup(syscall.SIGKILL)
+					<-s.exited
+				}
+			}
+		} else {
+			s.closePTY()
+		}
+
+		<-s.exited
+		_ = os.RemoveAll(s.sessionDir)
+	})
+	<-s.exited
+	return nil
+}
+
+func (s *Session) writePTY(data []byte) error {
+	s.mu.Lock()
+	ptmx := s.ptmx
+	closed := s.ptyClosed || s.ended
+	s.mu.Unlock()
+	if closed || ptmx == nil {
+		return fmt.Errorf("interview session is not running")
+	}
+	_, err := ptmx.Write(data)
+	return err
+}
+
+func (s *Session) closePTY() {
+	s.mu.Lock()
+	if !s.ptyClosed && s.ptmx != nil {
+		s.ptyClosed = true
+		_ = s.ptmx.Close()
+	}
+	s.mu.Unlock()
+}
+
+func (s *Session) signalGroup(sig syscall.Signal) {
+	if s.cmd != nil && s.cmd.Process != nil && s.cmd.Process.Pid > 0 {
+		_ = syscall.Kill(-s.cmd.Process.Pid, sig)
+	}
+}
+
+func (s *Session) waitExit(d time.Duration) bool {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-s.exited:
+		return true
+	case <-timer.C:
+		return false
+	}
+}
+
+func (s *Session) authWatchdogLoop() {
+	timer := time.NewTimer(s.cfg.AuthGrace)
+	defer timer.Stop()
+
+	select {
+	case <-s.stopCh:
+		return
+	case <-s.exited:
+		return
+	case <-timer.C:
+	}
+
+	s.mu.Lock()
+	emitAuth := !s.ended && !s.ptyClosed && !s.analyzer.authEmitted && s.analyzer.inLoginMenu && !s.analyzer.sawSignedIn
+	if emitAuth {
+		s.analyzer.authEmitted = true
+		if s.state != StateStopping && s.state != StateStopped {
+			s.state = StateAuthRequired
+		}
+	}
+	s.mu.Unlock()
+
+	if emitAuth {
+		s.recordEvent(Event{
+			Type:      "status",
+			State:     StateAuthRequired,
+			Code:      "auth_required",
+			Message:   "agy did not auto-sign in from keyring. Run `agy login` in a terminal (or complete the sign-in prompt in the terminal below) and restart.",
+			Timestamp: time.Now().UnixMilli(),
+		})
+	}
+}
+
+func (s *Session) autoTriggerVoiceLoop() {
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-s.stopCh:
+			return
+		case <-s.exited:
+			return
+		case <-ticker.C:
+		}
+
+		s.mu.Lock()
+		if s.ended || s.ptyClosed || s.voiceSent || s.state == StateStopping || s.state == StateStopped {
+			s.mu.Unlock()
+			return
+		}
+		ready := s.analyzer.readyToTriggerVoice()
+		quietFor := time.Since(s.lastOutputAt)
+		shouldTrigger := ready && !s.lastOutputAt.IsZero() && quietFor >= s.cfg.VoiceTriggerDelay
+		if shouldTrigger {
+			s.voiceSent = true
+			if s.state == StateStarting {
+				s.state = StateConnectingVoice
+			}
+		}
+		s.mu.Unlock()
+
+		if shouldTrigger {
+			s.recordEvent(Event{
+				Type:      "status",
+				State:     StateConnectingVoice,
+				Code:      "connecting_voice",
+				Message:   "Starting /voice live...",
+				Timestamp: time.Now().UnixMilli(),
+			})
+			_ = s.writeSlashCommand("/voice live")
+			return
+		}
+	}
+}
+
+func (s *Session) scheduleStartSignal() {
+	go func() {
+		timer := time.NewTimer(s.cfg.VoiceStartSignalDelay)
+		defer timer.Stop()
+		select {
+		case <-s.stopCh:
+			return
+		case <-s.exited:
+			return
+		case <-timer.C:
+		}
+		s.mu.Lock()
+		canSend := !s.ended && !s.ptyClosed && s.state == StateVoiceLive
+		if canSend && s.analyzer != nil && s.analyzer.transcript != nil {
+			s.analyzer.transcript.setExpectingAutoStart(true)
+		}
+		s.mu.Unlock()
+		if canSend {
+			_ = s.writeLineWithPause(autoStartSignal)
+		}
+	}()
+}
+
+func (s *Session) scheduleAgentEnd() {
+	go func() {
+		timer := time.NewTimer(s.cfg.AgentEndGrace)
+		defer timer.Stop()
+		select {
+		case <-s.stopCh:
+			return
+		case <-s.exited:
+			return
+		case <-timer.C:
+		}
+		_ = s.StopWithReason("agent_ended")
+	}()
+}
+
+func (s *Session) readLoop() {
+	defer close(s.readDone)
+	buf := make([]byte, 8192)
+	for {
+		n, err := s.ptmx.Read(buf)
+		if n > 0 {
+			chunk := make([]byte, n)
+			copy(chunk, buf[:n])
+
+			s.recordEvent(Event{
+				Type:      "output",
+				DataB64:   base64.StdEncoding.EncodeToString(chunk),
+				Timestamp: time.Now().UnixMilli(),
+			})
+
+			s.mu.Lock()
+			s.lastOutputAt = time.Now()
+			derived, needsTrustConfirm, endRequested := s.analyzer.feed(chunk)
+			sendTrust := false
+			if needsTrustConfirm && !s.trustSent {
+				s.trustSent = true
+				sendTrust = true
+			}
+			triggerAgentEnd := false
+			if endRequested && !s.agentEndSent {
+				s.agentEndSent = true
+				triggerAgentEnd = true
+			}
+			s.mu.Unlock()
+
+			if sendTrust {
+				_ = s.writePTY([]byte("\r"))
+			}
+
+			for _, ev := range derived {
+				triggerStartSignal := false
+				if ev.State != "" {
+					s.mu.Lock()
+					if s.state != StateStopping && s.state != StateStopped {
+						s.state = ev.State
+						if ev.State == StateVoiceLive && s.cfg.EnableAutoStartSignal && !s.startSignalSent {
+							s.startSignalSent = true
+							triggerStartSignal = true
+						}
+					}
+					s.mu.Unlock()
+				}
+				s.recordEvent(ev)
+				if triggerStartSignal {
+					s.scheduleStartSignal()
+				}
+			}
+
+			if triggerAgentEnd {
+				s.scheduleAgentEnd()
+			}
+		}
+		if err != nil {
+			if !errors.Is(err, io.EOF) && !errors.Is(err, os.ErrClosed) {
+				if !strings.Contains(strings.ToLower(err.Error()), "input/output error") {
+					s.mu.Lock()
+					stopping := s.state == StateStopping || s.ended
+					s.mu.Unlock()
+					if !stopping {
+						s.recordEvent(Event{
+							Type:      "error",
+							Code:      "pty_read_error",
+							Message:   "PTY stream error: " + err.Error(),
+							Timestamp: time.Now().UnixMilli(),
+						})
+					}
+				}
+			}
+			return
+		}
+	}
+}
+
+func (s *Session) waitLoop(onExit func()) {
+	err := s.cmd.Wait()
+
+	drainTimer := time.NewTimer(150 * time.Millisecond)
+	select {
+	case <-s.readDone:
+		drainTimer.Stop()
+	case <-drainTimer.C:
+		s.closePTY()
+		<-s.readDone
+	}
+	s.closePTY()
+
+	s.mu.Lock()
+	wasStopping := s.state == StateStopping
+	reason := s.endReason
+	s.ended = true
+	s.endedAt = time.Now().UTC()
+	s.exitErr = err
+	var finalState SessionState
+	var finalCode, finalMsg string
+	if wasStopping || err == nil {
+		finalState = StateStopped
+		finalCode = "voice_stopped"
+		if reason == "agent_ended" {
+			finalMsg = "Interview ended by the interviewer. Saving transcript & generating feedback..."
+		} else {
+			if reason == "" {
+				s.endReason = "user_stopped"
+			}
+			finalMsg = "Interview ended cleanly. Saving transcript & generating feedback..."
+		}
+	} else if s.state == StateAuthRequired {
+		finalState = StateAuthRequired
+		finalCode = "auth_required"
+		if reason == "" {
+			s.endReason = "auth_required"
+		}
+		finalMsg = "Session exited — Google account authentication is required for /voice live (`agy login`)."
+	} else {
+		finalState = StateError
+		finalCode = "process_exited"
+		if reason == "" {
+			s.endReason = "error"
+		}
+		finalMsg = fmt.Sprintf("agy exited unexpectedly: %v", err)
+	}
+	s.state = finalState
+
+	endTurn := models.InterviewTurn{
+		Speaker:   "system",
+		Text:      finalMsg,
+		Timestamp: time.Now().UnixMilli(),
+	}
+	endTurn = s.analyzer.transcript.appendExplicit(endTurn)
+	s.mu.Unlock()
+
+	s.recordEvent(Event{
+		Type:      "transcript",
+		Turn:      &endTurn,
+		Timestamp: endTurn.Timestamp,
+	})
+	s.recordEvent(Event{
+		Type:      "status",
+		State:     finalState,
+		Code:      finalCode,
+		Message:   finalMsg,
+		Timestamp: time.Now().UnixMilli(),
+	})
+
+	s.mu.Lock()
+	for ch := range s.subs {
+		delete(s.subs, ch)
+		close(ch)
+	}
+	s.mu.Unlock()
+
+	close(s.exited)
+	_ = os.RemoveAll(s.sessionDir)
+	if onExit != nil {
+		onExit()
+	}
+	if s.onEnd != nil {
+		s.onEnd(s)
+	}
+}
+
+func (s *Session) recordEvent(ev Event) {
+	s.mu.Lock()
+	if ev.Type == "output" {
+		s.backlog = append(s.backlog, ev)
+		s.backlogSz += len(ev.DataB64)
+		for s.backlogSz > maxBacklog && len(s.backlog) > 1 {
+			s.backlogSz -= len(s.backlog[0].DataB64)
+			s.backlog = s.backlog[1:]
+		}
+	} else {
+		s.backlog = append(s.backlog, ev)
+	}
+
+	for ch := range s.subs {
+		select {
+		case ch <- ev:
+		default:
+			if ev.Type != "output" {
+				select {
+				case <-ch:
+				default:
+				}
+				select {
+				case ch <- ev:
+				default:
+				}
+			}
+		}
+	}
+	s.mu.Unlock()
+}
+
+func copyFile(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		_ = out.Close()
+		return err
+	}
+	return out.Close()
+}

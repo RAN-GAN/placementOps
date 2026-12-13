@@ -2,6 +2,11 @@ import {
   AgentConversation,
   AgentMessage,
   AgentStatus,
+  AppVersionStatus,
+  InterviewSessionResponse,
+  InterviewSetupRequest,
+  InterviewStatus,
+  MockInterviewRecord,
   OnboardingStatus,
   ResumeBundle,
   ResumeMeta,
@@ -327,4 +332,74 @@ async function consumeSSEStream(res: Response, handlers: AgentStreamHandlers): P
 
   buffer += decoder.decode();
   if (buffer.trim()) dispatch(buffer);
+}
+
+export async function fetchInterviewStatus(refresh = false): Promise<InterviewStatus> {
+  const res = await fetch(`/api/interview/status${refresh ? '?refresh=1' : ''}`);
+  if (!res.ok) throw await errorFromResponse(res);
+  return (await res.json()) as InterviewStatus;
+}
+
+export async function fetchInterviewHistory(placementId?: number): Promise<MockInterviewRecord[]> {
+  const qs = placementId ? `?placement_id=${placementId}` : '';
+  const res = await fetch(`/api/interview/history${qs}`);
+  if (!res.ok) throw await errorFromResponse(res);
+  return (await res.json()) as MockInterviewRecord[];
+}
+
+export async function fetchInterviewRecord(id: string): Promise<MockInterviewRecord> {
+  const res = await fetch(`/api/interview/history/${encodeURIComponent(id)}`);
+  if (!res.ok) throw await errorFromResponse(res);
+  return (await res.json()) as MockInterviewRecord;
+}
+
+export async function regenerateInterviewFeedback(id: string): Promise<void> {
+  const res = await fetch(`/api/interview/history/${encodeURIComponent(id)}/feedback`, {
+    method: 'POST',
+  });
+  if (!res.ok) throw await errorFromResponse(res);
+}
+
+export async function deleteInterviewRecord(id: string): Promise<void> {
+  const res = await fetch(`/api/interview/history/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+  if (!res.ok) throw await errorFromResponse(res);
+}
+
+export async function createInterviewSession(payload: InterviewSetupRequest): Promise<InterviewSessionResponse> {
+  const res = await fetch('/api/interview/sessions', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw await errorFromResponse(res);
+  return (await res.json()) as InterviewSessionResponse;
+}
+
+export async function sendInterviewNote(sessionId: string, text: string): Promise<void> {
+  const res = await fetch(`/api/interview/sessions/${encodeURIComponent(sessionId)}/note`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text }),
+  });
+  if (!res.ok) throw await errorFromResponse(res);
+}
+
+export async function stopInterviewSession(sessionId: string): Promise<void> {
+  const res = await fetch(`/api/interview/sessions/${encodeURIComponent(sessionId)}/stop`, {
+    method: 'POST',
+  });
+  if (!res.ok) throw await errorFromResponse(res);
+}
+
+export function getInterviewWSURL(sessionId: string): string {
+  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  return `${proto}//${window.location.host}/api/interview/sessions/${encodeURIComponent(sessionId)}/ws`;
+}
+
+export async function fetchVersionStatus(refresh = false): Promise<AppVersionStatus> {
+  const res = await fetch(`/api/version${refresh ? '?refresh=1' : ''}`);
+  if (!res.ok) throw await errorFromResponse(res);
+  return (await res.json()) as AppVersionStatus;
 }

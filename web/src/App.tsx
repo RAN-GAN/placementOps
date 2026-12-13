@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Placement, PlacementMetrics, CandidateProfile, PlacementStatus, UploadedFile, OnboardingStatus,
+  Placement, PlacementMetrics, CandidateProfile, PlacementStatus, UploadedFile, OnboardingStatus, AppVersionStatus,
 } from './types';
 import { KanbanBoard } from './components/KanbanBoard';
 import { TableView } from './components/TableView';
@@ -10,14 +10,15 @@ import { AddPlacementModal } from './components/AddPlacementModal';
 import { ProfileEditor } from './components/ProfileEditor';
 import { OnboardingView } from './components/OnboardingView';
 import { ResumeEditorView } from './components/ResumeEditorView';
+import { MockInterviewView } from './components/MockInterviewView';
 import { AgentDrawer, AgentRequest } from './components/AgentDrawer';
 import { ToastProvider, useToast } from './ui/Toast';
 import { ConfirmDialog } from './ui/ConfirmDialog';
 import { useHashRoute, applyFilters, ViewId } from './lib/useFilters';
-import { fetchOnboardingStatus, sendTelemetryPing, updateTelemetryPreferences } from './lib/api';
+import { fetchOnboardingStatus, fetchVersionStatus, sendTelemetryPing, updateTelemetryPreferences } from './lib/api';
 import {
   Kanban, Table2, BarChart3, Plus, RefreshCw, Sparkles,
-  Target, Search, X, Command, Pencil, Compass, FileCode2,
+  Target, Search, X, Command, Pencil, Compass, FileCode2, Mic,
 } from 'lucide-react';
 
 const NAV: { id: ViewId; label: string; Icon: typeof Kanban }[] = [
@@ -25,6 +26,7 @@ const NAV: { id: ViewId; label: string; Icon: typeof Kanban }[] = [
   { id: 'table', label: 'Table', Icon: Table2 },
   { id: 'insights', label: 'Insights', Icon: BarChart3 },
   { id: 'resumes', label: 'Resume Editor', Icon: FileCode2 },
+  { id: 'mock-interview', label: 'Mock Interview', Icon: Mic },
   { id: 'onboarding', label: 'Setup', Icon: Compass },
 ];
 
@@ -43,6 +45,8 @@ function AppInner() {
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [agentRequest, setAgentRequest] = useState<AgentRequest | null>(null);
   const [health, setHealth] = useState<{ ok: boolean; message: string }>({ ok: true, message: 'checking…' });
+  const [versionInfo, setVersionInfo] = useState<AppVersionStatus | null>(null);
+  const [versionChecking, setVersionChecking] = useState(false);
   const [confirm, setConfirm] = useState<{ title: string; body: string; onConfirm: () => void } | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteQ, setPaletteQ] = useState('');
@@ -86,6 +90,9 @@ function AppInner() {
       if (healthRes && healthRes.ok) {
         const h = await healthRes.json();
         setHealth({ ok: true, message: h.db_ok ? `db ok · ${h.placements_count ?? 0} records` : 'db issue' });
+        if (typeof h.version === 'string' && h.version) {
+          setVersionInfo((prev) => prev || { current_version: h.version, update_available: false, is_dev: h.version === 'dev' });
+        }
       } else {
         // fallback: if metrics loaded, we are connected
         setHealth(metricsRes.ok ? { ok: true, message: 'connected' } : { ok: false, message: 'offline' });
@@ -100,6 +107,33 @@ function AppInner() {
   }, [push]);
 
   useEffect(() => { fetchData(); }, [fetchData]);
+
+  const checkVersion = useCallback(async (refresh = false) => {
+    setVersionChecking(true);
+    try {
+      const next = await fetchVersionStatus(refresh);
+      setVersionInfo(next);
+      if (refresh) {
+        if (next.update_available && next.latest_version) {
+          push(`Update available: ${next.current_version} → ${next.latest_version}`, 'info');
+        } else if (next.error) {
+          push(`Version ${next.current_version} (release check unavailable)`, 'info');
+        } else if (next.is_dev) {
+          push(next.latest_version ? `Dev build (latest release ${next.latest_version})` : 'Running dev build', 'info');
+        } else {
+          push(`Up to date (${next.current_version})`, 'success');
+        }
+      }
+    } catch {
+      // Non-fatal: keep baseline version from /api/health if available.
+    } finally {
+      setVersionChecking(false);
+    }
+  }, [push]);
+
+  useEffect(() => {
+    void checkVersion(false);
+  }, [checkVersion]);
 
   // Coarse active-time tracker (sent only to local Go server; respects opt-out)
   const telemetryEnabled = onboardingStatus?.telemetry?.enabled !== false;
@@ -192,6 +226,7 @@ function AppInner() {
           if (k === 'b') route.navigate('table');
           if (k === 'i') route.navigate('insights');
           if (k === 'r') route.navigate('resumes');
+          if (k === 'm') route.navigate('mock-interview');
           window.removeEventListener('keydown', handler, true);
         };
         window.addEventListener('keydown', handler, true);
@@ -340,6 +375,7 @@ function AppInner() {
       { id: 'a-table', label: 'Go to Table', run: () => route.navigate('table') },
       { id: 'a-insights', label: 'Go to Insights', run: () => route.navigate('insights') },
       { id: 'a-resumes', label: 'Go to Resume Editor', run: () => route.navigate('resumes') },
+      { id: 'a-mock', label: 'Go to Mock Interview', run: () => route.navigate('mock-interview') },
       { id: 'a-add', label: 'Add a drive', run: () => route.openAdd() },
       { id: 'a-onboarding', label: 'Run onboarding / Import resume', run: () => route.navigate('onboarding') },
       { id: 'a-profile', label: 'Edit profile', run: () => (profile ? setProfileOpen(true) : route.navigate('onboarding')) },
@@ -431,6 +467,48 @@ function AppInner() {
             <span className={`w-1.5 h-1.5 rounded-full ${health.ok ? 'bg-ok' : 'bg-bad'}`} />
             <span className="truncate">{health.message}</span>
           </div>
+          {versionInfo && (
+            <div className="flex items-center justify-between gap-1.5 text-[10px] text-ink-3">
+              <div className="min-w-0 flex items-center gap-1.5 truncate">
+                <span className="font-mono text-ink-2 shrink-0">
+                  {versionInfo.current_version || 'dev'}
+                </span>
+                {versionInfo.update_available && versionInfo.latest_version ? (
+                  <a
+                    href={versionInfo.release_url || 'https://github.com/RAN-GAN/placementOps/releases'}
+                    target="_blank"
+                    rel="noreferrer"
+                    title={`New release ${versionInfo.latest_version} available — run "placement update" or download`}
+                    className="truncate rounded border border-[#4a3512] bg-[#1a1306] px-1.5 py-px font-mono text-[9.5px] text-warn hover:border-warn"
+                  >
+                    Update {versionInfo.latest_version}
+                  </a>
+                ) : versionInfo.latest_version && !versionInfo.is_dev ? (
+                  <span className="text-ok truncate" title={`Running latest release ${versionInfo.latest_version}`}>
+                    · Latest
+                  </span>
+                ) : versionInfo.latest_version && versionInfo.is_dev ? (
+                  <span className="text-ink-4 truncate" title={`Latest release is ${versionInfo.latest_version}`}>
+                    · rel {versionInfo.latest_version}
+                  </span>
+                ) : versionInfo.error ? (
+                  <span className="text-ink-4 truncate" title={versionInfo.error}>
+                    · offline
+                  </span>
+                ) : null}
+              </div>
+              <button
+                type="button"
+                onClick={() => void checkVersion(true)}
+                disabled={versionChecking}
+                title="Check for updates"
+                aria-label="Check for updates"
+                className="grid h-5 w-5 shrink-0 place-items-center rounded text-ink-4 hover:text-ink disabled:opacity-50"
+              >
+                <RefreshCw className={`h-2.5 w-2.5 ${versionChecking ? 'animate-spin' : ''}`} />
+              </button>
+            </div>
+          )}
         </div>
       </aside>
 
@@ -446,6 +524,18 @@ function AppInner() {
           </div>
 
           <div className="hidden lg:block text-[15px] font-semibold tracking-[-0.015em] text-ink">{activeLabel}</div>
+
+          {versionInfo?.update_available && versionInfo.latest_version && (
+            <a
+              href={versionInfo.release_url || 'https://github.com/RAN-GAN/placementOps/releases'}
+              target="_blank"
+              rel="noreferrer"
+              title={`Update available (${versionInfo.current_version} → ${versionInfo.latest_version}). Run "placement update" in terminal.`}
+              className="lg:hidden inline-flex items-center rounded-control border border-[#4a3512] bg-[#1a1306] px-2 py-1 font-mono text-[10.5px] text-warn shrink-0"
+            >
+              Update {versionInfo.latest_version}
+            </a>
+          )}
 
           <div className="flex-1 min-w-0 max-w-[420px] ml-auto lg:ml-4">
             <div className="relative">
@@ -537,10 +627,17 @@ function AppInner() {
               onboardingStatus={onboardingStatus}
             />
           )}
+          {route.view === 'mock-interview' && (
+            <MockInterviewView
+              placements={placements}
+              profile={profile}
+              requestedDriveId={route.driveId}
+            />
+          )}
         </main>
 
         {/* Mobile bottom nav */}
-        <nav className="lg:hidden flex-none border-t border-hair bg-panel grid grid-cols-5" aria-label="Primary">
+        <nav className="lg:hidden flex-none border-t border-hair bg-panel grid grid-cols-6" aria-label="Primary">
           {NAV.map(({ id, label, Icon }) => {
             const active = route.view === id;
             return (
@@ -582,7 +679,7 @@ function AppInner() {
       <ConfirmDialog open={!!confirm} title={confirm?.title || ''} body={confirm?.body || ''} danger confirmLabel="Delete"
         onClose={() => setConfirm(null)} onConfirm={() => confirm?.onConfirm()} />
 
-      {selectedPlacement && (
+      {selectedPlacement && route.view !== 'mock-interview' && (
         <PlacementDetail
           placement={selectedPlacement}
           onClose={route.closeDrive}
@@ -590,6 +687,7 @@ function AppInner() {
           onNotesUpdate={handleNotesUpdate}
           onUpdateDetails={handleUpdatePlacement}
           onAskAgy={handleAskAgyForDrive}
+          onMockInterview={(p) => route.openMockInterview(p.id)}
           onOpenResume={(resumeId) => route.openResume(resumeId)}
           onDelete={handleDelete}
         />

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -23,6 +24,7 @@ import (
 	"placement-tracker/internal/models"
 	"placement-tracker/internal/server"
 	"placement-tracker/internal/telemetry"
+	"placement-tracker/internal/tray"
 	"placement-tracker/internal/updater"
 )
 
@@ -119,13 +121,13 @@ func ensureDataLayout(root string) error {
 }
 
 func printUsage() {
-	fmt.Println(`🎯 PLacementOps CLI
+	fmt.Println(`🎯 PlacementOps CLI
 
 Usage:
-  placement <command> [arguments]
+  placementOps <command> [arguments]   (alias: placement)
 
 Commands:
-  web                  Launch embedded React web dashboard server
+  web                  Launch embedded React web dashboard server + system tray
   url                  Print saved placement.localhost URL from config.json
   record               Record or update a placement notice (JSON from flag, file, or stdin)
   update               Update an existing placement by ID (JSON from flag, file, or stdin)
@@ -140,12 +142,13 @@ Commands:
   import               Import data bundle zip into data dir
   self-update          Check for and install the latest release from GitHub
   telemetry            View or toggle anonymous usage telemetry (status|on|off)
-  version              Show current placement binary version
+  version              Show current placementOps binary version
   help                 Show help information
 
 Flags for 'web':
   --port <port>        Port to serve on (env: PLACEMENT_PORT, 0 = auto: config, 80, 8080, 1708)
   --host <host>        Host to bind on (env: PLACEMENT_HOST, default: 127.0.0.1)
+  --no-tray            Disable system tray icon (env: PLACEMENT_NO_TRAY=1)
 
 Flags for 'record' / 'update':
   --id <id>            Placement ID (for 'update', or passed as first positional arg)
@@ -161,6 +164,7 @@ Environment:
   PLACEMENT_DATA_DIR   Override data directory (default: project root or ~/placementOps)
   PLACEMENT_HOST       Default host for 'web'
   PLACEMENT_PORT       Default port for 'web'
+  PLACEMENT_NO_TRAY    Set to 1/true to disable system tray icon in 'web'
   PLACEMENT_API_URL        Route CLI mutations/queries through running PlacementOps HTTP API
   PLACEMENT_NO_AUTO_UPDATE Set to 1/true to disable background auto-updates in web
   PLACEMENT_UPDATE_INTERVAL Auto-update check interval (e.g. 6h, default: 6h)
@@ -170,6 +174,7 @@ Environment:
 }
 
 func main() {
+	setProcessName("placementOps")
 	updater.CleanupOldBinary("")
 
 	if len(os.Args) < 2 {
@@ -217,7 +222,7 @@ func main() {
 		return
 	case "version", "--version", "-v":
 		tel.Track(telemetry.Event{Event: telemetry.EventCLICommand, Command: "version"})
-		fmt.Printf("placement version %s\n", updater.Version)
+		fmt.Printf("placementOps version %s\n", updater.Version)
 		return
 	case "self-update":
 		tel.Track(telemetry.Event{Event: telemetry.EventCLICommand, Command: "self-update"})
@@ -293,6 +298,7 @@ func main() {
 		fs := flag.NewFlagSet("web", flag.ExitOnError)
 		port := fs.Int("port", defaultPort, "Port to serve on (0 = auto: saved config, 80, 8080, 1708)")
 		host := fs.String("host", defaultHost, "Host to bind on")
+		noTray := fs.Bool("no-tray", envBool("PLACEMENT_NO_TRAY"), "Disable system tray icon")
 		_ = fs.Parse(cmdArgs)
 
 		ln, cfg, err := config.ResolveAndListen(rootDir, *host, *port)
@@ -308,7 +314,7 @@ func main() {
 		}
 		srv.SetTelemetry(tel)
 		if st := tel.Status(); st.Enabled && !st.NoticeSeen {
-			fmt.Println("[telemetry] Anonymous usage stats enabled (no profile, resumes, or company data). Disable anytime: placement telemetry off or DO_NOT_TRACK=1")
+			fmt.Println("[telemetry] Anonymous usage stats enabled (no profile, resumes, or company data). Disable anytime: placementOps telemetry off or DO_NOT_TRACK=1")
 		}
 		tel.Track(telemetry.Event{Event: telemetry.EventWebStart})
 
@@ -333,23 +339,61 @@ func main() {
 		})
 		go autoUpdater.RunLoop(updateCtx)
 
+		var shutdownOnce sync.Once
+		var stopTray func()
+		shutdown := func() {
+			shutdownOnce.Do(func() {
+				cancelUpdate()
+				if stopTray != nil {
+					stopTray()
+				}
+				srv.Close()
+				tel.Flush(500 * time.Millisecond)
+				_ = database.Close()
+			})
+		}
+
+		if !*noTray {
+			webURL := cfg.URL
+			if webURL == "" {
+				webURL = fmt.Sprintf("http://127.0.0.1:%d", cfg.Port)
+			}
+			stopTray = tray.Start(tray.Options{
+				Title:   "PlacementOps",
+				Tooltip: "PlacementOps — " + webURL,
+				WebURL:  webURL,
+				OnQuit: func() {
+					shutdown()
+					os.Exit(0)
+				},
+			})
+			defer func() {
+				if stopTray != nil {
+					stopTray()
+				}
+			}()
+		}
+
 		sigCh := make(chan os.Signal, 1)
 		signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
 		go func() {
 			<-sigCh
-			cancelUpdate()
-			srv.Close()
-			tel.Flush(500 * time.Millisecond)
-			_ = database.Close()
+			shutdown()
 			os.Exit(0)
 		}()
 		if err := srv.StartListener(ln); err != nil {
 			cancelUpdate()
+			if stopTray != nil {
+				stopTray()
+			}
 			fmt.Fprintf(os.Stderr, "Server error: %v\n", err)
 			srv.Close()
 			os.Exit(1)
 		}
 		cancelUpdate()
+		if stopTray != nil {
+			stopTray()
+		}
 		if updateReady.Load() {
 			srv.Close()
 			_ = database.Close()
@@ -586,9 +630,14 @@ func main() {
 		printUsage()
 
 	default:
-		fmt.Fprintf(os.Stderr, "Unknown command '%s'. Run 'placement help' for usage.\n", command)
+		fmt.Fprintf(os.Stderr, "Unknown command '%s'. Run 'placementOps help' for usage.\n", command)
 		os.Exit(1)
 	}
+}
+
+func envBool(key string) bool {
+	v := strings.ToLower(strings.TrimSpace(os.Getenv(key)))
+	return v == "1" || v == "true" || v == "yes" || v == "on"
 }
 
 func readPayloadBytes(jsonStr, jsonFile string) ([]byte, error) {

@@ -104,9 +104,9 @@ func Install(opts InstallOptions) (*InstallResult, error) {
 
 	binaryName := strings.TrimSpace(opts.BinaryName)
 	if binaryName == "" {
-		binaryName = "placement"
+		binaryName = "placementOps"
 		if runtime.GOOS == "windows" {
-			binaryName = "placement.exe"
+			binaryName = "placementOps.exe"
 		}
 	}
 
@@ -301,10 +301,21 @@ func isSafeArchivePath(name string) bool {
 func matchesBinaryEntry(entryName, wantName string) bool {
 	base := strings.ToLower(filepath.Base(filepath.FromSlash(entryName)))
 	want := strings.ToLower(wantName)
-	if base == want {
-		return true
+	candidates := []string{want}
+	if want == "placementops" {
+		candidates = append(candidates, "placement")
+	} else if want == "placementops.exe" {
+		candidates = append(candidates, "placement.exe")
 	}
-	wantNoExt := strings.TrimSuffix(want, ".exe")
-	return strings.HasPrefix(base, wantNoExt+"-") &&
-		(strings.HasSuffix(base, ".exe") == strings.HasSuffix(want, ".exe"))
+	for _, cand := range candidates {
+		if base == cand {
+			return true
+		}
+		candNoExt := strings.TrimSuffix(cand, ".exe")
+		if strings.HasPrefix(base, candNoExt+"-") &&
+			(strings.HasSuffix(base, ".exe") == strings.HasSuffix(cand, ".exe")) {
+			return true
+		}
+	}
+	return false
 }

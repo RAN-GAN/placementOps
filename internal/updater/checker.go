@@ -124,7 +124,7 @@ func NewChecker(cfg CheckerConfig) *Checker {
 	}
 	prefix := strings.TrimSpace(cfg.BinaryPrefix)
 	if prefix == "" {
-		prefix = "placement"
+		prefix = "placementOps"
 	}
 	return &Checker{
 		owner:             owner,
@@ -263,6 +263,10 @@ func (c *Checker) getJSON(ctx context.Context, endpoint string, out any) error {
 func (c *Checker) matchPlatformAsset(assets []ReleaseAsset) *ReleaseAsset {
 	osTokens := osAliases(c.goos)
 	archTokens := archAliases(c.goarch)
+	prefixes := []string{strings.ToLower(c.binaryPrefix)}
+	if prefixes[0] != "placement" {
+		prefixes = append(prefixes, "placement")
+	}
 
 	bestScore := -1
 	var best *ReleaseAsset
@@ -273,17 +277,28 @@ func (c *Checker) matchPlatformAsset(assets []ReleaseAsset) *ReleaseAsset {
 		if isChecksumOrSignatureFile(lower) {
 			continue
 		}
-		if !strings.Contains(lower, strings.ToLower(c.binaryPrefix)) {
+		matchedPrefix := ""
+		prefixBonus := 0
+		for idx, p := range prefixes {
+			if strings.Contains(lower, p) {
+				matchedPrefix = p
+				if idx == 0 {
+					prefixBonus = 1000
+				}
+				break
+			}
+		}
+		if matchedPrefix == "" {
 			continue
 		}
 		if !containsAnyToken(lower, osTokens) || !containsAnyToken(lower, archTokens) {
 			continue
 		}
 
-		// Prefer native raw binary matching Makefile naming (`placement-<os>-<arch>[.exe]`),
-		// then tar.gz / zip archives.
+		// Prefer native raw binary matching Makefile naming (`placementOps-<os>-<arch>[.exe]`),
+		// with fallback to legacy `placement-<os>-<arch>` and tar.gz / zip archives.
 		score := 1
-		exactRaw := fmt.Sprintf("%s-%s-%s", strings.ToLower(c.binaryPrefix), c.goos, c.goarch)
+		exactRaw := fmt.Sprintf("%s-%s-%s", matchedPrefix, c.goos, c.goarch)
 		if c.goos == "windows" {
 			exactRaw += ".exe"
 		}
@@ -299,6 +314,7 @@ func (c *Checker) matchPlatformAsset(assets []ReleaseAsset) *ReleaseAsset {
 		case strings.HasSuffix(lower, ".zip"):
 			score = 40
 		}
+		score += prefixBonus
 
 		if score > bestScore {
 			bestScore = score

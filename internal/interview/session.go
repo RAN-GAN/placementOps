@@ -1,25 +1,37 @@
-//go:build !windows
-
 package interview
 
 import (
 	"context"
 	"encoding/base64"
-	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
-	"github.com/creack/pty"
 	"placement-tracker/internal/agent"
 	"placement-tracker/internal/models"
 )
+
+type ptyProcess interface {
+	Read(p []byte) (int, error)
+	Write(p []byte) (int, error)
+	Resize(cols, rows uint16) error
+	Close() error
+	CloseOutput() error
+	Wait() error
+	TerminateGraceful()
+	TerminateForce()
+	IsBenignReadErr(err error) bool
+}
+
+func fmtErrPTYStart(err error) error {
+	return fmt.Errorf("failed to allocate PTY for agy: %w", err)
+}
 
 const maxBacklog = 256 * 1024
 
@@ -53,6 +65,14 @@ func NewManager(cfg ManagerConfig) *Manager {
 
 // CheckAvailability checks agy binary, version, Google OAuth status, and PTY support.
 func (m *Manager) CheckAvailability(ctx context.Context, refresh bool) Availability {
+	supported, unsupportedMsg := ptySupported()
+	if !supported {
+		return Availability{
+			Available:    false,
+			PTYSupported: false,
+			Error:        unsupportedMsg,
+		}
+	}
 	av := Availability{PTYSupported: true}
 
 	binary := m.cfg.Binary
@@ -128,7 +148,21 @@ func (m *Manager) CheckAvailability(ctx context.Context, refresh bool) Availabil
 }
 
 func runProbeCmd(ctx context.Context, binary string, env []string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, binary, args...)
+	var cmd *exec.Cmd
+	if runtime.GOOS == "windows" {
+		ext := strings.ToLower(filepath.Ext(binary))
+		if ext == ".cmd" || ext == ".bat" {
+			comspec := strings.TrimSpace(os.Getenv("COMSPEC"))
+			if comspec == "" {
+				comspec = "cmd.exe"
+			}
+			cmdArgs := append([]string{"/c", binary}, args...)
+			cmd = exec.CommandContext(ctx, comspec, cmdArgs...)
+		}
+	}
+	if cmd == nil {
+		cmd = exec.CommandContext(ctx, binary, args...)
+	}
 	cmd.Env = env
 	out, err := cmd.CombinedOutput()
 	return string(out), err
@@ -136,7 +170,7 @@ func runProbeCmd(ctx context.Context, binary string, env []string, args ...strin
 
 func envLookup(env []string, key string) string {
 	for _, kv := range env {
-		if k, v, ok := strings.Cut(kv, "="); ok && k == key {
+		if k, v, ok := strings.Cut(kv, "="); ok && (k == key || (runtime.GOOS == "windows" && strings.EqualFold(k, key))) {
 			return v
 		}
 	}
@@ -147,18 +181,33 @@ func envLookup(env []string, key string) string {
 // host when `agy login --status` reports not signed in yet still auto-authenticates
 // on interactive launch.
 func hasDesktopAuthSession(env []string) bool {
-	home := strings.TrimSpace(envLookup(env, "HOME"))
-	if home == "" {
-		return false
+	var roots []string
+	for _, key := range []string{"HOME", "USERPROFILE"} {
+		if v := strings.TrimSpace(envLookup(env, key)); v != "" {
+			roots = append(roots, v)
+		}
 	}
-	for _, rel := range []string{
-		filepath.Join(".config", "Antigravity"),
-		filepath.Join(".config", "antigravity"),
-		filepath.Join(".gemini", "antigravity-cli", "installation_id"),
-		filepath.Join(".gemini", "antigravity"),
-	} {
-		if _, err := os.Stat(filepath.Join(home, rel)); err == nil {
-			return true
+	for _, home := range roots {
+		for _, rel := range []string{
+			filepath.Join(".config", "Antigravity"),
+			filepath.Join(".config", "antigravity"),
+			filepath.Join(".gemini", "antigravity-cli", "installation_id"),
+			filepath.Join(".gemini", "antigravity"),
+		} {
+			if _, err := os.Stat(filepath.Join(home, rel)); err == nil {
+				return true
+			}
+		}
+	}
+	if runtime.GOOS == "windows" {
+		for _, key := range []string{"APPDATA", "LOCALAPPDATA"} {
+			if base := strings.TrimSpace(envLookup(env, key)); base != "" {
+				for _, rel := range []string{"Antigravity", "antigravity"} {
+					if _, err := os.Stat(filepath.Join(base, rel)); err == nil {
+						return true
+					}
+				}
+			}
 		}
 	}
 	return false
@@ -217,25 +266,18 @@ func (m *Manager) Start(ctx context.Context, setup SetupContext, staged []Staged
 		_ = os.RemoveAll(sessionDir)
 		return nil, fmt.Errorf("failed to stage interview instructions: %w", writeErr)
 	}
-	cmd := exec.Command(binary)
-	cmd.Dir = sessionDir
-	cmd.Env = filterInterviewEnv(os.Environ(), m.cfg.ExtraEnv)
-
-	ptmx, err := pty.StartWithSize(cmd, &pty.Winsize{
-		Rows: defaultPTYRows,
-		Cols: defaultPTYCols,
-	})
+	env := filterInterviewEnv(os.Environ(), m.cfg.ExtraEnv)
+	ptyProc, err := startPTY(binary, sessionDir, env, defaultPTYCols, defaultPTYRows)
 	if err != nil {
-		_ = os.RemoveAll(sessionDir)
-		return nil, fmt.Errorf("failed to allocate PTY for agy: %w", err)
+		removeSessionDir(sessionDir)
+		return nil, err
 	}
 
 	now := time.Now().UTC()
 	s := &Session{
 		id:         newSessionID(),
 		cfg:        m.cfg,
-		cmd:        cmd,
-		ptmx:       ptmx,
+		pty:        ptyProc,
 		sessionDir: sessionDir,
 		startedAt:  now,
 		state:      StateStarting,
@@ -301,8 +343,7 @@ func (m *Manager) Close() {
 type Session struct {
 	id         string
 	cfg        ManagerConfig
-	cmd        *exec.Cmd
-	ptmx       *os.File
+	pty        ptyProcess
 	sessionDir string
 	startedAt  time.Time
 	onEnd      func(*Session)
@@ -474,16 +515,16 @@ func (s *Session) Resize(cols, rows uint16) error {
 		return nil
 	}
 	s.mu.Lock()
-	ptmx := s.ptmx
+	ptyProc := s.pty
 	closed := s.ptyClosed || s.ended
 	if s.analyzer != nil && s.analyzer.transcript != nil {
 		s.analyzer.transcript.resize(int(cols), int(rows))
 	}
 	s.mu.Unlock()
-	if closed || ptmx == nil {
+	if closed || ptyProc == nil {
 		return nil
 	}
-	return pty.Setsize(ptmx, &pty.Winsize{Rows: rows, Cols: cols})
+	return ptyProc.Resize(cols, rows)
 }
 
 // Stop stops the session with reason "user_stopped".
@@ -529,14 +570,18 @@ func (s *Session) StopWithReason(reason string) error {
 				_ = s.waitExit(s.cfg.StopExitGrace)
 			}
 
-			// 3. Close PTY master fd (delivers SIGHUP to controlling session).
+			// 3. Close PTY master/ConPTY (delivers SIGHUP / CTRL_CLOSE_EVENT).
 			s.closePTY()
 
-			// 4. Escalate to process group SIGTERM -> SIGKILL if still alive.
+			// 4. Escalate to process/job termination if still alive.
 			if !s.waitExit(s.cfg.KillGrace) {
-				s.signalGroup(syscall.SIGTERM)
+				if s.pty != nil {
+					s.pty.TerminateGraceful()
+				}
 				if !s.waitExit(s.cfg.KillGrace) {
-					s.signalGroup(syscall.SIGKILL)
+					if s.pty != nil {
+						s.pty.TerminateForce()
+					}
 					<-s.exited
 				}
 			}
@@ -545,7 +590,7 @@ func (s *Session) StopWithReason(reason string) error {
 		}
 
 		<-s.exited
-		_ = os.RemoveAll(s.sessionDir)
+		removeSessionDir(s.sessionDir)
 	})
 	<-s.exited
 	return nil
@@ -553,29 +598,23 @@ func (s *Session) StopWithReason(reason string) error {
 
 func (s *Session) writePTY(data []byte) error {
 	s.mu.Lock()
-	ptmx := s.ptmx
+	ptyProc := s.pty
 	closed := s.ptyClosed || s.ended
 	s.mu.Unlock()
-	if closed || ptmx == nil {
+	if closed || ptyProc == nil {
 		return fmt.Errorf("interview session is not running")
 	}
-	_, err := ptmx.Write(data)
+	_, err := ptyProc.Write(data)
 	return err
 }
 
 func (s *Session) closePTY() {
 	s.mu.Lock()
-	if !s.ptyClosed && s.ptmx != nil {
+	if !s.ptyClosed && s.pty != nil {
 		s.ptyClosed = true
-		_ = s.ptmx.Close()
+		_ = s.pty.Close()
 	}
 	s.mu.Unlock()
-}
-
-func (s *Session) signalGroup(sig syscall.Signal) {
-	if s.cmd != nil && s.cmd.Process != nil && s.cmd.Process.Pid > 0 {
-		_ = syscall.Kill(-s.cmd.Process.Pid, sig)
-	}
 }
 
 func (s *Session) waitExit(d time.Duration) bool {
@@ -704,10 +743,15 @@ func (s *Session) scheduleAgentEnd() {
 }
 
 func (s *Session) readLoop() {
-	defer close(s.readDone)
+	defer func() {
+		if s.pty != nil {
+			_ = s.pty.CloseOutput()
+		}
+		close(s.readDone)
+	}()
 	buf := make([]byte, 8192)
 	for {
-		n, err := s.ptmx.Read(buf)
+		n, err := s.pty.Read(buf)
 		if n > 0 {
 			chunk := make([]byte, n)
 			copy(chunk, buf[:n])
@@ -761,19 +805,17 @@ func (s *Session) readLoop() {
 			}
 		}
 		if err != nil {
-			if !errors.Is(err, io.EOF) && !errors.Is(err, os.ErrClosed) {
-				if !strings.Contains(strings.ToLower(err.Error()), "input/output error") {
-					s.mu.Lock()
-					stopping := s.state == StateStopping || s.ended
-					s.mu.Unlock()
-					if !stopping {
-						s.recordEvent(Event{
-							Type:      "error",
-							Code:      "pty_read_error",
-							Message:   "PTY stream error: " + err.Error(),
-							Timestamp: time.Now().UnixMilli(),
-						})
-					}
+			if !s.pty.IsBenignReadErr(err) {
+				s.mu.Lock()
+				stopping := s.state == StateStopping || s.ended
+				s.mu.Unlock()
+				if !stopping {
+					s.recordEvent(Event{
+						Type:      "error",
+						Code:      "pty_read_error",
+						Message:   "PTY stream error: " + err.Error(),
+						Timestamp: time.Now().UnixMilli(),
+					})
 				}
 			}
 			return
@@ -782,7 +824,7 @@ func (s *Session) readLoop() {
 }
 
 func (s *Session) waitLoop(onExit func()) {
-	err := s.cmd.Wait()
+	err := s.pty.Wait()
 
 	drainTimer := time.NewTimer(150 * time.Millisecond)
 	select {
@@ -859,7 +901,7 @@ func (s *Session) waitLoop(onExit func()) {
 	s.mu.Unlock()
 
 	close(s.exited)
-	_ = os.RemoveAll(s.sessionDir)
+	removeSessionDir(s.sessionDir)
 	if onExit != nil {
 		onExit()
 	}
@@ -916,4 +958,20 @@ func copyFile(src, dst string) error {
 		return err
 	}
 	return out.Close()
+}
+
+func removeSessionDir(dir string) {
+	if dir == "" {
+		return
+	}
+	err := os.RemoveAll(dir)
+	if err == nil || runtime.GOOS != "windows" {
+		return
+	}
+	for _, delay := range []time.Duration{15 * time.Millisecond, 35 * time.Millisecond, 75 * time.Millisecond, 150 * time.Millisecond} {
+		time.Sleep(delay)
+		if os.RemoveAll(dir) == nil {
+			return
+		}
+	}
 }

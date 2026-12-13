@@ -112,3 +112,32 @@ func TestCheckerPrereleaseAndNoReleases(t *testing.T) {
 		t.Fatalf("expected v1.1.0-rc.2 to be selected over draft v9.9.9, got %+v", res)
 	}
 }
+
+func TestCheckerPrefersPlacementOpsOverLegacyPlacement(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(ReleaseInfo{
+			TagName: "v2.0.0",
+			Assets: []ReleaseAsset{
+				{Name: "placement-windows-amd64.exe", Size: 1024},
+				{Name: "placementOps-windows-amd64.exe", Size: 1024},
+				{Name: "checksums.txt", Size: 128},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	checker := NewChecker(CheckerConfig{
+		Owner:      "test",
+		Repo:       "app",
+		APIBaseURL: srv.URL,
+		OS:         "windows",
+		Arch:       "amd64",
+	})
+	res, err := checker.Check(context.Background(), "v1.9.0")
+	if err != nil {
+		t.Fatalf("Check failed: %v", err)
+	}
+	if res.Asset == nil || res.Asset.Name != "placementOps-windows-amd64.exe" {
+		t.Fatalf("expected placementOps-windows-amd64.exe, got %+v", res.Asset)
+	}
+}

@@ -43,9 +43,9 @@ jobs:
           gh release create "${GITHUB_REF_NAME}" \
             --title "${GITHUB_REF_NAME}" \
             --generate-notes \
-            dist/placement-linux-amd64 \
-            dist/placement-linux-arm64 \
-            dist/placement-darwin-amd64 \
-            dist/placement-darwin-arm64 \
-            dist/placement-windows-amd64.exe \
+            dist/placementOps-linux-amd64 \
+            dist/placementOps-linux-arm64 \
+            dist/placementOps-darwin-amd64 \
+            dist/placementOps-darwin-arm64 \
+            dist/placementOps-windows-amd64.exe \
             dist/checksums.txt

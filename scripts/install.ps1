@@ -1,7 +1,7 @@
 # PlacementOps Native Installer for Windows (PowerShell)
-# - Downloads & SHA256-verifies native placement.exe from GitHub Releases (no Docker/Go/Node)
+# - Downloads & SHA256-verifies native placementOps.exe from GitHub Releases (no Docker/Go/Node)
 # - Installs/verifies Antigravity CLI (agy) and guides one-time Google sign-in
-# - Runs placement web with port auto-fallback (80 -> 8080 -> 1708) saved to config.json
+# - Runs placementOps web with port auto-fallback (80 -> 8080 -> 1708) saved to config.json
 # - Registers always-on hidden Windows Task Scheduler logon task (PlacementOps)
 # - Creates Desktop & Start Menu shortcuts and opens the dashboard URL
 
@@ -50,19 +50,23 @@ function Stop-ExistingPlacement {
         } catch {}
     }
 
-    Get-Process -Name "placement" -ErrorAction SilentlyContinue |
-        Where-Object { -not $PlacementExe -or $_.Path -eq $PlacementExe } |
+    Get-Process -Name "placementOps", "placement" -ErrorAction SilentlyContinue |
+        Where-Object { -not $PlacementExe -or $_.Path -eq $PlacementExe -or $_.Name -eq "placement" } |
         Stop-Process -Force -ErrorAction SilentlyContinue
     Start-Sleep -Milliseconds 300
 }
 
 function Install-PlacementBinary {
-    Write-Step "Installing native Windows placement.exe..."
+    Write-Step "Installing native Windows placementOps.exe..."
     $destDir = Join-Path $env:LOCALAPPDATA "PlacementOps"
     New-Item -ItemType Directory -Force -Path $destDir | Out-Null
-    $destBin = Join-Path $destDir "placement.exe"
+    $destBin = Join-Path $destDir "placementOps.exe"
+    $legacyBin = Join-Path $destDir "placement.exe"
 
     Stop-ExistingPlacement -PlacementExe $destBin
+    if (Test-Path $legacyBin) {
+        Remove-Item -Path $legacyBin -Force -ErrorAction SilentlyContinue
+    }
 
     if ($env:PLACEMENT_BINARY_PATH) {
         if (-not (Test-Path $env:PLACEMENT_BINARY_PATH)) {
@@ -71,7 +75,7 @@ function Install-PlacementBinary {
         Copy-Item -Path $env:PLACEMENT_BINARY_PATH -Destination $destBin -Force
         Write-Info "Installed from local binary: $destBin"
     } else {
-        $asset = "placement-windows-amd64.exe"
+        $asset = "placementOps-windows-amd64.exe"
         $baseUrl = if ($env:PLACEMENT_VERSION) {
             "https://github.com/$ReleaseRepo/releases/download/$($env:PLACEMENT_VERSION)"
         } else {
@@ -119,6 +123,12 @@ function Install-PlacementBinary {
     if (-not ($env:Path.Split(";") -contains $destDir)) {
         $env:Path = "$destDir;$env:Path"
     }
+
+    # Keep `placement` CLI alias working via shim alongside placementOps.exe
+    $shimPath = Join-Path $destDir "placement.cmd"
+    $utf8NoBom = New-Object System.Text.UTF8Encoding $false
+    [System.IO.File]::WriteAllText($shimPath, "@`"%~dp0placementOps.exe`" %*`r`n", $utf8NoBom)
+
     return $destBin
 }
 

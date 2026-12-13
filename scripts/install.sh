@@ -2,16 +2,17 @@
 set -euo pipefail
 
 # PlacementOps Native Installer for Linux & macOS
-# - Downloads & SHA256-verifies the native `placement` binary from GitHub Releases
+# - Downloads & SHA256-verifies the native `placementOps` binary from GitHub Releases
 # - Installs/verifies Antigravity CLI (`agy`) and guides one-time Google sign-in
-# - Configures placement web with port auto-fallback (80 -> 8080 -> 1708) saved to config.json
+# - Configures placementOps web with port auto-fallback (80 -> 8080 -> 1708) saved to config.json
 # - Registers always-on user background service (systemd on Linux, launchd on macOS)
 # - Creates a clickable desktop/app shortcut and opens the dashboard URL
 
 RELEASE_REPO="${PLACEMENT_RELEASE_REPO:-RAN-GAN/placementOps}"
 DATA_DIR="${PLACEMENT_DATA_DIR:-${PLACEMENT_INSTALL_DIR:-$HOME/placementOps}}"
 BIN_DIR="$HOME/.local/bin"
-BIN_PATH="$BIN_DIR/placement"
+BIN_PATH="$BIN_DIR/placementOps"
+ALIAS_PATH="$BIN_DIR/placement"
 
 OS="$(uname -s | tr '[:upper:]' '[:lower:]')"
 RAW_ARCH="$(uname -m)"
@@ -65,6 +66,7 @@ stop_existing_services() {
     fi
     pkill -f "placement bridge" >/dev/null 2>&1 || true
     pkill -f "placement web" >/dev/null 2>&1 || true
+    pkill -f "placementOps web" >/dev/null 2>&1 || true
   else
     local uid
     uid="$(id -u)"
@@ -81,7 +83,7 @@ stop_existing_services() {
 }
 
 install_placement_binary() {
-  log "Installing native placement binary (${OS}/${ARCH})..."
+  log "Installing native placementOps binary (${OS}/${ARCH})..."
   mkdir -p "$BIN_DIR"
 
   if [ -n "${PLACEMENT_BINARY_PATH:-}" ]; then
@@ -97,7 +99,7 @@ install_placement_binary() {
       err "curl is required to download PlacementOps."
       exit 1
     fi
-    local asset="placement-${OS}-${ARCH}"
+    local asset="placementOps-${OS}-${ARCH}"
     local base_url="https://github.com/${RELEASE_REPO}/releases/latest/download"
     if [ -n "${PLACEMENT_VERSION:-}" ]; then
       base_url="https://github.com/${RELEASE_REPO}/releases/download/${PLACEMENT_VERSION}"
@@ -129,6 +131,7 @@ install_placement_binary() {
     trap - RETURN
     info "Verified SHA256 and installed: $BIN_PATH"
   fi
+  ln -sf "$BIN_PATH" "$ALIAS_PATH"
 
   if [ "$OS" = "linux" ]; then
     local unpriv_start
@@ -272,7 +275,7 @@ After=network-online.target
 Type=simple
 Environment=PATH=${HOME}/.local/bin:${HOME}/bin:/usr/local/bin:/usr/bin:/bin
 ExecStart=${BIN_PATH} --data-dir ${DATA_DIR} web
-Restart=always
+Restart=on-failure
 RestartSec=3
 
 [Install]
@@ -313,7 +316,10 @@ EOF
   <key>RunAtLoad</key>
   <true/>
   <key>KeepAlive</key>
-  <true/>
+  <dict>
+    <key>SuccessfulExit</key>
+    <false/>
+  </dict>
   <key>StandardOutPath</key>
   <string>${DATA_DIR}/web.log</string>
   <key>StandardErrorPath</key>

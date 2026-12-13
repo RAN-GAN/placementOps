@@ -4,7 +4,7 @@
 GOPATH ?= $(shell go env GOPATH)
 export GOPATH
 
-BINARY := placement
+BINARY := placementOps
 CMD := ./cmd/placement
 DIST := dist
 VERSION ?= $(shell git describe --tags --exact-match 2>/dev/null || echo dev)
@@ -73,6 +73,6 @@ install:
 	@./scripts/install.sh
 
 clean:
-	@rm -f $(BINARY)
+	@rm -f $(BINARY) placement
 	@rm -rf internal/server/dist
 	@rm -rf $(DIST)

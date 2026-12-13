@@ -23,8 +23,8 @@ var (
 	ErrSessionActive = errors.New("a mock interview session is already active; stop it before starting another")
 	// ErrSessionNotFound indicates the requested session ID does not exist.
 	ErrSessionNotFound = errors.New("mock interview session not found")
-	// ErrPTYUnsupported indicates the current OS does not support PTY sessions.
-	ErrPTYUnsupported = errors.New("PTY-based spoken mock interviews are supported on Linux and macOS only")
+	// ErrPTYUnsupported indicates the current OS/environment does not support PTY sessions.
+	ErrPTYUnsupported = errors.New("PTY-based spoken mock interviews require POSIX PTY or Windows 10 (1809+) ConPTY")
 )
 
 // Availability describes whether mock interview PTY sessions can be launched.

@@ -46,10 +46,6 @@ func TestIsAllowedInterviewOrigin(t *testing.T) {
 }
 
 func TestInterviewStatusReportsMissingBinaryAndDefaultResume(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("POSIX binary check")
-	}
-
 	srv, dir := newTestServer(t)
 	if err := os.WriteFile(filepath.Join(dir, "cv.md"), []byte("# Test CV\nBuilt Go APIs."), 0o600); err != nil {
 		t.Fatalf("write cv.md: %v", err)

@@ -8,36 +8,53 @@ export default {
   theme: {
     extend: {
       colors: {
-        canvas: '#000000',
-        panel: '#0a0a0b',
+        canvas: 'var(--canvas)',
+        panel: 'var(--panel)',
         card: {
-          DEFAULT: '#0c0c0e',
-          hover: '#111113',
+          DEFAULT: 'var(--card)',
+          hover: 'var(--card-hover)',
         },
-        overlay: '#121214',
+        overlay: 'var(--overlay)',
+        elevated: 'var(--elevated)',
         hair: {
-          DEFAULT: '#1c1c20',
-          strong: '#2f2f36',
+          DEFAULT: 'var(--line)',
+          strong: 'var(--line-strong)',
         },
         ink: {
-          DEFAULT: '#f2f2f2',
-          2: '#b4b4b4',
-          3: '#8a8a8a',
-          4: '#6b6b6b',
+          DEFAULT: 'var(--text-1)',
+          2: 'var(--text-2)',
+          3: 'var(--text-3)',
+          4: 'var(--text-4)',
         },
-        ok: '#34d399',
-        warn: '#fbbf24',
-        bad: '#f87171',
-        info: '#93b4ff',
+        ok: {
+          DEFAULT: 'var(--ok)',
+          bg: 'var(--ok-bg)',
+          line: 'var(--ok-line)',
+        },
+        warn: {
+          DEFAULT: 'var(--warn)',
+          bg: 'var(--warn-bg)',
+          line: 'var(--warn-line)',
+        },
+        bad: {
+          DEFAULT: 'var(--bad)',
+          bg: 'var(--bad-bg)',
+          line: 'var(--bad-line)',
+        },
+        info: {
+          DEFAULT: 'var(--info)',
+          bg: 'var(--info-bg)',
+          line: 'var(--info-line)',
+        },
       },
       fontFamily: {
-        sans: ['"Geist"', '-apple-system', 'BlinkMacSystemFont', 'Segoe UI', 'system-ui', 'sans-serif'],
-        mono: ['"Geist Mono"', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'monospace'],
+        sans: ['"Geist"', '-apple-system', 'BlinkMacSystemFont', '"SF Pro Text"', '"Inter"', 'system-ui', 'sans-serif'],
+        mono: ['"Geist Mono"', '"SF Mono"', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'monospace'],
       },
       borderRadius: {
-        control: '4px',
-        card: '6px',
-        sheet: '10px',
+        control: '6px',
+        card: '8px',
+        sheet: '12px',
       },
       zIndex: {
         sticky: '10',

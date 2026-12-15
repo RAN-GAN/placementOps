@@ -1,9 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
+  ArrowDown,
   ArrowUp,
   Bot,
+  Check,
   ChevronDown,
+  Copy,
   History,
   Loader2,
   MessageSquarePlus,
@@ -26,6 +29,7 @@ import {
 import { Markdown } from '../lib/markdown';
 import { relativeTime } from '../lib/format';
 import { AttachmentPills } from './AttachmentPills';
+import { Banner, Button, Drawer, rowMotionClass, useAnimatedRows } from '../ui';
 
 export interface AgentRequest {
   id: number;
@@ -132,15 +136,15 @@ const ToolCard: React.FC<{ tool: ToolItem }> = ({ tool }) => {
   const hasDetail = Boolean(tool.input || tool.output);
 
   return (
-    <div className="overflow-hidden rounded-md border border-hair bg-[#08080a]">
+    <div className="overflow-hidden rounded-control border border-hair bg-canvas">
       <button
         type="button"
         onClick={() => hasDetail && setExpanded((value) => !value)}
-        className="flex w-full items-center gap-2 px-2 py-1.5 text-left"
+        className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left hover:bg-card-hover transition-colors"
       >
         <Wrench className="h-3 w-3 shrink-0 text-ink-3" />
         <span className="min-w-0 truncate font-mono text-[11px] text-ink-2">{tool.name || 'tool'}</span>
-        <span className="ml-auto shrink-0 font-mono text-[11px] uppercase tracking-[0.06em] text-ink-4">
+        <span className="ml-auto shrink-0 font-mono text-[10.5px] uppercase tracking-[0.06em] text-ink-4">
           {tool.state || 'done'}
         </span>
         {hasDetail && (
@@ -150,19 +154,19 @@ const ToolCard: React.FC<{ tool: ToolItem }> = ({ tool }) => {
         )}
       </button>
       {expanded && hasDetail && (
-        <div className="space-y-2 border-t border-hair px-2 py-2">
+        <div className="space-y-2 border-t border-hair px-2.5 py-2">
           {tool.input && (
             <div>
-              <div className="mb-1 text-[11px] uppercase tracking-[0.08em] text-ink-4">Input</div>
-              <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-all rounded bg-[#0b0b0d] p-1.5 font-mono text-[11px] text-ink-3">
+              <div className="mb-1 text-[10.5px] uppercase tracking-[0.07em] text-ink-4">Input</div>
+              <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-all rounded-control bg-card p-2 font-mono text-[11px] text-ink-2">
                 {tool.input}
               </pre>
             </div>
           )}
           {tool.output && (
             <div>
-              <div className="mb-1 text-[11px] uppercase tracking-[0.08em] text-ink-4">Output</div>
-              <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all rounded bg-[#0b0b0d] p-1.5 font-mono text-[11px] text-ink-3">
+              <div className="mb-1 text-[10.5px] uppercase tracking-[0.07em] text-ink-4">Output</div>
+              <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-control bg-card p-2 font-mono text-[11px] text-ink-2">
                 {tool.output}
               </pre>
             </div>
@@ -173,8 +177,6 @@ const ToolCard: React.FC<{ tool: ToolItem }> = ({ tool }) => {
   );
 };
 
-// toolActivityLabel turns a raw agy tool name into a short, human status that
-// can replace a growing list of tool cards while the agent works.
 function toolActivityLabel(name: string): string {
   const tool = name.toLowerCase();
   if (!tool) return 'Working…';
@@ -197,8 +199,6 @@ function toolActivityLabel(name: string): string {
   return 'Working…';
 }
 
-// ActivityLine shows one status that changes while the agent runs, then folds
-// all completed tool calls into a single expandable summary.
 const ActivityLine: React.FC<{ activity?: string; streaming?: boolean; tools?: ToolItem[] }> = ({
   activity,
   streaming,
@@ -209,9 +209,9 @@ const ActivityLine: React.FC<{ activity?: string; streaming?: boolean; tools?: T
 
   if (streaming) {
     return (
-      <div className="mb-1.5 flex items-center gap-1.5 rounded-md border border-hair bg-[#08080a] px-2 py-1.5">
-        <Loader2 className="h-3 w-3 shrink-0 animate-spin text-ink-3" />
-        <span className="truncate text-[11px] text-ink-2">{activity || 'Thinking…'}</span>
+      <div className="mb-2 flex items-center gap-2 rounded-control border border-hair bg-card px-2.5 py-1.5">
+        <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-ink-3" />
+        <span className="truncate text-[11.5px] text-ink-2">{activity || 'Thinking…'}</span>
       </div>
     );
   }
@@ -219,14 +219,14 @@ const ActivityLine: React.FC<{ activity?: string; streaming?: boolean; tools?: T
   if (toolCount === 0) return null;
 
   return (
-    <div className="mb-1.5 overflow-hidden rounded-md border border-hair bg-[#08080a]">
+    <div className="mb-2 overflow-hidden rounded-control border border-hair bg-card">
       <button
         type="button"
         onClick={() => setExpanded((value) => !value)}
-        className="flex w-full items-center gap-1.5 px-2 py-1.5 text-left"
+        className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left hover:bg-card-hover transition-colors"
       >
         <Wrench className="h-3 w-3 shrink-0 text-ink-3" />
-        <span className="truncate text-[11px] text-ink-2">
+        <span className="truncate text-[11.5px] text-ink-2">
           {toolCount} {toolCount === 1 ? 'tool' : 'tools'} used
         </span>
         <ChevronDown
@@ -234,7 +234,7 @@ const ActivityLine: React.FC<{ activity?: string; streaming?: boolean; tools?: T
         />
       </button>
       {expanded && (
-        <div className="space-y-1.5 border-t border-hair px-2 py-2">
+        <div className="space-y-1.5 border-t border-hair px-2.5 py-2">
           {tools?.map((tool) => (
             <ToolCard key={tool.id} tool={tool} />
           ))}
@@ -258,8 +258,11 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, request, onClose
   const [conversations, setConversations] = useState<AgentConversation[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [showScrollBottom, setShowScrollBottom] = useState(false);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const stepTextsRef = useRef<Record<number, string>>({});
@@ -277,6 +280,7 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, request, onClose
       setItems(conversationItems(data.messages));
       setHistoryOpen(false);
       stickToBottomRef.current = true;
+      setShowScrollBottom(false);
       localStorage.setItem(STORAGE_KEY, id);
     } catch (err) {
       setError(errorMessage(err));
@@ -312,11 +316,13 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, request, onClose
 
   const removeConversation = useCallback(
     async (id: string) => {
+      if (deletingId === id) return;
+      const snapshot = conversations;
       setDeletingId(id);
       setError('');
+      setConversations((previous) => previous.filter((entry) => entry.id !== id));
       try {
         await deleteAgentConversation(id);
-        setConversations((previous) => previous.filter((entry) => entry.id !== id));
         if (id === conversationId) {
           abortRef.current?.abort();
           localStorage.removeItem(STORAGE_KEY);
@@ -328,12 +334,13 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, request, onClose
           stepTextsRef.current = {};
         }
       } catch (err) {
+        setConversations(snapshot);
         setError(errorMessage(err));
       } finally {
         setDeletingId(null);
       }
     },
-    [conversationId],
+    [conversationId, conversations, deletingId],
   );
 
   useEffect(() => {
@@ -358,13 +365,13 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, request, onClose
           void loadConversation(stored);
         } else {
           fetchAgentConversations(1)
-            .then((conversations) => {
-              if (!cancelled && conversations.length > 0) {
-                void loadConversation(conversations[0].id);
+            .then((convs) => {
+              if (!cancelled && convs.length > 0) {
+                void loadConversation(convs[0].id);
               }
             })
             .catch(() => {
-              // A first-run chat simply starts empty.
+              // First-run chat starts empty.
             });
         }
       }
@@ -377,18 +384,10 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, request, onClose
 
   useEffect(() => {
     const container = scrollRef.current;
-    if (container && stickToBottomRef.current) container.scrollTop = container.scrollHeight;
+    if (container && stickToBottomRef.current) {
+      container.scrollTop = container.scrollHeight;
+    }
   }, [items, isStreaming]);
-
-  useEffect(() => {
-    if (!open) return;
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
-      onClose();
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [open, onClose]);
 
   const updateStreaming = useCallback((patch: Partial<ChatItem>) => {
     setItems((previous) =>
@@ -396,7 +395,6 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, request, onClose
     );
   }, []);
 
-  // Detach the live item from the STREAM_KEY slot so the next turn starts fresh.
   const finalizeStreaming = useCallback((update: (item: ChatItem) => ChatItem) => {
     setItems((previous) =>
       previous.map((item) =>
@@ -428,6 +426,8 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, request, onClose
       setIsStreaming(true);
       stepTextsRef.current = {};
       stickToBottomRef.current = true;
+      setShowScrollBottom(false);
+
       const newTurnItems: ChatItem[] = [
         {
           key: `user-${Date.now()}`,
@@ -588,46 +588,59 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, request, onClose
     stepTextsRef.current = {};
   };
 
-  if (!open) return null;
+  const scrollToLatest = () => {
+    const container = scrollRef.current;
+    if (!container) return;
+    stickToBottomRef.current = true;
+    setShowScrollBottom(false);
+    container.scrollTo({ top: container.scrollHeight, behavior: 'smooth' });
+  };
+
+  const copyMessage = (key: string, text: string) => {
+    void navigator.clipboard?.writeText(text);
+    setCopiedKey(key);
+    window.setTimeout(() => setCopiedKey(null), 1500);
+  };
+
+  const animatedConversations = useAnimatedRows(conversations, (c) => c.id, {
+    isLoading: historyLoading,
+  });
 
   const unavailable = status !== null && !status.available;
   const canSend = !isStreaming && !unavailable && (input.trim().length > 0 || pending.length > 0);
 
   return (
-    <div className="fixed inset-0 z-[60] flex justify-end">
-      <button
-        type="button"
-        aria-label="Close assistant"
-        onClick={onClose}
-        className="absolute inset-0 bg-black/60 backdrop-blur-[1px]"
-      />
-
-      <aside
-        role="dialog"
-        aria-modal="true"
-        aria-label="Pops assistant"
-        className="relative flex h-full w-full max-w-[520px] flex-col border-l border-hair-strong bg-panel shadow-[-24px_0_60px_rgba(0,0,0,0.55)] anim-drawer"
-      >
-        <header className="flex h-[52px] flex-none items-center gap-2.5 border-b border-hair px-3">
-          <div className="grid h-7 w-7 place-items-center rounded-md border border-hair bg-[#0c0c0e]">
-            <Bot className="h-3.5 w-3.5 text-[#dcdcdc]" />
+    <Drawer
+      open={open}
+      onClose={onClose}
+      ariaLabel="Pops assistant"
+      zClass="z-toast"
+      initialFocusRef={textareaRef}
+      panelClassName="flex h-full w-full max-w-[520px] flex-col border-l border-hair-strong bg-panel shadow-2xl"
+    >
+      <aside className="flex h-full w-full flex-col">
+        <header className="flex h-[52px] flex-none items-center gap-2.5 border-b border-hair px-3.5">
+          <div className="grid h-7 w-7 place-items-center rounded-control border border-hair-strong bg-card">
+            <Bot className="h-3.5 w-3.5 text-ink" />
           </div>
           <div className="min-w-0">
             <div className="flex items-center gap-1.5">
-              <span className="text-[12.5px] font-semibold tracking-[-0.015em] text-ink">Pops</span>
+              <span className="text-[13px] font-semibold tracking-[-0.015em] text-ink">Pops</span>
               <span
                 className={`h-1.5 w-1.5 rounded-full ${unavailable ? 'bg-bad' : 'bg-ok'}`}
                 title={unavailable ? 'Pops unavailable' : 'Pops ready'}
               />
             </div>
-            <div className="truncate font-mono text-[11px] text-ink-4">
+            <div className="truncate font-mono text-[10.5px] text-ink-3">
               {conversationId ? conversationId.slice(0, 12) : 'new conversation'}
             </div>
           </div>
 
           <div className="ml-auto flex items-center gap-1">
-            <button
-              type="button"
+            <Button
+              variant="ghost"
+              size="sm"
+              iconOnly
               onClick={() => {
                 const next = !historyOpen;
                 setHistoryOpen(next);
@@ -636,50 +649,44 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, request, onClose
               title="Conversation history"
               aria-label="Conversation history"
               aria-expanded={historyOpen}
-              className={`grid h-7 w-7 place-items-center rounded-md transition-colors hover:bg-[#1a1a1d] hover:text-white ${
-                historyOpen ? 'bg-[#1a1a1d] text-white' : 'text-ink-2'
-              }`}
+              className={historyOpen ? 'bg-elevated text-ink' : ''}
             >
               <History className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              iconOnly
               onClick={newChat}
               title="New conversation"
               aria-label="New conversation"
-              className="grid h-7 w-7 place-items-center rounded-md text-ink-2 transition-colors hover:bg-[#1a1a1d] hover:text-white"
             >
               <MessageSquarePlus className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Close"
-              className="grid h-7 w-7 place-items-center rounded-md text-ink-2 transition-colors hover:bg-[#1a1a1d] hover:text-white"
-            >
+            </Button>
+            <Button variant="ghost" size="sm" iconOnly onClick={onClose} aria-label="Close">
               <X className="h-4 w-4" />
-            </button>
+            </Button>
           </div>
         </header>
 
         {historyOpen && (
-          <div className="max-h-[45vh] flex-none overflow-y-auto border-b border-hair bg-[#08080a]">
-            <div className="flex items-center justify-between px-3 py-1.5 text-[11px] uppercase tracking-[0.08em] text-ink-4">
-              <span>History</span>
+          <div className="max-h-[45vh] flex-none overflow-y-auto border-b border-hair bg-canvas">
+            <div className="flex items-center justify-between px-3.5 py-2 text-[10.5px] font-medium uppercase tracking-[0.07em] text-ink-3">
+              <span>Conversation history</span>
               {historyLoading && <Loader2 className="h-3 w-3 animate-spin" />}
             </div>
             {!historyLoading && conversations.length === 0 && (
-              <div className="px-3 pb-2.5 text-[11px] text-ink-4">
+              <div className="px-3.5 pb-3 text-[12px] text-ink-3">
                 No saved conversations yet. Your next turn starts one.
               </div>
             )}
-            {conversations.map((conversation) => {
+            {animatedConversations.map(({ item: conversation, motion }) => {
               const active = conversation.id === conversationId;
               return (
                 <div
                   key={conversation.id}
-                  className={`group flex items-center gap-1 border-t border-hair px-2 ${
-                    active ? 'bg-[#121214]' : ''
+                  className={`group flex items-center gap-1 border-t border-hair px-2.5 ${rowMotionClass(motion)} ${
+                    active ? 'bg-card' : 'hover:bg-panel'
                   }`}
                 >
                   <button
@@ -687,10 +694,10 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, request, onClose
                     onClick={() => openConversation(conversation.id)}
                     className="min-w-0 flex-1 py-2 pl-1 pr-2 text-left"
                   >
-                    <div className={`truncate text-[11px] ${active ? 'text-ink' : 'text-ink-2'}`}>
+                    <div className={`truncate text-[12px] ${active ? 'text-ink font-medium' : 'text-ink-2'}`}>
                       {conversation.title || 'Untitled conversation'}
                     </div>
-                    <div className="mt-0.5 flex items-center gap-1.5 font-mono text-[11px] text-ink-4">
+                    <div className="mt-0.5 flex items-center gap-1.5 font-mono text-[10.5px] text-ink-3">
                       <span>{relativeTime(conversation.updated_at)}</span>
                       {conversation.message_count > 0 && (
                         <>
@@ -701,7 +708,7 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, request, onClose
                       {active && (
                         <>
                           <span>·</span>
-                          <span className="text-ink-3">current</span>
+                          <span className="text-ink-2">current</span>
                         </>
                       )}
                     </div>
@@ -712,12 +719,12 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, request, onClose
                     disabled={deletingId === conversation.id}
                     title="Delete conversation"
                     aria-label={`Delete ${conversation.title || 'conversation'}`}
-                    className="grid h-6 w-6 shrink-0 place-items-center rounded text-ink-4 opacity-60 transition-all hover:bg-[#1a1a1d] hover:text-[#f87171] hover:opacity-100 disabled:opacity-40"
+                    className="btn-interactive grid h-7 w-7 shrink-0 place-items-center rounded-control text-ink-4 opacity-60 hover:bg-bad-bg hover:text-bad hover:opacity-100 disabled:opacity-40"
                   >
                     {deletingId === conversation.id ? (
                       <Loader2 className="h-3 w-3 animate-spin" />
                     ) : (
-                      <Trash2 className="h-3 w-3" />
+                      <Trash2 className="h-3.5 w-3.5" />
                     )}
                   </button>
                 </div>
@@ -727,139 +734,174 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, request, onClose
         )}
 
         {unavailable && (
-          <div className="flex flex-none items-start gap-2 border-b border-[#3b1d1d] bg-[#170d0d] px-3 py-2 text-[11px] text-[#f87171]">
-            <AlertCircle className="mt-px h-3.5 w-3.5 shrink-0" />
-            <span>{status?.error || 'Pops (agy CLI) was not found on this machine.'}</span>
+          <div className="flex-none border-b border-bad-line bg-bad-bg px-3.5 py-2.5">
+            <Banner tone="error" icon={<AlertCircle className="h-3.5 w-3.5" />} className="border-0 bg-transparent p-0">
+              <div>
+                <div>{status?.error || 'Pops (agy CLI) was not found on this machine.'}</div>
+                <div className="mt-1 font-mono text-[11px] text-ink-2">
+                  Verify in terminal: <code>which agy &amp;&amp; agy --version</code>
+                </div>
+              </div>
+            </Banner>
           </div>
         )}
 
-        <div
-          ref={scrollRef}
-          onScroll={() => {
-            const container = scrollRef.current;
-            if (!container) return;
-            stickToBottomRef.current =
-              container.scrollHeight - container.scrollTop - container.clientHeight < 64;
-          }}
-          className="flex-1 min-h-0 overflow-y-auto px-3 py-3.5"
-        >
-          {loadingHistory && items.length === 0 && (
-            <div className="flex items-center justify-center gap-2 py-10 text-[11px] text-ink-4">
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              Loading conversation…
-            </div>
-          )}
-
-          {!loadingHistory && items.length === 0 && (
-            <div className="flex h-full flex-col items-center justify-center px-4 text-center">
-              <div className="mb-3 grid h-10 w-10 place-items-center rounded-lg border border-hair bg-[#0c0c0e]">
-                <Sparkles className="h-4 w-4 text-[#dcdcdc]" />
+        <div className="relative flex-1 min-h-0 flex flex-col">
+          <div
+            ref={scrollRef}
+            onScroll={() => {
+              const container = scrollRef.current;
+              if (!container) return;
+              const atBottom = container.scrollHeight - container.scrollTop - container.clientHeight < 64;
+              stickToBottomRef.current = atBottom;
+              setShowScrollBottom(!atBottom);
+            }}
+            className="flex-1 min-h-0 overflow-y-auto px-4 py-4"
+          >
+            {loadingHistory && items.length === 0 && (
+              <div className="flex items-center justify-center gap-2 py-12 text-[12px] text-ink-3">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                Loading conversation…
               </div>
-              <h3 className="text-[13px] font-semibold text-ink">Placement copilot</h3>
-              <p className="mt-1 max-w-[300px] text-[11px] leading-relaxed text-ink-3">
-                Paste a notice, drop a document, or ask about your pipeline. Pops reads your profile,
-                evaluates eligibility, and updates your tracker automatically.
-              </p>
-              <div className="mt-4 flex flex-wrap justify-center gap-1.5">
-                {PROMPTS.map((prompt) => (
-                  <button
-                    key={prompt.label}
-                    type="button"
-                    onClick={() => setInput(prompt.text)}
-                    className="rounded-full border border-hair bg-[#0b0b0d] px-2.5 py-1 text-[11px] text-ink-2 transition-colors hover:border-hair-strong hover:text-white"
-                  >
-                    {prompt.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
+            )}
 
-          {items.length > 0 && (
-            <div className="space-y-3">
-              {items.map((item) => {
-                if (item.role === 'user') {
-                  return (
-                    <div key={item.key} className="flex justify-end">
-                      <div className="max-w-[88%] rounded-card border border-hair bg-card px-3 py-2">
-                        <p className="whitespace-pre-wrap break-words text-[11.5px] leading-relaxed text-ink">
-                          {item.content}
-                        </p>
-                        {item.attachments && item.attachments.length > 0 && (
-                          <div className="mt-1.5">
-                            <AttachmentPills files={item.attachments} compact />
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  );
-                }
-
-                if (item.role === 'system') {
-                  return (
-                    <div
-                      key={item.key}
-                      className="flex items-start gap-2 rounded-card border border-[#3b1d1d] bg-[#170d0d] px-2.5 py-2 text-[11px] text-[#f87171]"
+            {!loadingHistory && items.length === 0 && (
+              <div className="flex h-full flex-col items-center justify-center px-4 text-center">
+                <div className="mb-3.5 grid h-10 w-10 place-items-center rounded-card border border-hair-strong bg-card">
+                  <Sparkles className="h-4 w-4 text-ink" />
+                </div>
+                <h3 className="text-[14px] font-semibold tracking-[-0.015em] text-ink">Placement copilot</h3>
+                <p className="mt-1.5 max-w-[320px] text-[12px] leading-relaxed text-ink-3">
+                  Paste a notice, drop a document, or ask about your pipeline. Pops reads your profile,
+                  evaluates eligibility, and updates your tracker automatically.
+                </p>
+                <div className="mt-5 flex flex-wrap justify-center gap-1.5">
+                  {PROMPTS.map((prompt) => (
+                    <button
+                      key={prompt.label}
+                      type="button"
+                      onClick={() => setInput(prompt.text)}
+                      className="rounded-control border border-hair bg-card px-2.5 py-1.5 text-[11.5px] text-ink-2 transition-colors hover:border-hair-strong hover:bg-card-hover hover:text-ink"
                     >
-                      <AlertCircle className="mt-px h-3.5 w-3.5 shrink-0" />
-                      <span className="whitespace-pre-wrap break-words">{item.content}</span>
-                    </div>
-                  );
-                }
+                      {prompt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
 
-                if (item.role === 'tool') {
-                  return <ActivityLine key={item.key} tools={item.tools} />;
-                }
+            {items.length > 0 && (
+              <div className="space-y-4">
+                {items.map((item) => {
+                  if (item.role === 'user') {
+                    return (
+                      <div key={item.key} className="flex justify-end">
+                        <div className="max-w-[88%] rounded-card border border-hair-strong bg-elevated px-3.5 py-2.5">
+                          <p className="whitespace-pre-wrap break-words text-[12.5px] leading-[1.55] text-ink">
+                            {item.content}
+                          </p>
+                          {item.attachments && item.attachments.length > 0 && (
+                            <div className="mt-2">
+                              <AttachmentPills files={item.attachments} compact />
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  }
 
-                return (
-                  <div key={item.key} className="max-w-full">
-                    <div className="mb-1 flex items-center gap-1.5">
-                      <Bot className="h-3 w-3 text-ink-3" />
-                      <span className="text-[11px] uppercase tracking-[0.08em] text-ink-4">Pops</span>
-                      {item.streaming && <Loader2 className="h-2.5 w-2.5 animate-spin text-ink-4" />}
-                    </div>
-                    {((item.streaming && item.activity) || (!item.streaming && item.tools && item.tools.length > 0)) && (
-                      <ActivityLine activity={item.activity} streaming={item.streaming} tools={item.tools} />
-                    )}
-                    {item.content && (
-                      <div className="rounded-card border border-hair bg-[#09090b] px-3 py-2.5">
-                        <Markdown content={item.content} />
-                        {item.streaming && (
-                          <span className="ml-0.5 inline-block h-3 w-1.5 animate-pulse bg-ink-2 align-middle" />
+                  if (item.role === 'system') {
+                    return (
+                      <Banner key={item.key} tone="error" icon={<AlertCircle className="h-3.5 w-3.5" />}>
+                        <span className="whitespace-pre-wrap break-words">{item.content}</span>
+                      </Banner>
+                    );
+                  }
+
+                  if (item.role === 'tool') {
+                    return <ActivityLine key={item.key} tools={item.tools} />;
+                  }
+
+                  return (
+                    <div key={item.key} className="group max-w-full">
+                      <div className="mb-1.5 flex items-center gap-1.5">
+                        <Bot className="h-3.5 w-3.5 text-ink-3" />
+                        <span className="text-[10.5px] font-semibold uppercase tracking-[0.07em] text-ink-3">
+                          Pops
+                        </span>
+                        {item.streaming && <Loader2 className="h-3 w-3 animate-spin text-ink-3" />}
+                        {!item.streaming && item.content && (
+                          <button
+                            type="button"
+                            onClick={() => copyMessage(item.key, item.content)}
+                            title="Copy response"
+                            aria-label="Copy response"
+                            className="btn-interactive ml-auto inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] text-ink-4 opacity-0 group-hover:opacity-100 hover:bg-card-hover hover:text-ink"
+                          >
+                            {copiedKey === item.key ? (
+                              <><Check className="h-3 w-3 text-ok" /> Copied</>
+                            ) : (
+                              <><Copy className="h-3 w-3" /> Copy</>
+                            )}
+                          </button>
                         )}
                       </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
+                      {((item.streaming && item.activity) || (!item.streaming && item.tools && item.tools.length > 0)) && (
+                        <ActivityLine activity={item.activity} streaming={item.streaming} tools={item.tools} />
+                      )}
+                      {item.content && (
+                        <div className="rounded-card border border-hair bg-canvas px-3.5 py-3">
+                          <Markdown content={item.content} />
+                          {item.streaming && (
+                            <span className="ml-1 inline-block h-3.5 w-1.5 animate-pulse bg-ink-2 align-middle" />
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {showScrollBottom && (
+            <button
+              type="button"
+              onClick={scrollToLatest}
+              className="absolute bottom-3 left-1/2 -translate-x-1/2 inline-flex items-center gap-1.5 h-7 px-3 rounded-full border border-hair-strong bg-overlay text-[11px] font-medium text-ink shadow-lg hover:bg-elevated transition-colors"
+            >
+              <ArrowDown className="h-3 w-3" />
+              Jump to latest
+            </button>
           )}
         </div>
 
         {error && (
-          <div className="mx-3 mb-2 flex items-start gap-2 rounded-control border border-[#3b1d1d] bg-[#170d0d] px-2.5 py-2 text-[11px] text-[#f87171]">
-            <AlertCircle className="mt-px h-3.5 w-3.5 shrink-0" />
-            <span className="whitespace-pre-wrap break-words">{error}</span>
-            <button
-              type="button"
-              onClick={() => setError('')}
-              className="ml-auto shrink-0 text-[#a55] hover:text-white"
-              aria-label="Dismiss error"
+          <div className="mx-3.5 mb-2">
+            <Banner
+              tone="error"
+              icon={<AlertCircle className="h-3.5 w-3.5" />}
+              action={
+                <Button variant="ghost" size="xs" onClick={() => setError('')} aria-label="Dismiss error">
+                  <X className="h-3 w-3" />
+                </Button>
+              }
             >
-              <X className="h-3 w-3" />
-            </button>
+              <span className="whitespace-pre-wrap break-words">{error}</span>
+            </Banner>
           </div>
         )}
 
-        <div className="flex-none border-t border-hair bg-panel p-3">
+        <div className="flex-none border-t border-hair bg-panel p-3.5">
           <AttachmentPills
             files={pending}
             uploading={isUploading}
             onRemove={(path) => setPending((previous) => previous.filter((file) => file.path !== path))}
           />
 
-          <div className="rounded-card border border-hair bg-[#08080a] focus-within:border-hair-strong">
+          <div className="rounded-card border border-hair bg-canvas focus-within:border-hair-strong transition-colors">
             <textarea
+              ref={textareaRef}
               value={input}
               onChange={(event) => setInput(event.target.value)}
               onKeyDown={(event) => {
@@ -870,9 +912,9 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, request, onClose
               }}
               rows={2}
               placeholder="Ask Pops about a drive, paste a notice, or attach a document…"
-              className="max-h-36 min-h-[52px] w-full resize-none bg-transparent px-2.5 py-2 text-[11.5px] leading-relaxed text-ink outline-none placeholder:text-ink-4"
+              className="max-h-36 min-h-[54px] w-full resize-none bg-transparent px-3 py-2.5 text-[12.5px] leading-relaxed text-ink outline-none placeholder:text-ink-4"
             />
-            <div className="flex items-center gap-1 border-t border-hair px-1.5 py-1.5">
+            <div className="flex items-center gap-1.5 border-t border-hair px-2 py-1.5">
               <input
                 ref={fileInputRef}
                 type="file"
@@ -881,44 +923,54 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, request, onClose
                 onChange={(event) => void handleFiles(event.target.files)}
                 className="hidden"
               />
-              <button
+              <Button
                 type="button"
+                variant="ghost"
+                size="sm"
+                iconOnly
                 onClick={() => fileInputRef.current?.click()}
                 disabled={isUploading}
                 title="Attach documents"
                 aria-label="Attach documents"
-                className="grid h-7 w-7 place-items-center rounded-md text-ink-2 transition-colors hover:bg-[#1a1a1d] hover:text-white disabled:opacity-40"
               >
                 {isUploading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Paperclip className="h-3.5 w-3.5" />}
-              </button>
-              <span className="hidden text-[11px] text-ink-4 sm:inline">Enter to send · Shift+Enter for a new line</span>
+              </Button>
+              <span className="hidden text-[11px] text-ink-4 sm:inline">
+                Enter to send · Shift+Enter for new line
+              </span>
 
               {isStreaming ? (
-                <button
+                <Button
                   type="button"
+                  variant="secondary"
+                  size="sm"
+                  iconOnly
                   onClick={() => abortRef.current?.abort()}
                   title="Stop generating"
                   aria-label="Stop generating"
-                  className="ml-auto grid h-7 w-7 place-items-center rounded-md border border-hair text-ink-2 transition-colors hover:border-hair-strong hover:text-white"
+                  className="ml-auto"
                 >
                   <Square className="h-3 w-3 fill-current" />
-                </button>
+                </Button>
               ) : (
-                <button
+                <Button
                   type="button"
+                  variant="primary"
+                  size="sm"
+                  iconOnly
                   onClick={submit}
                   disabled={!canSend}
                   title="Send"
                   aria-label="Send message"
-                  className="ml-auto grid h-7 w-7 place-items-center rounded-md border border-white/25 bg-[#ededed] text-black transition-colors hover:bg-white disabled:cursor-not-allowed disabled:opacity-30"
+                  className="ml-auto"
                 >
                   <ArrowUp className="h-3.5 w-3.5 stroke-[2.4]" />
-                </button>
+                </Button>
               )}
             </div>
           </div>
         </div>
       </aside>
-    </div>
+    </Drawer>
   );
 };

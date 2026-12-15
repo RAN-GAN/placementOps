@@ -1,10 +1,10 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertCircle, Braces, Code2, Download, FileText, Loader2, Pencil, Plus, Sparkles, Trash2, X,
+  AlertCircle, Braces, Code2, Download, FileText, Pencil, Plus, Sparkles, Trash2, X,
 } from 'lucide-react';
 import { CandidateProfile, TelemetryStatus } from '../types';
 import { updateTelemetryPreferences } from '../lib/api';
-import { ConfirmDialog } from '../ui/ConfirmDialog';
+import { Banner, Button, ConfirmDialog, InlineActionError, Kbd, Modal } from '../ui';
 import {
   KNOWN_TOP_LEVEL,
   SKILL_LABELS,
@@ -27,7 +27,8 @@ import {
 import { formatBytes } from '../lib/format';
 
 interface Props {
-  profile: CandidateProfile;
+  open: boolean;
+  profile: CandidateProfile | null;
   telemetry?: TelemetryStatus;
   onTelemetryChange?: (next: TelemetryStatus) => void;
   onClose: () => void;
@@ -49,18 +50,41 @@ const TABS: { id: Tab; label: string }[] = [
 ];
 
 export const ProfileEditor: React.FC<Props> = ({
-  profile, telemetry, onTelemetryChange, onClose, onSave, onOpenOnboarding,
+  open, profile, telemetry, onTelemetryChange, onClose, onSave, onOpenOnboarding,
 }) => {
-  const initialRaw = useMemo(() => JSON.stringify(profile, null, 2), [profile]);
-  const [draft, setDraft] = useState<any>(() => clone(profile));
+  const activeProfile = profile ?? ({} as CandidateProfile);
+  const initialRaw = useMemo(() => JSON.stringify(activeProfile, null, 2), [activeProfile]);
+  const [draft, setDraft] = useState<any>(() => clone(activeProfile));
   const [tab, setTab] = useState<Tab>('basics');
   const [rawText, setRawText] = useState(initialRaw);
   const [rawError, setRawError] = useState('');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [saveSucceeded, setSaveSucceeded] = useState(false);
   const [confirmClose, setConfirmClose] = useState(false);
   const [telemetryEnabled, setTelemetryEnabled] = useState<boolean>(telemetry?.config_enabled ?? true);
   const [telemetrySaving, setTelemetrySaving] = useState(false);
+  const closeTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (open && profile) {
+      setDraft(clone(profile));
+      setRawText(JSON.stringify(profile, null, 2));
+      setRawError('');
+      setError('');
+      setSaveSucceeded(false);
+      setConfirmClose(false);
+    } else if (!open && closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+  }, [open, profile]);
+
+  useEffect(() => {
+    return () => {
+      if (closeTimerRef.current !== null) window.clearTimeout(closeTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (telemetry) {
@@ -83,7 +107,7 @@ export const ProfileEditor: React.FC<Props> = ({
   };
 
   const serialized = JSON.stringify(draft);
-  const dirty = serialized !== JSON.stringify(profile);
+  const dirty = serialized !== JSON.stringify(activeProfile);
   const rawDirty = tab === 'json' && rawText.trim() !== JSON.stringify(draft, null, 2);
   const hasChanges = dirty || rawDirty;
 
@@ -98,8 +122,8 @@ export const ProfileEditor: React.FC<Props> = ({
   };
 
   useEffect(() => {
+    if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') requestClose();
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') { e.preventDefault(); void handleSave(); }
     };
     window.addEventListener('keydown', onKey);
@@ -127,7 +151,7 @@ export const ProfileEditor: React.FC<Props> = ({
   };
 
   const handleSave = async () => {
-    if (saving) return;
+    if (saving || saveSucceeded) return;
     setError('');
     let payload: any = draft;
     if (tab === 'json') {
@@ -146,9 +170,15 @@ export const ProfileEditor: React.FC<Props> = ({
       return;
     }
     setSaving(true);
+    setSaveSucceeded(false);
     try {
       await onSave(payload as CandidateProfile);
-      onClose();
+      setSaveSucceeded(true);
+      closeTimerRef.current = window.setTimeout(() => {
+        closeTimerRef.current = null;
+        setSaveSucceeded(false);
+        onClose();
+      }, 600);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save profile.json.');
     } finally {
@@ -168,41 +198,57 @@ export const ProfileEditor: React.FC<Props> = ({
   const savedResume = draft.resume && typeof draft.resume === 'object' ? draft.resume : null;
 
   return (
-    <div className="fixed inset-0 z-modal bg-black/75 anim-fade flex items-center justify-center p-4" onClick={(e) => { if (e.target === e.currentTarget) requestClose(); }}>
-      <div role="dialog" aria-modal="true" aria-label="Edit candidate profile" className="w-full max-w-[760px] h-[min(700px,90vh)] flex flex-col rounded-sheet border border-hair-strong bg-panel overflow-hidden shadow-2xl">
+    <>
+      <Modal
+        open={open}
+        onClose={requestClose}
+        ariaLabel="Edit candidate profile"
+        zClass="z-modal"
+        panelClassName="w-full max-w-[760px] h-[min(700px,90vh)] flex flex-col rounded-sheet border border-hair-strong bg-panel overflow-hidden shadow-2xl"
+      >
         <div className="h-14 flex-none flex items-center gap-3 px-4 border-b border-hair">
-          <div className="grid h-8 w-8 place-items-center rounded-control border border-hair text-ink-3">
+          <div className="grid h-8 w-8 place-items-center rounded-control border border-hair bg-card text-ink-2">
             <Pencil className="h-3.5 w-3.5" />
           </div>
           <div className="min-w-0 flex-1">
-            <h3 className="text-[14px] font-semibold text-ink">Edit profile</h3>
-            <p className="text-[11px] text-ink-4 mt-0.5 font-mono truncate">
-              {asString(draft.name) || 'Unnamed'} · {asString(education.branch_code) || 'CSE'} · {typeof education.cgpa === 'number' ? education.cgpa.toFixed(2) : asString(education.cgpa) || '—'} CGPA · {asString(education.graduation_year) || '—'} · profile.json
+            <h3 className="text-[14px] font-semibold tracking-[-0.015em] text-ink">Edit profile</h3>
+            <p className="text-[11px] text-ink-3 mt-0.5 font-mono truncate">
+              {asString(draft.name) || 'Unnamed'} · {asString(education.branch_code) || 'CSE'} ·{' '}
+              {typeof education.cgpa === 'number' ? education.cgpa.toFixed(2) : asString(education.cgpa) || '—'} CGPA ·{' '}
+              {asString(education.graduation_year) || '—'}
             </p>
           </div>
           {onOpenOnboarding && (
-            <button
+            <Button
               type="button"
+              variant="secondary"
+              size="sm"
               onClick={() => {
                 onClose();
                 onOpenOnboarding();
               }}
-              className="hidden sm:inline-flex h-8 items-center gap-1.5 rounded-control border border-hair px-2.5 text-[11px] text-ink-2 hover:border-hair-strong hover:text-white"
+              className="hidden sm:inline-flex"
             >
               <Sparkles className="h-3 w-3" />
               Import resume
-            </button>
+            </Button>
           )}
-          <button onClick={requestClose} aria-label="Close" className="grid place-items-center h-8 w-8 rounded-control text-ink-2 hover:text-white hover:bg-[#1a1a1d]"><X className="w-4 h-4" /></button>
+          <Button variant="ghost" size="sm" iconOnly onClick={requestClose} aria-label="Close">
+            <X className="w-4 h-4" />
+          </Button>
         </div>
 
-        <div className="flex-none flex gap-1 overflow-x-auto border-b border-hair px-3 py-2">
+        <div className="flex-none flex gap-1 overflow-x-auto border-b border-hair bg-canvas px-3 py-2 no-scrollbar">
           {TABS.map(({ id, label }) => (
             <button
               key={id}
               type="button"
               onClick={() => switchTab(id)}
-              className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-control border px-2.5 text-[12px] ${tab === id ? 'border-hair-strong bg-[#141416] text-white' : 'border-transparent text-ink-3 hover:text-ink-2 hover:bg-card-hover'}`}
+              className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-control border px-2.5 text-[12px] transition-colors ${
+                tab === id
+                  ? 'border-hair-strong bg-elevated text-ink font-medium'
+                  : 'border-transparent text-ink-3 hover:text-ink-2 hover:bg-card-hover'
+              }`}
             >
               {id === 'json' && <Braces className="h-3.5 w-3.5" />}
               {label}
@@ -211,14 +257,16 @@ export const ProfileEditor: React.FC<Props> = ({
         </div>
 
         {(error || (tab === 'json' && rawError)) && (
-          <div className="mx-4 mt-3 flex items-start gap-2 rounded-control border border-[#3b1d1d] bg-[#170d0d] px-3 py-2 text-[12px] text-bad" role="alert">
-            <AlertCircle className="mt-px h-3.5 w-3.5 shrink-0" /><span className="whitespace-pre-wrap break-words">{error || rawError}</span>
+          <div className="mx-4 mt-3">
+            <Banner tone="error" icon={<AlertCircle className="h-3.5 w-3.5" />}>
+              <span className="whitespace-pre-wrap break-words">{error || rawError}</span>
+            </Banner>
           </div>
         )}
 
-        <div className="flex-1 min-h-0 overflow-y-auto [scrollbar-gutter:stable] p-4">
+        <div className="flex-1 min-h-0 overflow-y-auto [scrollbar-gutter:stable] p-4 sm:p-5">
           {tab === 'basics' && (
-            <div className="space-y-4">
+            <div className="space-y-5">
               <div className="space-y-3">
                 <div className={PROFILE_SECTION_CLASS}>Personal details</div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -232,7 +280,7 @@ export const ProfileEditor: React.FC<Props> = ({
                 </div>
               </div>
 
-              <div className="space-y-3 pt-2 border-t border-hair">
+              <div className="space-y-3 pt-4 border-t border-hair">
                 <div className={PROFILE_SECTION_CLASS}>Coding profiles</div>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <TextField label="LeetCode" value={codingProfiles.leetcode} onChange={(v) => update(['coding_profiles', 'leetcode'], v)} placeholder="https://leetcode.com/u/…" />
@@ -241,7 +289,7 @@ export const ProfileEditor: React.FC<Props> = ({
                 </div>
               </div>
 
-              <div className="space-y-2 pt-2 border-t border-hair">
+              <div className="space-y-2.5 pt-4 border-t border-hair">
                 <div className="flex items-center justify-between gap-2">
                   <div className={PROFILE_SECTION_CLASS}>Saved resume</div>
                   {onOpenOnboarding && (
@@ -251,44 +299,48 @@ export const ProfileEditor: React.FC<Props> = ({
                         onClose();
                         onOpenOnboarding();
                       }}
-                      className="font-mono text-[10px] text-ink-3 hover:text-white"
+                      className="font-mono text-[11px] text-ink-3 hover:text-ink transition-colors"
                     >
                       Upload / parse new resume →
                     </button>
                   )}
                 </div>
                 {savedResume && savedResume.path ? (
-                  <div className="flex items-center gap-3 rounded-card border border-hair bg-[#08080a] px-3 py-2.5">
+                  <div className="flex items-center gap-3 rounded-card border border-hair bg-canvas px-3 py-2.5">
                     <FileText className="h-4 w-4 shrink-0 text-ink-3" />
                     <div className="min-w-0 flex-1">
-                      <div className="truncate text-[12px] text-ink">{asString(savedResume.name) || 'resume'}</div>
-                      <div className="font-mono text-[10px] text-ink-4 truncate">
+                      <div className="truncate text-[12.5px] font-medium text-ink">
+                        {asString(savedResume.name) || 'resume'}
+                      </div>
+                      <div className="font-mono text-[10.5px] text-ink-3 truncate">
                         {asString(savedResume.path)}
-                        {typeof savedResume.size === 'number' && savedResume.size > 0 ? ` · ${formatBytes(savedResume.size)}` : ''}
+                        {typeof savedResume.size === 'number' && savedResume.size > 0
+                          ? ` · ${formatBytes(savedResume.size)}`
+                          : ''}
                       </div>
                     </div>
                     <a
-                      href={`/api/profile/resume?download=1`}
-                      className="inline-flex h-7 items-center gap-1 rounded-control border border-hair px-2 text-[11px] text-ink-2 hover:border-hair-strong hover:text-white"
+                      href="/api/profile/resume?download=1"
+                      className="inline-flex h-7 items-center gap-1 rounded-control border border-hair px-2.5 text-[11px] text-ink-2 hover:border-hair-strong hover:text-ink transition-colors"
                     >
                       <Download className="h-3 w-3" />
                       Download
                     </a>
                   </div>
                 ) : (
-                  <div className="rounded-card border border-dashed border-hair px-3 py-3 text-[11px] text-ink-4">
-                    No resume saved yet. Use <span className="text-ink-2">Import resume</span> to save your PDF/DOCX/MD resume for future use.
+                  <div className="rounded-card border border-dashed border-hair px-3 py-3 text-[12px] text-ink-3">
+                    No resume saved yet. Use <span className="text-ink-2">Import resume</span> to save your PDF/DOCX/MD resume.
                   </div>
                 )}
               </div>
 
-              <div className="space-y-2 pt-2 border-t border-hair">
+              <div className="space-y-2.5 pt-4 border-t border-hair">
                 <div className={PROFILE_SECTION_CLASS}>Privacy &amp; Telemetry</div>
-                <div className="flex items-center justify-between gap-3 rounded-card border border-hair bg-[#08080a] px-3 py-2.5">
+                <div className="flex items-center justify-between gap-3 rounded-card border border-hair bg-canvas px-3.5 py-2.5">
                   <div className="min-w-0">
-                    <div className="text-[12px] font-medium text-ink">Anonymous usage telemetry</div>
-                    <div className="text-[11px] text-ink-4 mt-0.5">
-                      Enabled by default. Sends feature counts, OS &amp; version only — never profile.json, resumes, or company data.
+                    <div className="text-[12.5px] font-medium text-ink">Anonymous usage telemetry</div>
+                    <div className="text-[11.5px] text-ink-3 mt-0.5">
+                      Sends feature counts, OS &amp; version only — never profile.json, resumes, or company data.
                     </div>
                   </div>
                   <button
@@ -298,13 +350,13 @@ export const ProfileEditor: React.FC<Props> = ({
                     disabled={telemetrySaving}
                     onClick={() => void handleToggleTelemetry()}
                     className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border transition-colors ${
-                      telemetryEnabled ? 'border-white/30 bg-[#e4e4e7]' : 'border-hair-strong bg-[#18181b]'
+                      telemetryEnabled ? 'border-white/25 bg-ink' : 'border-hair-strong bg-card'
                     }`}
                     title="Toggle anonymous usage telemetry"
                   >
                     <span
                       className={`inline-block h-3.5 w-3.5 transform rounded-full transition-transform ${
-                        telemetryEnabled ? 'translate-x-4 bg-black' : 'translate-x-0.5 bg-ink-3'
+                        telemetryEnabled ? 'translate-x-4 bg-canvas' : 'translate-x-0.5 bg-ink-3'
                       }`}
                     />
                   </button>
@@ -314,7 +366,7 @@ export const ProfileEditor: React.FC<Props> = ({
           )}
 
           {tab === 'education' && (
-            <div className="space-y-3">
+            <div className="space-y-4">
               <div className={PROFILE_SECTION_CLASS}>Academic standing</div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <TextField label="College" value={education.college} onChange={(v) => update(['education', 'college'], v)} placeholder="College name" span2 />
@@ -331,7 +383,9 @@ export const ProfileEditor: React.FC<Props> = ({
                 <NumberField label="10th %" value={education.tenth_percentage} onChange={(v) => update(['education', 'tenth_percentage'], v)} placeholder="90" />
                 <NumberField label="12th %" value={education.twelfth_percentage} onChange={(v) => update(['education', 'twelfth_percentage'], v)} placeholder="90" />
               </div>
-              <p className="text-[11px] text-ink-4">Eligibility checks compare these values against each drive's cutoff. Keep CGPA and backlogs current.</p>
+              <p className="text-[11.5px] text-ink-3">
+                Eligibility checks compare these values against each drive&apos;s cutoff.
+              </p>
             </div>
           )}
 
@@ -359,7 +413,7 @@ export const ProfileEditor: React.FC<Props> = ({
                   placeholder={`Add ${(SKILL_LABELS[key] || prettyKey(key)).toLowerCase()}`}
                 />
               ))}
-              <p className="text-[11px] text-ink-4">Match scores and missing-skill lists are computed from these groups.</p>
+              <p className="text-[11.5px] text-ink-3">Match scores and missing-skill lists are computed from these groups.</p>
             </div>
           )}
 
@@ -367,24 +421,53 @@ export const ProfileEditor: React.FC<Props> = ({
             <div className="space-y-3">
               <div className="flex items-center justify-between gap-3">
                 <div className={PROFILE_SECTION_CLASS}>Projects</div>
-                <button type="button" className={PROFILE_ADD_BTN_CLASS} onClick={() => update(['projects'], [...projects, { title: '', tech_stack: [], description: '' }])}>
-                  <Plus className="h-3 w-3" />Add project
+                <button
+                  type="button"
+                  className={PROFILE_ADD_BTN_CLASS}
+                  onClick={() => update(['projects'], [...projects, { title: '', tech_stack: [], description: '' }])}
+                >
+                  <Plus className="h-3 w-3" />
+                  Add project
                 </button>
               </div>
-              {projects.length === 0 && <div className="rounded-card border border-dashed border-hair px-3 py-8 text-center text-[12px] text-ink-4">No projects yet.</div>}
+              {projects.length === 0 && (
+                <div className="rounded-card border border-dashed border-hair px-3 py-8 text-center text-[12px] text-ink-3">
+                  No projects yet.
+                </div>
+              )}
               {projects.map((project, index) => (
-                <div key={index} className="rounded-card border border-hair bg-[#070709] p-3 space-y-3">
+                <div key={index} className="rounded-card border border-hair bg-canvas p-3.5 space-y-3">
                   <div className="flex items-start gap-3">
                     <div className="flex-1">
-                      <TextField label={`Project ${index + 1} title`} value={project.title} onChange={(v) => update(['projects', index, 'title'], v)} placeholder="Project name" />
+                      <TextField
+                        label={`Project ${index + 1} title`}
+                        value={project.title}
+                        onChange={(v) => update(['projects', index, 'title'], v)}
+                        placeholder="Project name"
+                      />
                     </div>
-                    <button type="button" aria-label="Remove project" onClick={() => update(['projects'], projects.filter((_, i) => i !== index))}
-                      className="mt-5 grid h-8 w-8 shrink-0 place-items-center rounded-control border border-hair text-ink-4 hover:border-[#5a2a2a] hover:text-bad">
+                    <button
+                      type="button"
+                      aria-label="Remove project"
+                      onClick={() => update(['projects'], projects.filter((_, i) => i !== index))}
+                      className="mt-6 grid h-8 w-8 shrink-0 place-items-center rounded-control border border-hair text-ink-4 hover:border-bad-line hover:text-bad transition-colors"
+                    >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
                   </div>
-                  <ChipList label="Tech stack" items={asStringList(project.tech_stack)} onChange={(v) => update(['projects', index, 'tech_stack'], v)} placeholder="Go, PostgreSQL…" />
-                  <TextArea label="Description" value={project.description} onChange={(v) => update(['projects', index, 'description'], v)} placeholder="What you built and the measurable impact." rows={3} />
+                  <ChipList
+                    label="Tech stack"
+                    items={asStringList(project.tech_stack)}
+                    onChange={(v) => update(['projects', index, 'tech_stack'], v)}
+                    placeholder="Go, PostgreSQL…"
+                  />
+                  <TextArea
+                    label="Description"
+                    value={project.description}
+                    onChange={(v) => update(['projects', index, 'description'], v)}
+                    placeholder="What you built and the measurable impact."
+                    rows={3}
+                  />
                 </div>
               ))}
             </div>
@@ -394,21 +477,34 @@ export const ProfileEditor: React.FC<Props> = ({
             <div className="space-y-3">
               <div className="flex items-center justify-between gap-3">
                 <div className={PROFILE_SECTION_CLASS}>Experience</div>
-                <button type="button" className={PROFILE_ADD_BTN_CLASS} onClick={() => update(['experience'], [...experience, { role: '', company: '', duration: '', description: '' }])}>
-                  <Plus className="h-3 w-3" />Add experience
+                <button
+                  type="button"
+                  className={PROFILE_ADD_BTN_CLASS}
+                  onClick={() => update(['experience'], [...experience, { role: '', company: '', duration: '', description: '' }])}
+                >
+                  <Plus className="h-3 w-3" />
+                  Add experience
                 </button>
               </div>
-              {experience.length === 0 && <div className="rounded-card border border-dashed border-hair px-3 py-8 text-center text-[12px] text-ink-4">No experience entries yet.</div>}
+              {experience.length === 0 && (
+                <div className="rounded-card border border-dashed border-hair px-3 py-8 text-center text-[12px] text-ink-3">
+                  No experience entries yet.
+                </div>
+              )}
               {experience.map((entry, index) => (
-                <div key={index} className="rounded-card border border-hair bg-[#070709] p-3 space-y-3">
+                <div key={index} className="rounded-card border border-hair bg-canvas p-3.5 space-y-3">
                   <div className="flex items-start gap-3">
                     <div className="flex-1 grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <TextField label="Role" value={entry.role} onChange={(v) => update(['experience', index, 'role'], v)} placeholder="Software Engineer Intern" />
                       <TextField label="Company" value={entry.company} onChange={(v) => update(['experience', index, 'company'], v)} placeholder="Company name" />
                       <TextField label="Duration" value={entry.duration} onChange={(v) => update(['experience', index, 'duration'], v)} placeholder="May 2026 – Jun 2026" mono span2 />
                     </div>
-                    <button type="button" aria-label="Remove experience" onClick={() => update(['experience'], experience.filter((_, i) => i !== index))}
-                      className="mt-5 grid h-8 w-8 shrink-0 place-items-center rounded-control border border-hair text-ink-4 hover:border-[#5a2a2a] hover:text-bad">
+                    <button
+                      type="button"
+                      aria-label="Remove experience"
+                      onClick={() => update(['experience'], experience.filter((_, i) => i !== index))}
+                      className="mt-6 grid h-8 w-8 shrink-0 place-items-center rounded-control border border-hair text-ink-4 hover:border-bad-line hover:text-bad transition-colors"
+                    >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
                   </div>
@@ -422,24 +518,31 @@ export const ProfileEditor: React.FC<Props> = ({
             <div className="space-y-4">
               <div className={PROFILE_SECTION_CLASS}>Certifications</div>
               <ChipList label="Certifications" items={certifications} onChange={(v) => update(['certifications'], v)} placeholder="Add a certification" />
-              <div className="rounded-card border border-hair bg-[#070709] px-3 py-2.5 text-[11px] leading-relaxed text-ink-3">
-                <span className="text-ink-2 inline-flex items-center gap-1"><Code2 className="h-3 w-3" />Additional fields</span>
+              <div className="rounded-card border border-hair bg-canvas px-3.5 py-3 text-[12px] leading-relaxed text-ink-3">
+                <span className="text-ink-2 inline-flex items-center gap-1.5 font-medium">
+                  <Code2 className="h-3.5 w-3.5" />
+                  Additional fields
+                </span>
                 {extraKeys.length > 0 ? (
                   <div className="mt-2 flex flex-wrap gap-1.5">
                     {extraKeys.map((key) => (
-                      <span key={key} className="rounded-full border border-hair bg-[#121214] px-2 py-0.5 font-mono text-[10px] text-ink-2">{key}</span>
+                      <span key={key} className="rounded-control border border-hair bg-card px-2 py-0.5 font-mono text-[10.5px] text-ink-2">
+                        {key}
+                      </span>
                     ))}
                   </div>
                 ) : (
                   <div className="mt-1">No extra top-level keys.</div>
                 )}
-                <div className="mt-2">Every field in <code className="font-mono text-ink-2">profile.json</code> is preserved on save. Use the JSON tab to edit anything not shown in these forms.</div>
+                <div className="mt-2">
+                  Every field in <code className="font-mono text-ink-2">profile.json</code> is preserved on save. Use the JSON tab to edit anything not shown in these forms.
+                </div>
               </div>
             </div>
           )}
 
           {tab === 'json' && (
-            <div className="h-full flex flex-col gap-2">
+            <div className="h-full flex flex-col gap-2.5">
               <div className="flex flex-none items-center justify-between gap-3">
                 <div className={PROFILE_SECTION_CLASS}>Raw profile.json</div>
                 <button
@@ -454,39 +557,47 @@ export const ProfileEditor: React.FC<Props> = ({
                     }
                   }}
                 >
-                  <Braces className="h-3 w-3" />Format
+                  <Braces className="h-3 w-3" />
+                  Format
                 </button>
               </div>
               <textarea
                 value={rawText}
                 onChange={(e) => { setRawText(e.target.value); setRawError(''); }}
                 spellCheck={false}
-                className="flex-1 min-h-[240px] w-full resize-none rounded-control border border-hair bg-[#08080a] p-3 font-mono text-[11px] leading-relaxed text-ink outline-none transition-colors focus:border-hair-strong"
+                className="flex-1 min-h-[240px] w-full resize-none rounded-control border border-hair bg-canvas p-3 font-mono text-[11.5px] leading-relaxed text-ink outline-none transition-colors focus:border-hair-strong focus:bg-card"
               />
-              <p className="flex-none text-[11px] text-ink-4">Edits apply when you switch tabs or save. Invalid JSON is rejected.</p>
+              <p className="flex-none text-[11.5px] text-ink-3">
+                Edits apply when you switch tabs or save. Invalid JSON is rejected.
+              </p>
             </div>
           )}
         </div>
 
-        <div className="flex-none flex items-center justify-between gap-2 border-t border-hair bg-panel px-4 py-3">
-          <span className="flex items-center gap-1.5 text-[11px] text-ink-4">
+        <div className="flex-none flex flex-wrap items-center justify-between gap-2 border-t border-hair bg-panel px-4 py-3">
+          <span className="flex items-center gap-1.5 text-[11.5px] text-ink-3">
             <span className={`h-1.5 w-1.5 rounded-full ${hasChanges ? 'bg-warn' : 'bg-ok'}`} />
-            {hasChanges ? 'Unsaved changes' : 'No changes'}
+            {hasChanges ? 'Unsaved changes' : 'All changes saved'}
           </span>
           <div className="flex items-center gap-2">
-            <button type="button" onClick={requestClose} className="h-9 rounded-control border border-hair px-3 text-[12px] text-ink-2 hover:border-hair-strong hover:text-white">Cancel</button>
-            <button
+            <InlineActionError error={error} />
+            <Kbd className="hidden sm:inline-flex">⌘S</Kbd>
+            <Button type="button" variant="secondary" size="lg" onClick={requestClose}>Cancel</Button>
+            <Button
               type="button"
+              variant="primary"
+              size="lg"
+              loading={saving}
+              succeeded={saveSucceeded}
+              disabled={!hasChanges || saveSucceeded}
               onClick={() => void handleSave()}
-              disabled={saving || !hasChanges}
-              className="inline-flex h-9 items-center gap-1.5 rounded-control border border-white/25 bg-[#ededed] px-3 text-[12px] font-semibold text-black hover:bg-white disabled:cursor-not-allowed disabled:opacity-40"
             >
-              {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Pencil className="h-3.5 w-3.5" />}
-              {saving ? 'Saving…' : 'Save changes'}
-            </button>
+              <Pencil className="h-3.5 w-3.5" />
+              <span>Save changes</span>
+            </Button>
           </div>
         </div>
-      </div>
+      </Modal>
 
       <ConfirmDialog
         open={confirmClose}
@@ -497,6 +608,6 @@ export const ProfileEditor: React.FC<Props> = ({
         onClose={() => setConfirmClose(false)}
         onConfirm={() => { setConfirmClose(false); onClose(); }}
       />
-    </div>
+    </>
   );
 };

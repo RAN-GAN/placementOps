@@ -1,19 +1,23 @@
 import React, { useMemo } from 'react';
 import { Placement, CandidateProfile } from '../types';
 import { formatRelativeDeadline } from '../lib/useFilters';
-import { ArrowRight, Sparkles, Plus, Inbox } from 'lucide-react';
+import { Button, EmptyState, rowMotionClass, SkeletonBar, STAGE_LABELS, useAnimatedRows } from '../ui';
+import { ArrowRight, CheckCircle2, ExternalLink, Inbox, Pencil, Plus, Sparkles } from 'lucide-react';
 
 interface Props {
   placements: Placement[];
   profile: CandidateProfile | null;
+  isLoading?: boolean;
   onOpen: (id: number) => void;
   onAdd: () => void;
   onAskAgy: () => void;
   onGoPipeline: () => void;
-  onGoTable: (filters: any) => void;
+  onGoTable: (filters: Record<string, string>) => void;
+  onEditProfile: () => void;
 }
 
-type Bucket = { key: string; label: string; tone: string; items: { p: Placement; reason: string }[] };
+type BucketItem = { p: Placement; reason: string; dueLabel?: string; dueTone?: string };
+type Bucket = { key: string; label: string; tone: string; dot: string; items: BucketItem[] };
 
 function parseDate(s?: string): Date | null {
   if (!s?.trim()) return null;
@@ -21,15 +25,26 @@ function parseDate(s?: string): Date | null {
   return isNaN(d.getTime()) ? null : d;
 }
 
-export const TodayView: React.FC<Props> = ({ placements, profile, onOpen, onAdd, onAskAgy, onGoPipeline, onGoTable }) => {
+export const TodayView: React.FC<Props> = ({
+  placements,
+  profile,
+  isLoading,
+  onOpen,
+  onAdd,
+  onAskAgy,
+  onGoPipeline,
+  onGoTable,
+  onEditProfile,
+}) => {
   const now = Date.now();
-  const day = 86400000;
+  const day = 86_400_000;
 
   const buckets = useMemo<Bucket[]>(() => {
-    const soon: Bucket = { key: 'soon', label: 'Next 48 hours', tone: 'text-warn', items: [] };
-    const upcoming: Bucket = { key: 'upcoming', label: 'Upcoming (7 days)', tone: 'text-info', items: [] };
-    const waiting: Bucket = { key: 'waiting', label: 'Waiting on them', tone: 'text-ink-2', items: [] };
-    const stale: Bucket = { key: 'stale', label: 'Stale', tone: 'text-ink-3', items: [] };
+    const overdue: Bucket = { key: 'overdue', label: 'Overdue', tone: 'text-bad', dot: 'bg-bad', items: [] };
+    const soon: Bucket = { key: 'soon', label: 'Due within 48h', tone: 'text-warn', dot: 'bg-warn', items: [] };
+    const upcoming: Bucket = { key: 'upcoming', label: 'Upcoming (7 days)', tone: 'text-info', dot: 'bg-info', items: [] };
+    const waiting: Bucket = { key: 'waiting', label: 'Waiting on response', tone: 'text-ink-2', dot: 'bg-ink-3', items: [] };
+    const stale: Bucket = { key: 'stale', label: 'Needs review', tone: 'text-ink-3', dot: 'bg-ink-4', items: [] };
 
     for (const p of placements) {
       const terminal = p.status === 'Offer' || p.status === 'Rejected';
@@ -37,20 +52,46 @@ export const TodayView: React.FC<Props> = ({ placements, profile, onOpen, onAdd,
       const oa = parseDate(p.oa_date);
       const iv = parseDate(p.interview_date);
       const updated = parseDate(p.updated_at);
+      const rel = formatRelativeDeadline(p.deadline);
+
+      if (p.status === 'Discovered' && dl && dl.getTime() < now) {
+        overdue.items.push({
+          p,
+          reason: 'Deadline passed while still Discovered',
+          dueLabel: rel.label,
+          dueTone: 'text-bad',
+        });
+        continue;
+      }
 
       if (!terminal && dl) {
         const diff = dl.getTime() - now;
         if (diff >= 0 && diff <= 2 * day) {
-          soon.items.push({ p, reason: 'Deadline approaching' });
+          soon.items.push({
+            p,
+            reason: 'Application deadline',
+            dueLabel: rel.label,
+            dueTone: 'text-warn',
+          });
           continue;
         }
       }
 
       if (!terminal) {
-        const nextEvent = [oa, iv].filter(Boolean).map((d) => d!.getTime()).filter((t) => t >= now && t <= now + 7 * day).sort((a, b) => a - b)[0];
+        const nextEvent = [oa, iv]
+          .filter(Boolean)
+          .map((d) => d!.getTime())
+          .filter((t) => t >= now && t <= now + 7 * day)
+          .sort((a, b) => a - b)[0];
         if (nextEvent) {
           const isOa = oa && oa.getTime() === nextEvent;
-          upcoming.items.push({ p, reason: isOa ? 'Online assessment' : 'Interview' });
+          const eventRel = formatRelativeDeadline(isOa ? p.oa_date : p.interview_date);
+          upcoming.items.push({
+            p,
+            reason: isOa ? 'Online assessment scheduled' : 'Interview scheduled',
+            dueLabel: eventRel.label,
+            dueTone: 'text-info',
+          });
           continue;
         }
       }
@@ -58,7 +99,10 @@ export const TodayView: React.FC<Props> = ({ placements, profile, onOpen, onAdd,
       if ((p.status === 'Applied' || p.status === 'OA Scheduled') && updated) {
         const idle = now - updated.getTime();
         if (idle >= 7 * day) {
-          waiting.items.push({ p, reason: `No update for ${Math.floor(idle / day)}d` });
+          waiting.items.push({
+            p,
+            reason: `No status update for ${Math.floor(idle / day)}d`,
+          });
           continue;
         }
       }
@@ -66,14 +110,20 @@ export const TodayView: React.FC<Props> = ({ placements, profile, onOpen, onAdd,
       if (!terminal && updated) {
         const idle = now - updated.getTime();
         if (idle >= 14 * day) {
-          stale.items.push({ p, reason: `Stale for ${Math.floor(idle / day)}d` });
+          stale.items.push({
+            p,
+            reason: `Unchanged for ${Math.floor(idle / day)}d`,
+          });
         }
       }
     }
 
-    const byUrgency = (a: any, b: any) => (parseDate(a.p.deadline)?.getTime() ?? Infinity) - (parseDate(b.p.deadline)?.getTime() ?? Infinity);
-    soon.items.sort(byUrgency); upcoming.items.sort(byUrgency);
-    return [soon, upcoming, waiting, stale].filter((b) => b.items.length > 0);
+    const byDeadline = (a: BucketItem, b: BucketItem) =>
+      (parseDate(a.p.deadline)?.getTime() ?? Infinity) - (parseDate(b.p.deadline)?.getTime() ?? Infinity);
+    overdue.items.sort(byDeadline);
+    soon.items.sort(byDeadline);
+    upcoming.items.sort(byDeadline);
+    return [overdue, soon, upcoming, waiting, stale].filter((b) => b.items.length > 0);
   }, [placements, now]);
 
   const nextDeadlines = useMemo(() => {
@@ -87,95 +137,214 @@ export const TodayView: React.FC<Props> = ({ placements, profile, onOpen, onAdd,
 
   const stats = useMemo(() => {
     const active = placements.filter((p) => !['Offer', 'Rejected'].includes(p.status)).length;
-    const applied = placements.filter((p) => p.status === 'Applied' || p.status === 'OA Scheduled' || p.status === 'Interview').length;
+    const inProcess = placements.filter((p) =>
+      p.status === 'Applied' || p.status === 'OA Scheduled' || p.status === 'Interview',
+    ).length;
     const interviews = placements.filter((p) => p.status === 'Interview').length;
     const offers = placements.filter((p) => p.status === 'Offer').length;
-    return { total: placements.length, active, applied, interviews, offers };
+    return { total: placements.length, active, inProcess, interviews, offers };
   }, [placements]);
 
-  const hasAnything = placements.length > 0;
+  if (isLoading && placements.length === 0) {
+    return (
+      <div className="flex-1 min-h-0 overflow-y-auto">
+        <div className="max-w-[1320px] mx-auto p-4 sm:p-6 space-y-5">
+          <div className="grid grid-cols-2 md:grid-cols-5 gap-px rounded-card border border-hair bg-hair overflow-hidden">
+            {[0, 1, 2, 3, 4].map((i) => (
+              <div key={i} className="bg-panel p-4 space-y-2.5">
+                <SkeletonBar className="h-3 w-20" />
+                <SkeletonBar className="h-6 w-12" />
+                <SkeletonBar className="h-3 w-24" />
+              </div>
+            ))}
+          </div>
+          <div className="grid grid-cols-1 xl:grid-cols-[1.5fr_1fr] gap-5">
+            <div className="rounded-card border border-hair bg-panel p-5 space-y-3">
+              <SkeletonBar className="h-4 w-32" />
+              <SkeletonBar className="h-12 w-full" />
+              <SkeletonBar className="h-12 w-full" />
+              <SkeletonBar className="h-12 w-full" />
+            </div>
+            <div className="rounded-card border border-hair bg-panel p-5 space-y-3">
+              <SkeletonBar className="h-4 w-32" />
+              <SkeletonBar className="h-10 w-full" />
+              <SkeletonBar className="h-10 w-full" />
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const animatedDeadlines = useAnimatedRows(nextDeadlines, (x) => x.p._uiKey ?? x.p.id, {
+    isLoading,
+  });
+
+  const totalActionable = buckets.reduce((acc, b) => acc + b.items.length, 0);
 
   return (
     <div className="flex-1 min-h-0 overflow-y-auto">
-      <div className="max-w-[1400px] mx-auto p-3 sm:p-4 lg:p-5 space-y-4">
+      <div className="max-w-[1320px] mx-auto p-4 sm:p-6 space-y-5">
         {/* KPI strip */}
-        <div className="grid grid-cols-2 md:grid-cols-5 gap-px rounded-lg border border-hair bg-hair overflow-hidden">
+        <div className="grid grid-cols-2 md:grid-cols-5 gap-px rounded-card border border-hair bg-hair overflow-hidden">
           {[
-            { label: 'Active drives', value: stats.active, sub: `${stats.total} total` },
-            { label: 'In process', value: stats.applied, sub: 'applied → interview' },
-            { label: 'Interviews', value: stats.interviews, sub: 'needs prep' },
-            { label: 'Offers', value: stats.offers, sub: stats.offers > 0 ? 'nice' : 'keep going', accent: stats.offers > 0 },
-            { label: 'Next deadline', value: nextDeadlines[0] ? nextDeadlines[0].rel.label : '—', sub: nextDeadlines[0]?.p.company_name || 'none queued', mono: false },
+            { label: 'Active drives', value: stats.active, sub: `${stats.total} tracked` },
+            { label: 'In process', value: stats.inProcess, sub: 'applied to interview' },
+            { label: 'Interviews', value: stats.interviews, sub: stats.interviews > 0 ? 'active rounds' : 'none scheduled' },
+            {
+              label: 'Offers',
+              value: stats.offers,
+              sub: stats.offers > 0 ? `${stats.offers} secured` : 'none yet',
+              accent: stats.offers > 0,
+            },
+            {
+              label: 'Next deadline',
+              value: nextDeadlines[0] ? nextDeadlines[0].rel.label : '—',
+              sub: nextDeadlines[0]?.p.company_name || 'no upcoming due',
+              monoText: true,
+            },
           ].map((k) => (
-            <div key={k.label} className="bg-panel px-3.5 py-3">
-              <div className="text-[10px] uppercase tracking-[0.08em] text-ink-4">{k.label}</div>
-              <div className={`mt-1.5 ${(k as any).mono === false ? 'text-[18px]' : 'text-[22px] font-mono'} font-semibold tracking-[-0.02em] ${(k as any).accent ? 'text-ok' : 'text-ink'}`}>{k.value}</div>
-              <div className="mt-0.5 text-[11px] text-ink-3 truncate">{k.sub}</div>
+            <div key={k.label} className="bg-panel px-4 py-3.5">
+              <div className="text-[10.5px] font-medium uppercase tracking-[0.06em] text-ink-3">
+                {k.label}
+              </div>
+              <div
+                className={`mt-1.5 font-mono font-semibold tracking-[-0.025em] ${
+                  k.monoText ? 'text-[19px] leading-7' : 'text-[22px] leading-7'
+                } ${k.accent ? 'text-ok' : 'text-ink'}`}
+              >
+                {k.value}
+              </div>
+              <div className="mt-1 text-[11.5px] text-ink-3 truncate">{k.sub}</div>
             </div>
           ))}
         </div>
 
-        <div className="grid grid-cols-1 xl:grid-cols-[1.5fr_1fr] gap-4 items-start">
+        <div className="grid grid-cols-1 xl:grid-cols-[1.55fr_1fr] gap-5 items-start">
           {/* Action queue */}
-          <section className="rounded-lg border border-hair bg-panel">
+          <section className="rounded-card border border-hair bg-panel overflow-hidden">
             <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-hair">
-              <div>
-                <h2 className="text-[14px] font-semibold text-ink tracking-[-0.01em]">Action queue</h2>
-                <p className="text-[11px] text-ink-3 mt-0.5">What needs your attention now.</p>
+              <div className="flex items-center gap-2.5">
+                <h2 className="text-[14px] font-semibold tracking-[-0.015em] text-ink">Action queue</h2>
+                {totalActionable > 0 && (
+                  <span className="font-mono text-[11px] text-ink-3">{totalActionable}</span>
+                )}
               </div>
-              <button onClick={onGoPipeline} className="text-[11px] text-ink-3 hover:text-ink inline-flex items-center gap-1">
-                Open pipeline <ArrowRight className="w-3 h-3" />
+              <button
+                type="button"
+                onClick={onGoPipeline}
+                className="inline-flex items-center gap-1 text-[12px] text-ink-3 hover:text-ink transition-colors"
+              >
+                Open pipeline
+                <ArrowRight className="w-3.5 h-3.5" />
               </button>
             </div>
 
-            {!hasAnything ? (
-              <div className="px-6 py-14 text-center">
-                <div className="mx-auto w-10 h-10 rounded-full border border-hair grid place-items-center text-ink-3 mb-3">
-                  <Inbox className="w-4 h-4" />
-                </div>
-                <h3 className="text-[16px] font-semibold text-ink tracking-[-0.01em]">No drives yet</h3>
-                <p className="mt-1 text-[12px] text-ink-3 max-w-[340px] mx-auto leading-relaxed">
-                  Paste a placement notice and Pops will evaluate your eligibility, extract details, and save it to your tracker automatically.
-                </p>
-                <div className="mt-4 flex items-center justify-center gap-2">
-                  <button onClick={onAskAgy} className="h-8 px-3 rounded-control border border-white/20 bg-[#ededed] text-black text-[12px] font-semibold inline-flex items-center gap-1.5 hover:bg-white">
-                    <Sparkles className="w-3.5 h-3.5" /> Paste a notice
-                  </button>
-                  <button onClick={onAdd} className="h-8 px-3 rounded-control border border-hair text-[12px] text-ink-2 hover:border-hair-strong hover:text-white inline-flex items-center gap-1.5">
-                    <Plus className="w-3.5 h-3.5" /> Add manually
-                  </button>
-                </div>
-              </div>
+            {placements.length === 0 ? (
+              <EmptyState
+                icon={<Inbox className="w-4 h-4" />}
+                title="No drives tracked yet"
+                description="Paste a placement notice for Pops to evaluate against your profile, or record a drive manually."
+                actions={
+                  <>
+                    <Button variant="primary" size="md" onClick={onAskAgy}>
+                      <Sparkles className="w-3.5 h-3.5" />
+                      Paste a notice
+                    </Button>
+                    <Button variant="secondary" size="md" onClick={onAdd}>
+                      <Plus className="w-3.5 h-3.5" />
+                      Add manually
+                    </Button>
+                  </>
+                }
+              />
             ) : buckets.length === 0 ? (
-              <div className="px-6 py-12 text-center">
-                <div className="text-[14px] font-medium text-ink">You're clear.</div>
-                <p className="mt-1 text-[12px] text-ink-3">No imminent assessments, no stale drives.</p>
-              </div>
+              <EmptyState
+                icon={<CheckCircle2 className="w-4 h-4 text-ok" />}
+                title="All caught up"
+                description="No overdue deadlines, upcoming assessments in the next 7 days, or stalled drives."
+                actions={
+                  <Button variant="secondary" size="sm" onClick={onGoPipeline}>
+                    View full pipeline
+                  </Button>
+                }
+              />
             ) : (
               <div className="divide-y divide-hair">
                 {buckets.map((b) => (
-                  <div key={b.key} className="px-4 py-3">
+                  <div key={b.key} className="px-4 py-3.5">
                     <div className="flex items-center gap-2 mb-2">
-                      <span className={`text-[11px] font-medium uppercase tracking-[0.06em] ${b.tone}`}>{b.label}</span>
-                      <span className="font-mono text-[10px] text-ink-4">{b.items.length}</span>
+                      <span className={`h-1.5 w-1.5 rounded-full ${b.dot}`} aria-hidden />
+                      <span className={`text-[11px] font-semibold uppercase tracking-[0.06em] ${b.tone}`}>
+                        {b.label}
+                      </span>
+                      <span className="font-mono text-[11px] text-ink-4">{b.items.length}</span>
                     </div>
-                    <div className="space-y-1">
-                      {b.items.slice(0, 5).map(({ p, reason }) => (
-                        <button key={p.id} onClick={() => onOpen(p.id)}
-                          className="w-full flex items-center gap-3 rounded-control px-2 py-2 text-left hover:bg-card-hover group">
-                          <div className="min-w-0 flex-1">
+
+                    <div className="space-y-0.5">
+                      {b.items.slice(0, 5).map(({ p, reason, dueLabel, dueTone }) => (
+                        <div
+                          key={p.id}
+                          className="group flex items-center gap-3 rounded-control px-2.5 py-2 hover:bg-card-hover transition-colors"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => onOpen(p.id)}
+                            className="min-w-0 flex-1 text-left"
+                          >
                             <div className="flex items-baseline gap-2 min-w-0">
-                              <span className="text-[13px] font-medium text-ink truncate">{p.company_name}</span>
-                              <span className="text-[11px] text-ink-3 truncate">{p.role}</span>
+                              <span className="text-[13px] font-medium text-ink truncate">
+                                {p.company_name}
+                              </span>
+                              <span className="text-[12px] text-ink-3 truncate">{p.role}</span>
                             </div>
-                            <div className="mt-0.5 text-[11px] text-ink-4 truncate">{reason} · {p.status}</div>
+                            <div className="mt-0.5 flex items-center gap-1.5 text-[11.5px] text-ink-3 truncate">
+                              <span>{reason}</span>
+                              <span className="text-ink-4">·</span>
+                              <span className="text-ink-3">{STAGE_LABELS[p.status] || p.status}</span>
+                            </div>
+                          </button>
+
+                          <div className="flex items-center gap-2 shrink-0">
+                            {dueLabel && (
+                              <span
+                                title={p.deadline}
+                                className={`font-mono text-[11.5px] ${dueTone || 'text-ink-3'}`}
+                              >
+                                {dueLabel}
+                              </span>
+                            )}
+                            {p.apply_url && p.status === 'Discovered' && (
+                              <a
+                                href={p.apply_url}
+                                target="_blank"
+                                rel="noreferrer"
+                                title={`Apply to ${p.company_name}`}
+                                aria-label={`Apply to ${p.company_name}`}
+                                className="grid h-7 w-7 place-items-center rounded-control text-ink-3 hover:bg-card hover:text-ink opacity-80 group-hover:opacity-100"
+                              >
+                                <ExternalLink className="w-3.5 h-3.5" />
+                              </a>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => onOpen(p.id)}
+                              aria-label={`Open ${p.company_name}`}
+                              className="grid h-7 w-7 place-items-center rounded-control text-ink-4 group-hover:text-ink transition-colors"
+                            >
+                              <ArrowRight className="w-3.5 h-3.5" />
+                            </button>
                           </div>
-                          <ArrowRight className="w-3.5 h-3.5 text-ink-4 opacity-0 group-hover:opacity-100 shrink-0" />
-                        </button>
+                        </div>
                       ))}
+
                       {b.items.length > 5 && (
-                        <button onClick={() => onGoTable({})} className="px-2 py-1 text-[11px] text-ink-3 hover:text-ink">
-                          +{b.items.length - 5} more
+                        <button
+                          type="button"
+                          onClick={() => onGoTable({})}
+                          className="px-2.5 py-1.5 text-[11.5px] text-ink-3 hover:text-ink transition-colors"
+                        >
+                          View all {b.items.length} in Table →
                         </button>
                       )}
                     </div>
@@ -187,63 +356,137 @@ export const TodayView: React.FC<Props> = ({ placements, profile, onOpen, onAdd,
 
           {/* Right column */}
           <div className="space-y-4">
-            <section className="rounded-lg border border-hair bg-panel">
-              <div className="px-4 py-3 border-b border-hair">
-                <h2 className="text-[13px] font-semibold text-ink">Next deadlines</h2>
+            <section className="rounded-card border border-hair bg-panel overflow-hidden">
+              <div className="px-4 py-3 border-b border-hair flex items-center justify-between">
+                <h2 className="text-[13.5px] font-semibold tracking-[-0.015em] text-ink">
+                  Upcoming deadlines
+                </h2>
+                <span className="font-mono text-[11px] text-ink-4">
+                  {nextDeadlines.length} queued
+                </span>
               </div>
               <div className="p-2">
-                {nextDeadlines.length === 0 ? (
-                  <div className="px-2 py-6 text-center text-[12px] text-ink-4">No upcoming deadlines.</div>
-                ) : nextDeadlines.map(({ p, d, rel }) => (
-                  <button key={p.id} onClick={() => onOpen(p.id)} className="w-full flex items-center gap-3 px-2 py-2 rounded-control hover:bg-card-hover text-left">
-                    <div className="w-10 shrink-0 text-center">
-                      <div className="font-mono text-[14px] font-semibold text-ink">{d.getDate()}</div>
-                      <div className="text-[9px] uppercase tracking-[0.06em] text-ink-4">{d.toLocaleString(undefined, { month: 'short' })}</div>
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <div className="text-[12px] text-ink truncate">{p.company_name}</div>
-                      <div className="text-[10px] text-ink-4 truncate">{p.role}</div>
-                    </div>
-                    <span className={`font-mono text-[10px] shrink-0 ${rel.state === 'urgent' ? 'text-warn' : 'text-ink-3'}`}>{rel.label}</span>
-                  </button>
-                ))}
-              </div>
-            </section>
-
-            <section className="rounded-lg border border-hair bg-panel">
-              <div className="px-4 py-3 border-b border-hair flex items-center justify-between">
-                <h2 className="text-[13px] font-semibold text-ink">Profile readiness</h2>
-                <span className="font-mono text-[10px] text-ink-4">{profile ? 'from profile.json' : 'no profile'}</span>
-              </div>
-              <div className="px-4 py-3">
-                {profile ? (
-                  <div className="space-y-2 text-[12px]">
-                    <div className="flex justify-between"><span className="text-ink-3">CGPA</span><span className="font-mono text-ink">{profile.education.cgpa.toFixed(2)}</span></div>
-                    <div className="flex justify-between"><span className="text-ink-3">Backlogs</span><span className="font-mono text-ink">{profile.education.active_backlogs}</span></div>
-                    <div className="flex justify-between"><span className="text-ink-3">Batch</span><span className="font-mono text-ink">{profile.education.graduation_year}</span></div>
-                    <div className="flex justify-between"><span className="text-ink-3">Degree</span><span className="text-ink text-right ml-4 truncate">{profile.education.degree}</span></div>
-                    <div className="pt-2 border-t border-hair">
-                      <div className="text-[10px] uppercase tracking-[0.06em] text-ink-4 mb-1.5">Skills</div>
-                      <div className="flex flex-wrap gap-1">
-                        {[...profile.skills.languages, ...profile.skills.frontend, ...profile.skills.backend, ...profile.skills.tools_and_devops].slice(0, 10).map((s) => (
-                          <span key={s} className="px-1.5 py-0.5 rounded border border-hair bg-card text-[10px] text-ink-2">{s}</span>
-                        ))}
-                      </div>
-                    </div>
+                {animatedDeadlines.length === 0 ? (
+                  <div className="px-3 py-8 text-center text-[12px] text-ink-3">
+                    No upcoming deadlines recorded.
                   </div>
                 ) : (
-                  <div className="text-[12px] text-ink-4">Load a profile.json to see readiness and enable eligibility checks.</div>
+                  animatedDeadlines.map(({ item: { p, d, rel }, key, motion }) => (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => onOpen(p.id)}
+                      className={`w-full flex items-center gap-3 px-2.5 py-2 rounded-control hover:bg-card-hover transition-colors duration-[120ms] text-left ${rowMotionClass(motion)}`}
+                    >
+                      <div className="w-10 h-10 rounded-control border border-hair bg-card shrink-0 flex flex-col items-center justify-center">
+                        <span className="font-mono text-[13px] font-semibold leading-none text-ink">
+                          {d.getDate()}
+                        </span>
+                        <span className="mt-0.5 text-[9px] font-medium uppercase tracking-[0.06em] text-ink-3">
+                          {d.toLocaleString(undefined, { month: 'short' })}
+                        </span>
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[12.5px] font-medium text-ink truncate">
+                          {p.company_name}
+                        </div>
+                        <div className="text-[11.5px] text-ink-3 truncate">{p.role}</div>
+                      </div>
+                      <span
+                        title={p.deadline}
+                        className={`font-mono text-[11px] shrink-0 ${
+                          rel.state === 'urgent' ? 'text-warn' : rel.state === 'soon' ? 'text-info' : 'text-ink-3'
+                        }`}
+                      >
+                        {rel.label}
+                      </span>
+                    </button>
+                  ))
                 )}
               </div>
             </section>
 
-            <section className="rounded-lg border border-hair bg-panel p-3 flex gap-2">
-              <button onClick={onAskAgy} className="flex-1 h-9 rounded-control border border-hair text-[12px] text-ink-2 hover:border-hair-strong hover:text-white inline-flex items-center justify-center gap-1.5">
-                <Sparkles className="w-3.5 h-3.5" /> Ask Pops
-              </button>
-              <button onClick={onAdd} className="flex-1 h-9 rounded-control border border-white/20 bg-[#ededed] text-black text-[12px] font-semibold hover:bg-white inline-flex items-center justify-center gap-1.5">
-                <Plus className="w-3.5 h-3.5" /> Add drive
-              </button>
+            <section className="rounded-card border border-hair bg-panel overflow-hidden">
+              <div className="px-4 py-3 border-b border-hair flex items-center justify-between gap-2">
+                <h2 className="text-[13.5px] font-semibold tracking-[-0.015em] text-ink">
+                  Academic readiness
+                </h2>
+                <button
+                  type="button"
+                  onClick={onEditProfile}
+                  className="inline-flex items-center gap-1 text-[11.5px] text-ink-3 hover:text-ink transition-colors"
+                >
+                  <Pencil className="w-3 h-3" />
+                  Edit
+                </button>
+              </div>
+              <div className="px-4 py-3.5">
+                {profile ? (
+                  <div className="space-y-3 text-[12px]">
+                    <div className="grid grid-cols-3 gap-px rounded-control border border-hair bg-hair overflow-hidden">
+                      <div className="bg-card px-3 py-2">
+                        <div className="text-[10px] uppercase tracking-[0.06em] text-ink-4">CGPA</div>
+                        <div className="mt-0.5 font-mono text-[14px] font-semibold text-ink">
+                          {profile.education.cgpa.toFixed(2)}
+                        </div>
+                      </div>
+                      <div className="bg-card px-3 py-2">
+                        <div className="text-[10px] uppercase tracking-[0.06em] text-ink-4">Backlogs</div>
+                        <div className="mt-0.5 font-mono text-[14px] font-semibold text-ink">
+                          {profile.education.active_backlogs}
+                        </div>
+                      </div>
+                      <div className="bg-card px-3 py-2">
+                        <div className="text-[10px] uppercase tracking-[0.06em] text-ink-4">Batch</div>
+                        <div className="mt-0.5 font-mono text-[14px] font-semibold text-ink">
+                          {profile.education.graduation_year}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex items-baseline justify-between gap-3 text-[12px]">
+                      <span className="text-ink-3 shrink-0">Program</span>
+                      <span className="text-ink text-right truncate">{profile.education.degree}</span>
+                    </div>
+
+                    {(() => {
+                      const topSkills = [
+                        ...(profile.skills?.languages || []),
+                        ...(profile.skills?.frontend || []),
+                        ...(profile.skills?.backend || []),
+                        ...(profile.skills?.tools_and_devops || []),
+                      ].slice(0, 10);
+                      if (topSkills.length === 0) return null;
+                      return (
+                        <div className="pt-2.5 border-t border-hair">
+                          <div className="text-[10.5px] font-medium uppercase tracking-[0.06em] text-ink-4 mb-2">
+                            Core skills
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {topSkills.map((s) => (
+                              <span
+                                key={s}
+                                className="px-2 py-0.5 rounded-control border border-hair bg-card text-[11px] text-ink-2"
+                              >
+                                {s}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    })()}
+                  </div>
+                ) : (
+                  <div className="py-4 text-center space-y-2.5">
+                    <p className="text-[12px] text-ink-3">
+                      Configure your profile to enable automatic eligibility and skill-fit scoring.
+                    </p>
+                    <Button variant="secondary" size="sm" onClick={onEditProfile}>
+                      Set up profile
+                    </Button>
+                  </div>
+                )}
+              </div>
             </section>
           </div>
         </div>

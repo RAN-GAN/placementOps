@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Placement } from '../types';
+import { Placement, PracticeModuleID } from '../types';
 
-export type ViewId = 'pipeline' | 'table' | 'insights' | 'resumes' | 'mock-interview' | 'onboarding';
+export type ViewId = 'today' | 'pipeline' | 'table' | 'insights' | 'resumes' | 'mock-interview' | 'soft-skills' | 'onboarding';
 export type SortKey = 'recent' | 'deadline' | 'fit' | 'package' | 'company';
 
 export interface Filters {
@@ -13,26 +13,34 @@ export interface Filters {
 
 const DEFAULT: Filters = { q: '', verdict: 'ALL', status: 'ALL', sort: 'recent' };
 
-function parseHash(): { view: ViewId; driveId: number | null; resumeId: number | null; modal: string | null; filters: Filters } {
+function parseHash(): {
+  view: ViewId;
+  driveId: number | null;
+  resumeId: number | null;
+  moduleId: PracticeModuleID | null;
+  modal: string | null;
+  filters: Filters;
+} {
   const raw = window.location.hash.replace(/^#/, '');
   const [pathPart, queryPart] = raw.split('?');
   const path = (pathPart || '').toLowerCase();
   const params = new URLSearchParams(queryPart || '');
-  // also support legacy ?id= in hash
   const idMatch = raw.match(/[?&]id=(\d+)/);
   const driveId = idMatch ? parseInt(idMatch[1], 10) : (params.get('drive') ? parseInt(params.get('drive')!, 10) : null);
   const resumeParam = params.get('resume');
   const resumeId = resumeParam ? parseInt(resumeParam, 10) : null;
+  const moduleParam = params.get('module') as PracticeModuleID | null;
   const modal = raw.includes('modal=add') ? 'add' : params.get('modal');
 
   let view: ViewId = 'pipeline';
   if (path.includes('onboarding') || path === 'setup') view = 'onboarding';
+  else if (path.includes('today')) view = 'today';
   else if (path.includes('resume')) view = 'resumes';
   else if (path.includes('mock-interview') || path.includes('interview')) view = 'mock-interview';
+  else if (path.includes('soft-skills') || path.includes('readiness') || path.includes('practice')) view = 'soft-skills';
   else if (path.includes('pipeline') || path === 'kanban' || path === '') view = 'pipeline';
   else if (path.includes('table')) view = 'table';
   else if (path.includes('insights') || path === 'analytics') view = 'insights';
-  else if (path.includes('today')) view = 'pipeline';
 
   const filters: Filters = {
     q: params.get('q') || '',
@@ -40,10 +48,24 @@ function parseHash(): { view: ViewId; driveId: number | null; resumeId: number |
     status: params.get('status') || 'ALL',
     sort: (params.get('sort') as SortKey) || 'recent',
   };
-  return { view, driveId, resumeId: resumeId && Number.isFinite(resumeId) ? resumeId : null, modal, filters };
+  return {
+    view,
+    driveId,
+    resumeId: resumeId && Number.isFinite(resumeId) ? resumeId : null,
+    moduleId: moduleParam || null,
+    modal,
+    filters,
+  };
 }
 
-function buildHash(view: ViewId, filters: Filters, driveId?: number | null, modal?: string | null, resumeId?: number | null): string {
+function buildHash(
+  view: ViewId,
+  filters: Filters,
+  driveId?: number | null,
+  modal?: string | null,
+  resumeId?: number | null,
+  moduleId?: PracticeModuleID | null,
+): string {
   const params = new URLSearchParams();
   if (filters.q) params.set('q', filters.q);
   if (filters.verdict !== 'ALL') params.set('verdict', filters.verdict);
@@ -51,6 +73,7 @@ function buildHash(view: ViewId, filters: Filters, driveId?: number | null, moda
   if (filters.sort !== 'recent') params.set('sort', filters.sort);
   if (driveId) params.set('drive', String(driveId));
   if (resumeId) params.set('resume', String(resumeId));
+  if (moduleId) params.set('module', moduleId);
   if (modal) params.set('modal', modal);
   const qs = params.toString();
   return `#${view}${qs ? `?${qs}` : ''}`;
@@ -65,9 +88,26 @@ export function useHashRoute() {
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
 
-  const navigate = useCallback((view: ViewId, filters?: Partial<Filters>, opts?: { driveId?: number | null; resumeId?: number | null; modal?: string | null; replace?: boolean }) => {
+  const navigate = useCallback((
+    view: ViewId,
+    filters?: Partial<Filters>,
+    opts?: {
+      driveId?: number | null;
+      resumeId?: number | null;
+      moduleId?: PracticeModuleID | null;
+      modal?: string | null;
+      replace?: boolean;
+    },
+  ) => {
     const nextFilters = { ...(filters ? { ...DEFAULT, ...state.filters, ...filters } : state.filters) };
-    const hash = buildHash(view, nextFilters, opts?.driveId ?? null, opts?.modal ?? null, opts?.resumeId ?? null);
+    const hash = buildHash(
+      view,
+      nextFilters,
+      opts?.driveId ?? null,
+      opts?.modal ?? null,
+      opts?.resumeId ?? null,
+      opts?.moduleId ?? null,
+    );
     if (opts?.replace) {
       history.replaceState(null, '', hash);
       setState(parseHash());
@@ -77,8 +117,14 @@ export function useHashRoute() {
   }, [state.filters]);
 
   const setFilters = useCallback((patch: Partial<Filters>) => {
-    navigate(state.view, patch, { driveId: state.driveId, resumeId: state.resumeId, modal: state.modal, replace: true });
-  }, [navigate, state.view, state.driveId, state.resumeId, state.modal]);
+    navigate(state.view, patch, {
+      driveId: state.driveId,
+      resumeId: state.resumeId,
+      moduleId: state.moduleId,
+      modal: state.modal,
+      replace: true,
+    });
+  }, [navigate, state.view, state.driveId, state.resumeId, state.moduleId, state.modal]);
 
   const openDrive = useCallback((id: number) => {
     navigate(state.view, state.filters, { driveId: id, modal: null });
@@ -96,10 +142,30 @@ export function useHashRoute() {
     navigate('mock-interview', state.filters, { driveId: driveId ?? null, resumeId: null, modal: null });
   }, [navigate, state.filters]);
 
+  const openSoftSkills = useCallback((moduleId?: PracticeModuleID | null, driveId?: number | null) => {
+    navigate('soft-skills', state.filters, {
+      driveId: driveId ?? null,
+      resumeId: null,
+      moduleId: moduleId ?? null,
+      modal: null,
+    });
+  }, [navigate, state.filters]);
+
   const openAdd = useCallback(() => navigate(state.view, state.filters, { driveId: state.driveId, modal: 'add' }), [navigate, state.view, state.filters, state.driveId]);
   const closeAdd = useCallback(() => navigate(state.view, state.filters, { driveId: state.driveId, modal: null, replace: true }), [navigate, state.view, state.filters, state.driveId]);
 
-  return { ...state, navigate, setFilters, openDrive, closeDrive, openResume, openMockInterview, openAdd, closeAdd };
+  return {
+    ...state,
+    navigate,
+    setFilters,
+    openDrive,
+    closeDrive,
+    openResume,
+    openMockInterview,
+    openSoftSkills,
+    openAdd,
+    closeAdd,
+  };
 }
 
 export function applyFilters(placements: Placement[], filters: Filters): Placement[] {
@@ -133,7 +199,7 @@ export function applyFilters(placements: Placement[], filters: Filters): Placeme
   });
 }
 
-export function formatRelativeDeadline(value?: string): { label: string; state: 'none'|'past'|'urgent'|'soon'|'later' } {
+export function formatRelativeDeadline(value?: string): { label: string; state: 'none' | 'past' | 'urgent' | 'soon' | 'later' } {
   if (!value || !value.trim()) return { label: 'No deadline', state: 'none' };
   const d = new Date(value.trim().replace(' ', 'T'));
   if (isNaN(d.getTime())) return { label: value, state: 'later' };
@@ -143,9 +209,9 @@ export function formatRelativeDeadline(value?: string): { label: string; state: 
   const hrs = Math.round(abs / 3600000);
   const days = Math.round(abs / 86400000);
   const fmt = (n: number, u: string) => `${n}${u}`;
-  if (diffMs < 0) return { label: '', state: 'past' };
-  const inTxt = days >= 1 ? fmt(days, 'd') : hrs >= 1 ? fmt(hrs, 'h') : fmt(Math.max(1, mins), 'm');
-  if (diffMs <= 48 * 3600000) return { label: `in ${inTxt}`, state: 'urgent' };
-  if (diffMs <= 7 * 86400000) return { label: `in ${inTxt}`, state: 'soon' };
-  return { label: `in ${inTxt}`, state: 'later' };
+  const span = days >= 1 ? fmt(days, 'd') : hrs >= 1 ? fmt(hrs, 'h') : fmt(Math.max(1, mins), 'm');
+  if (diffMs < 0) return { label: `${span} ago`, state: 'past' };
+  if (diffMs <= 48 * 3600000) return { label: `in ${span}`, state: 'urgent' };
+  if (diffMs <= 7 * 86400000) return { label: `in ${span}`, state: 'soon' };
+  return { label: `in ${span}`, state: 'later' };
 }

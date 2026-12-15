@@ -3,43 +3,43 @@ import { X } from 'lucide-react';
 import { asNumber, asString } from '../../lib/profile';
 
 export const PROFILE_FIELD_CLASS =
-  'w-full h-9 px-2.5 rounded-control border border-hair bg-[#08080a] text-[12px] text-ink placeholder:text-ink-4 outline-none transition-colors focus:border-hair-strong focus:bg-[#0b0b0d]';
+  'w-full h-9 px-2.5 rounded-control border border-hair bg-canvas text-[12.5px] text-ink placeholder:text-ink-4 outline-none transition-colors focus:border-hair-strong focus:bg-card';
 export const PROFILE_FIELD_LG_CLASS =
-  'w-full h-10 px-3 rounded-lg border border-hair bg-[#08080a] text-[14px] text-ink placeholder:text-ink-4 outline-none transition-colors focus:border-hair-strong focus:bg-[#0b0b0d]';
-export const PROFILE_LABEL_CLASS = 'flex items-center gap-1.5 text-[11px] text-ink-3 mb-1';
-export const PROFILE_LABEL_LG_CLASS = 'flex items-center gap-2 text-[13px] text-ink-2 mb-1.5';
-export const PROFILE_SECTION_CLASS = 'text-[10px] uppercase tracking-[0.08em] text-ink-4';
+  'w-full h-10 px-3 rounded-card border border-hair bg-canvas text-[13.5px] text-ink placeholder:text-ink-4 outline-none transition-colors focus:border-hair-strong focus:bg-card';
+export const PROFILE_LABEL_CLASS = 'flex items-center gap-1.5 text-[11.5px] font-medium text-ink-2 mb-1.5';
+export const PROFILE_LABEL_LG_CLASS = 'flex items-center gap-2 text-[12.5px] font-medium text-ink-2 mb-1.5';
+export const PROFILE_SECTION_CLASS = 'text-[10.5px] font-semibold uppercase tracking-[0.07em] text-ink-3';
 export const PROFILE_ADD_BTN_CLASS =
-  'inline-flex h-8 items-center gap-1.5 rounded-control border border-hair px-2.5 text-[11px] text-ink-2 hover:border-hair-strong hover:text-white';
+  'inline-flex h-8 items-center gap-1.5 rounded-control border border-hair bg-card px-2.5 text-[11.5px] font-medium text-ink-2 hover:border-hair-strong hover:bg-card-hover hover:text-ink transition-colors';
 
 export type FieldBadge = 'missing' | 'required' | 'optional' | 'parsed';
 
 const BadgeTag: React.FC<{ badge?: FieldBadge; comfortable?: boolean }> = ({ badge, comfortable }) => {
   if (!badge) return null;
-  const sizeCls = comfortable ? 'text-[10px] px-2 py-0.5' : 'text-[9px] px-1.5 py-px';
+  const sizeCls = comfortable ? 'text-[10px] px-2 py-0.5' : 'text-[9.5px] px-1.5 py-px';
   if (badge === 'required') {
     return (
-      <span className={`ml-auto rounded border border-[#5a2a2a] bg-[#1a0b0b] font-mono uppercase tracking-[0.04em] text-bad ${sizeCls}`}>
+      <span className={`ml-auto rounded-control border border-bad-line bg-bad-bg font-mono uppercase tracking-[0.04em] text-bad ${sizeCls}`}>
         Required
       </span>
     );
   }
   if (badge === 'missing') {
     return (
-      <span className={`ml-auto rounded border border-[#4a3512] bg-[#1a1306] font-mono uppercase tracking-[0.04em] text-warn ${sizeCls}`}>
+      <span className={`ml-auto rounded-control border border-warn-line bg-warn-bg font-mono uppercase tracking-[0.04em] text-warn ${sizeCls}`}>
         Missing
       </span>
     );
   }
   if (badge === 'optional') {
     return (
-      <span className={`ml-auto rounded border border-hair bg-[#111113] font-mono uppercase tracking-[0.04em] text-ink-4 ${sizeCls}`}>
+      <span className={`ml-auto rounded-control border border-hair bg-card font-mono uppercase tracking-[0.04em] text-ink-4 ${sizeCls}`}>
         Optional
       </span>
     );
   }
   return (
-    <span className={`ml-auto rounded border border-[#163a2a] bg-[#071912] font-mono uppercase tracking-[0.04em] text-ok ${sizeCls}`}>
+    <span className={`ml-auto rounded-control border border-ok-line bg-ok-bg font-mono uppercase tracking-[0.04em] text-ok ${sizeCls}`}>
       Parsed
     </span>
   );
@@ -66,7 +66,9 @@ export const TextField: React.FC<{
       value={asString(value)}
       onChange={(e) => onChange(e.target.value)}
       placeholder={placeholder}
-      className={`${comfortable ? PROFILE_FIELD_LG_CLASS : PROFILE_FIELD_CLASS}${mono ? ' font-mono' : ''}${badge === 'required' ? ' border-[#5a2a2a]' : badge === 'missing' ? ' border-[#4a3512]' : ''}`}
+      className={`${comfortable ? PROFILE_FIELD_LG_CLASS : PROFILE_FIELD_CLASS}${mono ? ' font-mono' : ''}${
+        badge === 'required' ? ' border-bad-line' : badge === 'missing' ? ' border-warn-line' : ''
+      }`}
     />
   </div>
 );
@@ -114,7 +116,9 @@ export const NumberField: React.FC<{
           const parsed = parseFloat(next);
           onChange(Number.isFinite(parsed) ? parsed : (allowEmpty ? (undefined as unknown as number) : 0));
         }}
-        className={`${comfortable ? PROFILE_FIELD_LG_CLASS : PROFILE_FIELD_CLASS} font-mono${badge === 'required' ? ' border-[#5a2a2a]' : badge === 'missing' ? ' border-[#4a3512]' : ''}`}
+        className={`${comfortable ? PROFILE_FIELD_LG_CLASS : PROFILE_FIELD_CLASS} font-mono${
+          badge === 'required' ? ' border-bad-line' : badge === 'missing' ? ' border-warn-line' : ''
+        }`}
       />
     </div>
   );
@@ -136,7 +140,9 @@ export const TextArea: React.FC<{
       value={asString(value)}
       onChange={(e) => onChange(e.target.value)}
       placeholder={placeholder}
-      className={`w-full resize-y border border-hair bg-[#08080a] p-2.5 leading-relaxed text-ink placeholder:text-ink-4 outline-none transition-colors focus:border-hair-strong focus:bg-[#0b0b0d] ${comfortable ? 'rounded-lg text-[14px]' : 'rounded-control text-[12px]'}${mono ? ' font-mono' : ''}`}
+      className={`w-full resize-y border border-hair bg-canvas p-2.5 leading-relaxed text-ink placeholder:text-ink-4 outline-none transition-colors focus:border-hair-strong focus:bg-card ${
+        comfortable ? 'rounded-card text-[13.5px]' : 'rounded-control text-[12.5px]'
+      }${mono ? ' font-mono' : ''}`}
     />
   </div>
 );
@@ -170,19 +176,23 @@ export const ChipList: React.FC<{
         <BadgeTag badge={badge} comfortable={comfortable} />
       </label>
       <div
-        className={`flex flex-wrap items-center gap-1.5 border bg-[#08080a] p-2 transition-colors focus-within:border-hair-strong ${comfortable ? 'rounded-lg' : 'rounded-control'} ${badge === 'required' ? 'border-[#5a2a2a]' : badge === 'missing' ? 'border-[#4a3512]' : 'border-hair'}`}
+        className={`flex flex-wrap items-center gap-1.5 border bg-canvas p-2 transition-colors focus-within:border-hair-strong focus-within:bg-card ${
+          comfortable ? 'rounded-card' : 'rounded-control'
+        } ${badge === 'required' ? 'border-bad-line' : badge === 'missing' ? 'border-warn-line' : 'border-hair'}`}
       >
         {items.map((item, index) => (
           <span
             key={`${item}-${index}`}
-            className={`inline-flex max-w-full items-center gap-1 rounded-full border border-hair bg-[#121214] text-ink-2 ${comfortable ? 'py-1 pl-3 pr-1.5 text-[12px]' : 'py-1 pl-2.5 pr-1.5 text-[11px]'}`}
+            className={`inline-flex max-w-full items-center gap-1 rounded-control border border-hair bg-elevated text-ink-2 ${
+              comfortable ? 'py-1 pl-2.5 pr-1.5 text-[12px]' : 'py-0.5 pl-2 pr-1 text-[11.5px]'
+            }`}
           >
             <span className="truncate">{item}</span>
             <button
               type="button"
               aria-label={`Remove ${item}`}
               onClick={() => onChange(items.filter((_, i) => i !== index))}
-              className="grid h-4 w-4 place-items-center rounded-full text-ink-4 hover:bg-[#242428] hover:text-white"
+              className="grid h-4 w-4 place-items-center rounded text-ink-4 hover:bg-card-hover hover:text-ink transition-colors"
             >
               <X className="h-2.5 w-2.5" />
             </button>
@@ -202,7 +212,9 @@ export const ChipList: React.FC<{
             if (text.trim()) commit();
           }}
           placeholder={items.length === 0 ? placeholder || 'Type and press Enter' : 'Add more…'}
-          className={`min-w-[120px] flex-1 bg-transparent px-1 text-ink placeholder:text-ink-4 outline-none ${comfortable ? 'h-7 text-[14px]' : 'h-6 text-[12px]'}`}
+          className={`min-w-[120px] flex-1 bg-transparent px-1 text-ink placeholder:text-ink-4 outline-none ${
+            comfortable ? 'h-7 text-[13.5px]' : 'h-6 text-[12.5px]'
+          }`}
         />
       </div>
     </div>

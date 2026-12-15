@@ -19,7 +19,7 @@ export function deadlineState(value: string): DeadlineState {
 export const deadlineClass: Record<DeadlineState, string> = {
   none: 'text-ink-3',
   past: 'text-ink-4',
-  urgent: 'text-[#d99a2b]',
+  urgent: 'text-warn',
   later: 'text-ink-3',
 };
 

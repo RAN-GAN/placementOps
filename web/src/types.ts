@@ -51,6 +51,7 @@ export interface Placement {
   uploaded_files_path?: string;
   created_at: string;
   updated_at: string;
+  _uiKey?: string;
 }
 
 export interface SkillFrequency {
@@ -267,10 +268,13 @@ export type InterviewState =
   | 'starting'
   | 'connecting_voice'
   | 'voice_live'
+  | 'active'
   | 'auth_required'
   | 'stopping'
   | 'stopped'
   | 'error';
+
+export type InterviewTurnState = 'listening' | 'thinking' | 'speaking' | '';
 
 export interface DefaultResumeInfo {
   exists: boolean;
@@ -299,6 +303,7 @@ export interface InterviewSetupRequest {
   include_resume: boolean;
   include_report: boolean;
   interview_focus: string;
+  mode?: 'voice' | 'text';
   custom_company?: string;
   custom_role?: string;
   pasted_context?: string;
@@ -310,6 +315,7 @@ export interface InterviewSetupRequest {
 export interface InterviewSessionResponse {
   session_id: string;
   state: InterviewState;
+  mode?: 'voice' | 'text';
 }
 
 export interface InterviewTurn {
@@ -325,6 +331,7 @@ export interface MockInterviewRecord {
   company_name: string;
   role: string;
   interview_focus: string;
+  mode?: 'voice' | 'text';
   status: string;
   end_reason: string;
   started_at: string;
@@ -334,8 +341,10 @@ export interface MockInterviewRecord {
   raw_log: string;
   feedback_status: 'pending' | 'generating' | 'ready' | 'failed' | string;
   overall_score: number;
+  subscores?: PracticeSubscore[];
   verdict: string;
   feedback_markdown: string;
+  workspace_text?: string;
   created_at: string;
   updated_at: string;
 }
@@ -343,6 +352,7 @@ export interface MockInterviewRecord {
 export interface InterviewWSEvent {
   type: 'output' | 'status' | 'warning' | 'error' | 'transcript';
   state?: InterviewState;
+  turn_state?: InterviewTurnState;
   code?: string;
   message?: string;
   data_b64?: string;
@@ -359,4 +369,117 @@ export interface AppVersionStatus {
   published_at?: string;
   checked_at?: string;
   error?: string;
+}
+
+export type PracticeModuleID =
+  | 'communication'
+  | 'public_speaking'
+  | 'group_discussion'
+  | 'interview_etiquette'
+  | 'critical_thinking'
+  | 'teamwork'
+  | 'leadership'
+  | 'professional_writing';
+
+export interface PracticeActivity {
+  id: string;
+  title: string;
+  description: string;
+  modes: ('voice' | 'text' | 'writing')[];
+  default_mode: 'voice' | 'text' | 'writing';
+  prompt_style?: string;
+  prep_seconds?: number;
+  speak_seconds?: number;
+}
+
+export interface PracticeBrief {
+  title: string;
+  setting: string;
+  persona_name?: string;
+  persona_role?: string;
+  candidate_role?: string;
+  recipient?: string;
+  stakes?: string;
+  constraints?: string[];
+  opening_line?: string;
+}
+
+export interface PracticeModuleMeta {
+  id: PracticeModuleID;
+  title: string;
+  subtitle: string;
+  category: 'spoken' | 'interpersonal' | 'reasoning' | 'written';
+  supported_modes: ('voice' | 'text' | 'writing')[];
+  default_mode: 'voice' | 'text' | 'writing';
+  has_audio_replay?: boolean;
+  has_webcam_mirror?: boolean;
+  has_checklist?: boolean;
+  rubric_criteria: string[];
+  activities: PracticeActivity[];
+}
+
+export interface ModuleProgressSummary {
+  module_id: PracticeModuleID;
+  total_sessions: number;
+  evaluated_count: number;
+  avg_score: number;
+  best_score: number;
+  latest_score: number;
+  last_practiced?: string;
+}
+
+export interface PracticeTurn {
+  seq?: number;
+  speaker: string;
+  label?: string;
+  text: string;
+  timestamp: number;
+}
+
+export interface PracticeSubscore {
+  criterion: string;
+  score: number;
+  note: string;
+}
+
+export interface TranscriptMetrics {
+  candidate_turns: number;
+  total_words: number;
+  avg_words_per_turn: number;
+  filler_count: number;
+  fillers_found?: string[];
+}
+
+export interface PracticeSession {
+  id: string;
+  module_id: PracticeModuleID;
+  activity_type: string;
+  mode: 'voice' | 'text' | 'writing';
+  placement_id?: number | null;
+  voice_session_id?: string;
+  conversation_id?: string;
+  topic: string;
+  brief?: PracticeBrief;
+  prompt_context: string;
+  difficulty: string;
+  tone?: string;
+  status: string;
+  duration_seconds: number;
+  turns: PracticeTurn[];
+  metrics?: TranscriptMetrics;
+  submission_text: string;
+  feedback_status: 'pending' | 'generating' | 'ready' | 'failed' | string;
+  overall_score: number;
+  subscores: PracticeSubscore[];
+  verdict: string;
+  feedback_markdown: string;
+  improved_draft?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PracticeModulesResponse {
+  modules: PracticeModuleMeta[];
+  stats: Partial<Record<PracticeModuleID, ModuleProgressSummary>>;
+  voice_status: InterviewStatus;
 }

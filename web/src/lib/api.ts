@@ -8,6 +8,10 @@ import {
   InterviewStatus,
   MockInterviewRecord,
   OnboardingStatus,
+  PracticeBrief,
+  PracticeModuleID,
+  PracticeModulesResponse,
+  PracticeSession,
   ResumeBundle,
   ResumeMeta,
   ResumeRecord,
@@ -386,6 +390,32 @@ export async function sendInterviewNote(sessionId: string, text: string): Promis
   if (!res.ok) throw await errorFromResponse(res);
 }
 
+export async function sendInterviewWorkspace(
+  sessionId: string,
+  payload: { language: string; content: string },
+): Promise<void> {
+  const res = await fetch(`/api/interview/sessions/${encodeURIComponent(sessionId)}/workspace`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw await errorFromResponse(res);
+}
+
+export async function streamInterviewTurn(
+  sessionId: string,
+  payload: { message?: string; start?: boolean; workspace_text?: string; language?: string },
+  handlers: AgentStreamHandlers,
+): Promise<void> {
+  const res = await fetch(`/api/interview/sessions/${encodeURIComponent(sessionId)}/turn`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+    signal: handlers.signal,
+  });
+  await consumeSSEStream(res, handlers);
+}
+
 export async function stopInterviewSession(sessionId: string): Promise<void> {
   const res = await fetch(`/api/interview/sessions/${encodeURIComponent(sessionId)}/stop`, {
     method: 'POST',
@@ -402,4 +432,140 @@ export async function fetchVersionStatus(refresh = false): Promise<AppVersionSta
   const res = await fetch(`/api/version${refresh ? '?refresh=1' : ''}`);
   if (!res.ok) throw await errorFromResponse(res);
   return (await res.json()) as AppVersionStatus;
+}
+
+export async function fetchPracticeModules(): Promise<PracticeModulesResponse> {
+  const res = await fetch('/api/practice/modules');
+  if (!res.ok) throw await errorFromResponse(res);
+  return (await res.json()) as PracticeModulesResponse;
+}
+
+export async function generatePracticePrompts(
+  payload: {
+    module_id: PracticeModuleID;
+    activity_type?: string;
+    difficulty?: string;
+    placement_id?: number;
+    prompt_context?: string;
+    count?: number;
+    exclude_topics?: string[];
+  },
+  signal?: AbortSignal,
+): Promise<string[]> {
+  const res = await fetch('/api/practice/prompt', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+    signal,
+  });
+  if (!res.ok) throw await errorFromResponse(res);
+  const data = (await res.json()) as { topics?: string[] };
+  return data.topics || [];
+}
+
+export async function generatePracticeBriefs(
+  payload: {
+    module_id: PracticeModuleID;
+    activity_type?: string;
+    difficulty?: string;
+    placement_id?: number;
+    prompt_context?: string;
+    count?: number;
+    exclude_topics?: string[];
+  },
+  signal?: AbortSignal,
+): Promise<PracticeBrief[]> {
+  const res = await fetch('/api/practice/prompt', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+    signal,
+  });
+  if (!res.ok) throw await errorFromResponse(res);
+  const data = (await res.json()) as { briefs?: PracticeBrief[]; topics?: string[] };
+  if (data.briefs && data.briefs.length > 0) return data.briefs;
+  return (data.topics || []).map((t) => ({ title: t, setting: t }));
+}
+
+export async function fetchPracticeSessions(
+  moduleId?: PracticeModuleID | string,
+  placementId?: number,
+  limit = 50,
+): Promise<PracticeSession[]> {
+  const params = new URLSearchParams();
+  if (moduleId) params.set('module_id', moduleId);
+  if (placementId) params.set('placement_id', String(placementId));
+  if (limit > 0) params.set('limit', String(limit));
+  const qs = params.toString();
+  const res = await fetch(`/api/practice/sessions${qs ? `?${qs}` : ''}`);
+  if (!res.ok) throw await errorFromResponse(res);
+  return (await res.json()) as PracticeSession[];
+}
+
+export async function fetchPracticeSession(id: string): Promise<PracticeSession> {
+  const res = await fetch(`/api/practice/sessions/${encodeURIComponent(id)}`);
+  if (!res.ok) throw await errorFromResponse(res);
+  return (await res.json()) as PracticeSession;
+}
+
+export async function createPracticeSession(payload: {
+  module_id: PracticeModuleID;
+  activity_type?: string;
+  mode?: 'voice' | 'text' | 'writing';
+  placement_id?: number;
+  topic?: string;
+  brief?: PracticeBrief;
+  prompt_context?: string;
+  difficulty?: string;
+  tone?: string;
+}): Promise<{ session: PracticeSession; voice_session_id?: string }> {
+  const res = await fetch('/api/practice/sessions', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw await errorFromResponse(res);
+  return (await res.json()) as { session: PracticeSession; voice_session_id?: string };
+}
+
+export async function streamPracticeTurn(
+  sessionId: string,
+  payload: { message?: string; start?: boolean },
+  handlers: AgentStreamHandlers,
+): Promise<void> {
+  const res = await fetch(`/api/practice/sessions/${encodeURIComponent(sessionId)}/turn`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+    signal: handlers.signal,
+  });
+  await consumeSSEStream(res, handlers);
+}
+
+export async function evaluatePracticeSession(
+  sessionId: string,
+  payload?: { submission_text?: string; tone?: string; duration_seconds?: number; checklist_notes?: string },
+): Promise<PracticeSession> {
+  const res = await fetch(`/api/practice/sessions/${encodeURIComponent(sessionId)}/evaluate`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload || {}),
+  });
+  if (!res.ok) throw await errorFromResponse(res);
+  return (await res.json()) as PracticeSession;
+}
+
+export async function stopPracticeSession(sessionId: string): Promise<PracticeSession> {
+  const res = await fetch(`/api/practice/sessions/${encodeURIComponent(sessionId)}/stop`, {
+    method: 'POST',
+  });
+  if (!res.ok) throw await errorFromResponse(res);
+  return (await res.json()) as PracticeSession;
+}
+
+export async function deletePracticeSession(id: string): Promise<void> {
+  const res = await fetch(`/api/practice/sessions/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+  if (!res.ok) throw await errorFromResponse(res);
 }

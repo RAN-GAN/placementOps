@@ -2,39 +2,33 @@
 @tailwind components;
 @tailwind utilities;
 
-/* Self-hosted fonts (place woff2 files in web/public/fonts/). Falls back to system fonts. */
-@font-face {
-  font-family: 'Geist';
-  src: local('Geist'), url('/fonts/Geist-Variable.woff2') format('woff2');
-  font-weight: 300 700;
-  font-style: normal;
-  font-display: swap;
-}
-@font-face {
-  font-family: 'Geist Mono';
-  src: local('Geist Mono'), url('/fonts/GeistMono-Variable.woff2') format('woff2');
-  font-weight: 400 600;
-  font-style: normal;
-  font-display: swap;
-}
-
 @layer base {
   :root {
-    --canvas: #000000;
-    --panel: #0a0a0b;
-    --card: #0c0c0e;
-    --card-hover: #111113;
-    --overlay: #121214;
-    --line: #1c1c20;
-    --line-strong: #2f2f36;
-    --text-1: #f2f2f2;
-    --text-2: #b4b4b4;
-    --text-3: #8a8a8a;
-    --text-4: #6b6b6b;
+    --canvas: #050506;
+    --panel: #0a0a0c;
+    --card: #111114;
+    --card-hover: #17171b;
+    --overlay: #18181d;
+    --elevated: #1c1c22;
+    --line: #1e1e24;
+    --line-strong: #2e2e37;
+    --text-1: #f4f4f6;
+    --text-2: #b8b8c2;
+    --text-3: #8a8a96;
+    --text-4: #60606b;
     --ok: #34d399;
+    --ok-bg: #081813;
+    --ok-line: #163a2c;
     --warn: #fbbf24;
+    --warn-bg: #171106;
+    --warn-line: #3e2f10;
     --bad: #f87171;
-    --info: #93b4ff;
+    --bad-bg: #180a0b;
+    --bad-line: #431b1d;
+    --info: #8ab4ff;
+    --info-bg: #0b1324;
+    --info-line: #1e3157;
+    --accent: #8ab4ff;
   }
 
   *, ::before, ::after {
@@ -51,8 +45,9 @@
   body {
     background-color: var(--canvas);
     color: var(--text-1);
-    font-family: 'Geist', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+    font-family: 'Geist', -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', system-ui, sans-serif;
     font-size: 13px;
+    line-height: 1.45;
     letter-spacing: -0.011em;
     font-variant-numeric: tabular-nums;
     -webkit-font-smoothing: antialiased;
@@ -69,21 +64,70 @@
   button { cursor: pointer; }
 
   :focus-visible {
-    outline: 2px solid #a8a8a8;
+    outline: 2px solid var(--accent);
     outline-offset: 2px;
   }
 
+  :focus:not(:focus-visible) {
+    outline: none;
+  }
+
   ::selection {
-    background: rgba(255, 255, 255, 0.18);
+    background: rgba(255, 255, 255, 0.16);
+    color: #ffffff;
   }
 
   @media (prefers-reduced-motion: reduce) {
-    *, ::before, ::after {
-      animation-duration: 0.01ms !important;
-      animation-iteration-count: 1 !important;
-      transition-duration: 0.01ms !important;
+    html {
       scroll-behavior: auto !important;
     }
+
+    .motion-modal-panel-enter,
+    .motion-drawer-enter,
+    .motion-sheet-enter,
+    .motion-row-enter,
+    .anim-drawer,
+    .anim-sheet-up,
+    .anim-apple-enter,
+    .anim-apple-enter-delay-1,
+    .anim-apple-scale {
+      animation-name: fadeIn !important;
+    }
+
+    .motion-modal-panel-exit,
+    .motion-drawer-exit,
+    .motion-sheet-exit,
+    .motion-row-exit {
+      animation-name: fadeOut !important;
+    }
+
+    .btn-interactive {
+      transition-property: background-color, border-color, color, opacity !important;
+    }
+
+    .btn-interactive:active:not(:disabled) {
+      transform: none !important;
+    }
+
+    .transition-transform {
+      transition-property: opacity !important;
+      transform: none !important;
+    }
+  }
+}
+
+@layer components {
+  .btn-interactive {
+    transition:
+      background-color 120ms cubic-bezier(0.2, 0, 0, 1),
+      border-color 120ms cubic-bezier(0.2, 0, 0, 1),
+      color 120ms cubic-bezier(0.2, 0, 0, 1),
+      opacity 120ms cubic-bezier(0.2, 0, 0, 1),
+      transform 80ms cubic-bezier(0.2, 0, 0, 1);
+  }
+
+  .btn-interactive:active:not(:disabled) {
+    transform: scale(0.98);
   }
 }
 
@@ -94,37 +138,71 @@
   }
   .no-scrollbar::-webkit-scrollbar { display: none; }
 
-  .anim-drawer { animation: slideInRight 180ms ease-out; }
-  .anim-fade { animation: fadeIn 140ms ease-out; }
-  .anim-sheet-up { animation: sheetUp 220ms ease-out; }
-  .anim-apple-enter { animation: appleFadeUp 420ms cubic-bezier(0.22, 1, 0.36, 1) both; }
-  .anim-apple-enter-delay-1 { animation: appleFadeUp 460ms cubic-bezier(0.22, 1, 0.36, 1) 70ms both; }
-  .anim-apple-scale { animation: appleScaleIn 380ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+  .motion-backdrop-enter { animation: fadeIn 180ms cubic-bezier(0.2, 0, 0, 1) both; }
+  .motion-backdrop-exit { animation: fadeOut 120ms ease-in both; }
+  .motion-modal-panel-enter { animation: modalPanelEnter 180ms cubic-bezier(0.2, 0, 0, 1) both; }
+  .motion-modal-panel-exit { animation: modalPanelExit 120ms ease-in both; }
+  .motion-drawer-enter { animation: slideInRight 180ms cubic-bezier(0.2, 0, 0, 1) both; }
+  .motion-drawer-exit { animation: slideOutRight 120ms ease-in both; }
+  .motion-sheet-enter { animation: sheetUp 180ms cubic-bezier(0.2, 0, 0, 1) both; }
+  .motion-sheet-exit { animation: sheetDown 120ms ease-in both; }
+  .motion-row-enter { transform-origin: top; animation: rowEnter 150ms cubic-bezier(0.2, 0, 0, 1) both; }
+  .motion-row-exit { transform-origin: top; animation: rowExit 150ms ease-in both; pointer-events: none; }
+
+  .anim-drawer { animation: slideInRight 180ms cubic-bezier(0.2, 0, 0, 1) both; }
+  .anim-fade { animation: fadeIn 180ms cubic-bezier(0.2, 0, 0, 1) both; }
+  .anim-sheet-up { animation: sheetUp 180ms cubic-bezier(0.2, 0, 0, 1) both; }
+  .anim-apple-enter { animation: appleFadeUp 180ms cubic-bezier(0.2, 0, 0, 1) both; }
+  .anim-apple-enter-delay-1 { animation: appleFadeUp 180ms cubic-bezier(0.2, 0, 0, 1) 40ms both; }
+  .anim-apple-scale { animation: modalPanelEnter 180ms cubic-bezier(0.2, 0, 0, 1) both; }
 }
 
 @keyframes slideInRight {
-  from { transform: translateX(14px); opacity: 0; }
+  from { transform: translateX(12px); opacity: 0; }
   to   { transform: translateX(0); opacity: 1; }
+}
+@keyframes slideOutRight {
+  from { transform: translateX(0); opacity: 1; }
+  to   { transform: translateX(12px); opacity: 0; }
 }
 @keyframes fadeIn {
   from { opacity: 0; }
   to   { opacity: 1; }
 }
-@keyframes sheetUp {
-  from { transform: translateY(10px); opacity: 0; }
-  to { transform: translateY(0); opacity: 1; }
+@keyframes fadeOut {
+  from { opacity: 1; }
+  to   { opacity: 0; }
 }
-
-@keyframes appleFadeUp {
-  from { transform: translateY(14px); opacity: 0; }
+@keyframes sheetUp {
+  from { transform: translateY(12px); opacity: 0; }
   to   { transform: translateY(0); opacity: 1; }
 }
-@keyframes appleScaleIn {
-  from { transform: scale(0.975) translateY(8px); opacity: 0; }
+@keyframes sheetDown {
+  from { transform: translateY(0); opacity: 1; }
+  to   { transform: translateY(12px); opacity: 0; }
+}
+@keyframes appleFadeUp {
+  from { transform: translateY(6px); opacity: 0; }
+  to   { transform: translateY(0); opacity: 1; }
+}
+@keyframes modalPanelEnter {
+  from { transform: scale(0.98) translateY(4px); opacity: 0; }
   to   { transform: scale(1) translateY(0); opacity: 1; }
+}
+@keyframes modalPanelExit {
+  from { transform: scale(1) translateY(0); opacity: 1; }
+  to   { transform: scale(0.98) translateY(4px); opacity: 0; }
+}
+@keyframes rowEnter {
+  from { transform: scaleY(0.92) translateY(-4px); opacity: 0; }
+  to   { transform: scaleY(1) translateY(0); opacity: 1; }
+}
+@keyframes rowExit {
+  from { transform: scaleY(1) translateY(0); opacity: 1; }
+  to   { transform: scaleY(0) translateY(-4px); opacity: 0; }
 }
 
 ::-webkit-scrollbar { width: 6px; height: 6px; }
 ::-webkit-scrollbar-track { background: transparent; }
-::-webkit-scrollbar-thumb { background: #2b2b31; border-radius: 3px; }
-::-webkit-scrollbar-thumb:hover { background: #3d3d45; }
+::-webkit-scrollbar-thumb { background: #26262e; border-radius: 9999px; }
+::-webkit-scrollbar-thumb:hover { background: #3a3a46; }

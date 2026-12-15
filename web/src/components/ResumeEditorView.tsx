@@ -20,7 +20,7 @@ import {
 import { compileToPDF, compileToSVG, warmupTypst } from '../lib/typstCompiler';
 import { ResumeCodeEditor } from './resumes/ResumeCodeEditor';
 import { ResumeAssistantAside } from './resumes/ResumeAssistantAside';
-import { useToast } from '../ui/Toast';
+import { Banner, Button, ConfirmDialog, Drawer, InlineActionError, Modal, useToast } from '../ui';
 import {
   AlertTriangle, Check, ChevronDown, Copy, Download, FileCode2, FileText,
   Loader2, Plus, Save, Sparkles, Star, Trash2, Upload, X, ZoomIn, ZoomOut,
@@ -46,7 +46,6 @@ export const ResumeEditorView: React.FC<Props> = ({
   const [messages, setMessages] = useState<ResumeAssistantMessage[]>([]);
   const [loading, setLoading] = useState(true);
 
-  // Preview state
   const [svgs, setSvgs] = useState<string[]>([]);
   const [pageCount, setPageCount] = useState(0);
   const [compileMs, setCompileMs] = useState<number | null>(null);
@@ -54,24 +53,43 @@ export const ResumeEditorView: React.FC<Props> = ({
   const [compileError, setCompileError] = useState('');
   const [zoom, setZoom] = useState<'fit' | 75 | 100 | 125>('fit');
 
-  // UI state
   const [saving, setSaving] = useState(false);
+  const [saveSucceeded, setSaveSucceeded] = useState(false);
   const [exportingPdf, setExportingPdf] = useState(false);
+  const [exportSucceeded, setExportSucceeded] = useState(false);
+  const [actionError, setActionError] = useState('');
   const [asideOpen, setAsideOpen] = useState(true);
+  const [isMobile, setIsMobile] = useState(() =>
+    typeof window !== 'undefined' ? window.matchMedia('(max-width: 767px)').matches : false,
+  );
+  const saveTimerRef = useRef<number | null>(null);
+  const exportTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const mq = window.matchMedia('(max-width: 767px)');
+    const onChange = () => setIsMobile(mq.matches);
+    onChange();
+    mq.addEventListener('change', onChange);
+    return () => {
+      mq.removeEventListener('change', onChange);
+      if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
+      if (exportTimerRef.current !== null) window.clearTimeout(exportTimerRef.current);
+    };
+  }, []);
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [newModalOpen, setNewModalOpen] = useState(false);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [renameVal, setRenameVal] = useState('');
   const [undoStack, setUndoStack] = useState<string[]>([]);
 
-  // Import / create modal state
   const [importing, setImporting] = useState(false);
   const [importStatus, setImportStatus] = useState('');
   const [importError, setImportError] = useState('');
   const [pasteSource, setPasteSource] = useState('');
   const [newName, setNewName] = useState('');
 
-  // Split pane resize
   const [splitPct, setSplitPct] = useState(48);
   const splitContainerRef = useRef<HTMLDivElement | null>(null);
   const compileSeqRef = useRef(0);
@@ -103,7 +121,6 @@ export const ResumeEditorView: React.FC<Props> = ({
     }
   }, []);
 
-  // Load requested or latest resume on mount / requestedResumeId change
   useEffect(() => {
     let cancelled = false;
     void warmupTypst().catch(() => undefined);
@@ -125,9 +142,9 @@ export const ResumeEditorView: React.FC<Props> = ({
           setSavedSource('');
           setMessages([]);
         }
-      } catch (err: any) {
+      } catch (err: unknown) {
         if (!cancelled) {
-          push(err?.message || 'Could not load resumes.', 'error');
+          push(err instanceof Error ? err.message : 'Could not load resumes.', 'error');
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -139,7 +156,6 @@ export const ResumeEditorView: React.FC<Props> = ({
     };
   }, [requestedResumeId, applyBundle, push]);
 
-  // Debounced live Typst WASM SVG compilation
   useEffect(() => {
     if (!activeResume) {
       setSvgs([]);
@@ -164,9 +180,9 @@ export const ResumeEditorView: React.FC<Props> = ({
         setPageCount(res.pageCount);
         setCompileMs(res.durationMs);
         setCompileError('');
-      } catch (err: any) {
+      } catch (err: unknown) {
         if (seq !== compileSeqRef.current) return;
-        setCompileError(err?.message || 'Typst compilation error.');
+        setCompileError(err instanceof Error ? err.message : 'Typst compilation error.');
       } finally {
         if (seq === compileSeqRef.current) {
           setCompiling(false);
@@ -184,14 +200,20 @@ export const ResumeEditorView: React.FC<Props> = ({
       const bundle = await fetchResume(id);
       applyBundle(bundle);
       window.location.hash = `#resumes?resume=${id}`;
-    } catch (err: any) {
-      push(err?.message || 'Failed to switch resume.', 'error');
+    } catch (err: unknown) {
+      push(err instanceof Error ? err.message : 'Failed to switch resume.', 'error');
     }
   };
 
   const handleSave = useCallback(async () => {
     if (!activeResume || saving) return;
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
     setSaving(true);
+    setSaveSucceeded(false);
+    setActionError('');
     try {
       let latestPageCount = pageCount;
       let status = compileError ? 'error' : 'success';
@@ -204,9 +226,9 @@ export const ResumeEditorView: React.FC<Props> = ({
         latestPageCount = pdfRes.pageCount;
         status = 'success';
         log = '';
-      } catch (err: any) {
+      } catch (err: unknown) {
         status = 'error';
-        log = err?.message || 'PDF compile error';
+        log = err instanceof Error ? err.message : 'PDF compile error';
       }
 
       const bundle = await updateResume(activeResume.id, {
@@ -224,17 +246,27 @@ export const ResumeEditorView: React.FC<Props> = ({
       }
 
       await refreshList();
-      push(compiledPdf ? 'Saved .typ and synced PDF.' : 'Saved .typ (fix syntax errors to sync PDF).', compiledPdf ? 'success' : 'info');
-    } catch (err: any) {
-      push(err?.message || 'Failed to save resume.', 'error');
+      setSaveSucceeded(true);
+      saveTimerRef.current = window.setTimeout(() => {
+        saveTimerRef.current = null;
+        setSaveSucceeded(false);
+      }, 600);
+    } catch (err: unknown) {
+      setActionError(err instanceof Error ? err.message : 'Failed to save resume.');
     } finally {
       setSaving(false);
     }
-  }, [activeResume, saving, source, pageCount, compileError, refreshList, push]);
+  }, [activeResume, saving, source, pageCount, compileError, refreshList]);
 
   const handleDownloadPDF = async () => {
     if (!activeResume || exportingPdf) return;
+    if (exportTimerRef.current !== null) {
+      window.clearTimeout(exportTimerRef.current);
+      exportTimerRef.current = null;
+    }
     setExportingPdf(true);
+    setExportSucceeded(false);
+    setActionError('');
     try {
       if (dirty) {
         await updateResume(activeResume.id, { source_content: source });
@@ -246,16 +278,19 @@ export const ResumeEditorView: React.FC<Props> = ({
       setPageCount(pdfRes.pageCount);
       await refreshList();
 
-      // Download via backend endpoint for clean <Name>_<Company>_Resume.pdf filename
       const link = document.createElement('a');
       link.href = `/api/resumes/${activeResume.id}/pdf?download=1&t=${Date.now()}`;
       link.download = `${activeResume.slug}.pdf`;
       document.body.appendChild(link);
       link.click();
       link.remove();
-      push('PDF compiled and downloaded.', 'success');
-    } catch (err: any) {
-      push(err?.message || 'Failed to compile PDF.', 'error');
+      setExportSucceeded(true);
+      exportTimerRef.current = window.setTimeout(() => {
+        exportTimerRef.current = null;
+        setExportSucceeded(false);
+      }, 600);
+    } catch (err: unknown) {
+      setActionError(err instanceof Error ? err.message : 'Failed to compile PDF.');
     } finally {
       setExportingPdf(false);
     }
@@ -276,8 +311,8 @@ export const ResumeEditorView: React.FC<Props> = ({
       await refreshList();
       window.location.hash = `#resumes?resume=${bundle.resume.id}`;
       push(`Created "${bundle.resume.name}".`, 'success');
-    } catch (err: any) {
-      setImportError(err?.message || 'Failed to create resume.');
+    } catch (err: unknown) {
+      setImportError(err instanceof Error ? err.message : 'Failed to create resume.');
     } finally {
       setImporting(false);
     }
@@ -350,8 +385,8 @@ export const ResumeEditorView: React.FC<Props> = ({
           },
         },
       );
-    } catch (err: any) {
-      setImportError(err?.message || 'Import failed.');
+    } catch (err: unknown) {
+      setImportError(err instanceof Error ? err.message : 'Import failed.');
     } finally {
       setImporting(false);
       setImportStatus('');
@@ -370,8 +405,8 @@ export const ResumeEditorView: React.FC<Props> = ({
       setRenaming(false);
       await refreshList();
       push('Renamed resume.', 'success');
-    } catch (err: any) {
-      push(err?.message || 'Rename failed.', 'error');
+    } catch (err: unknown) {
+      push(err instanceof Error ? err.message : 'Rename failed.', 'error');
     }
   };
 
@@ -382,12 +417,13 @@ export const ResumeEditorView: React.FC<Props> = ({
       setActiveResume(bundle.resume);
       await refreshList();
       push(bundle.resume.is_master ? 'Marked as Master Resume.' : 'Unmarked Master Resume.', 'success');
-    } catch (err: any) {
-      push(err?.message || 'Could not update master flag.', 'error');
+    } catch (err: unknown) {
+      push(err instanceof Error ? err.message : 'Could not update master flag.', 'error');
     }
   };
 
-  const handleDeleteCurrent = async () => {
+  const handleDeleteConfirmed = async () => {
+    setConfirmDeleteOpen(false);
     if (!activeResume) return;
     try {
       await deleteResumeRecord(activeResume.id);
@@ -404,15 +440,15 @@ export const ResumeEditorView: React.FC<Props> = ({
         setMessages([]);
       }
       push('Resume deleted.', 'success');
-    } catch (err: any) {
-      push(err?.message || 'Failed to delete resume.', 'error');
+    } catch (err: unknown) {
+      push(err instanceof Error ? err.message : 'Failed to delete resume.', 'error');
     }
   };
 
   const handleApplyProposedSource = (proposed: string) => {
     setUndoStack((prev) => [...prev.slice(-9), source]);
     setSource(proposed);
-    push('Applied proposal to editor. Press Ctrl+S to save.', 'info');
+    push('Applied proposal to editor. Press Cmd/Ctrl+S to save.', 'info');
   };
 
   const handleRevertLastApply = () => {
@@ -445,32 +481,190 @@ export const ResumeEditorView: React.FC<Props> = ({
     return (
       <div className="flex flex-1 items-center justify-center bg-canvas text-ink-3">
         <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-        <span className="text-[12px]">Loading Resume Editor…</span>
+        <span className="text-[12.5px]">Loading Resume Studio…</span>
       </div>
     );
   }
 
-  // Empty state when no resumes exist yet
+  function renderNewModal() {
+    return (
+      <Modal
+        open={newModalOpen}
+        onClose={() => { if (!importing) setNewModalOpen(false); }}
+        closeOnBackdrop={!importing}
+        closeOnEscape={!importing}
+        ariaLabel="New or import resume"
+        zClass="z-modal"
+        panelClassName="w-full max-w-[540px] rounded-sheet border border-hair-strong bg-panel overflow-hidden shadow-2xl"
+      >
+          <div className="flex h-12 items-center justify-between border-b border-hair px-4">
+            <span className="text-[13.5px] font-semibold text-ink">New or Import Resume</span>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              iconOnly
+              disabled={importing}
+              onClick={() => setNewModalOpen(false)}
+              aria-label="Close"
+            >
+              <X className="h-4 w-4" />
+            </Button>
+          </div>
+
+          <div className="space-y-4 p-4">
+            <div>
+              <label className="mb-1.5 block text-[10.5px] font-medium uppercase tracking-[0.06em] text-ink-3">
+                Resume name (optional)
+              </label>
+              <input
+                value={newName}
+                onChange={(e) => setNewName(e.target.value)}
+                placeholder="e.g., Master Resume, Backend Focus"
+                className="h-9 w-full rounded-control border border-hair bg-canvas px-3 text-[12.5px] text-ink placeholder:text-ink-4 outline-none focus:border-hair-strong focus:bg-card"
+              />
+            </div>
+
+            {importError && <Banner tone="error">{importError}</Banner>}
+            {importing && (
+              <div className="flex items-center gap-2 rounded-control border border-hair-strong bg-card px-3 py-2 text-[12px] text-ink-2">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                <span>{importStatus || 'Processing…'}</span>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <button
+                type="button"
+                disabled={importing}
+                onClick={() => void handleCreateQuick('profile')}
+                className="rounded-card border border-hair bg-card px-3 py-2.5 text-left hover:border-hair-strong hover:bg-card-hover disabled:opacity-40 transition-colors"
+              >
+                <div className="text-[12.5px] font-medium text-ink">From profile.json</div>
+                <div className="mt-0.5 text-[11px] text-ink-3">Deterministic ats-classic</div>
+              </button>
+
+              <button
+                type="button"
+                disabled={importing}
+                onClick={() => void handleCreateQuick('template')}
+                className="rounded-card border border-hair bg-card px-3 py-2.5 text-left hover:border-hair-strong hover:bg-card-hover disabled:opacity-40 transition-colors"
+              >
+                <div className="text-[12.5px] font-medium text-ink">Blank ats-classic</div>
+                <div className="mt-0.5 text-[11px] text-ink-3">Starter Typst template</div>
+              </button>
+
+              {activeResume && (
+                <button
+                  type="button"
+                  disabled={importing}
+                  onClick={() => void handleCreateQuick('clone')}
+                  className="rounded-card border border-hair bg-card px-3 py-2.5 text-left hover:border-hair-strong hover:bg-card-hover disabled:opacity-40 transition-colors"
+                >
+                  <div className="flex items-center gap-1.5 text-[12.5px] font-medium text-ink">
+                    <Copy className="h-3.5 w-3.5" />
+                    Clone current
+                  </div>
+                  <div className="mt-0.5 truncate text-[11px] text-ink-3">{activeResume.name}</div>
+                </button>
+              )}
+
+              {onboardingStatus?.resume?.exists && (
+                <button
+                  type="button"
+                  disabled={importing}
+                  onClick={() => void handleImportWithAgy({ setAsMaster: false })}
+                  className="rounded-card border border-hair bg-card px-3 py-2.5 text-left hover:border-hair-strong hover:bg-card-hover disabled:opacity-40 transition-colors"
+                >
+                  <div className="flex items-center gap-1.5 text-[12.5px] font-medium text-ink">
+                    <Sparkles className="h-3.5 w-3.5" />
+                    Import uploaded PDF
+                  </div>
+                  <div className="mt-0.5 truncate text-[11px] text-ink-3">
+                    {onboardingStatus.resume.name || 'Via Pops'}
+                  </div>
+                </button>
+              )}
+            </div>
+
+            <div className="border-t border-hair pt-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[12px] font-medium text-ink-2">
+                  Upload .typ, .tex, .pdf, or .md file
+                </span>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".typ,.tex,.pdf,.md,.txt"
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file) void handleImportWithAgy({ file });
+                    e.target.value = '';
+                  }}
+                />
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  disabled={importing}
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  <Upload className="h-3 w-3" />
+                  Choose file…
+                </Button>
+              </div>
+            </div>
+
+            <div className="border-t border-hair pt-3">
+              <label className="mb-1.5 block text-[12px] font-medium text-ink-2">
+                Or paste LaTeX (.tex) / Markdown to convert via Pops
+              </label>
+              <textarea
+                rows={4}
+                value={pasteSource}
+                onChange={(e) => setPasteSource(e.target.value)}
+                placeholder="Paste your .tex or resume text here…"
+                className="w-full rounded-control border border-hair bg-canvas p-2.5 font-mono text-[11.5px] text-ink placeholder:text-ink-4 outline-none focus:border-hair-strong focus:bg-card"
+              />
+              <div className="mt-2.5 flex justify-end">
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="sm"
+                  disabled={importing || !pasteSource.trim()}
+                  onClick={() => void handleImportWithAgy({ rawSource: pasteSource })}
+                >
+                  <Sparkles className="h-3 w-3" />
+                  Convert to Typst
+                </Button>
+              </div>
+            </div>
+          </div>
+      </Modal>
+    );
+  }
+
   if (!activeResume) {
     const hasUploadedPdf = Boolean(onboardingStatus?.resume?.exists);
     return (
       <div className="flex flex-1 items-center justify-center overflow-y-auto bg-canvas p-6">
         <div className="w-full max-w-[600px] rounded-sheet border border-hair-strong bg-panel p-6">
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-3">
             <div className="grid h-9 w-9 place-items-center rounded-card border border-hair-strong bg-card text-ink">
               <FileCode2 className="h-4 w-4" />
             </div>
             <div>
-              <h2 className="text-[16px] font-semibold tracking-tight text-ink">Resume Studio</h2>
+              <h2 className="text-[16px] font-semibold tracking-[-0.015em] text-ink">Resume Studio</h2>
               <p className="text-[12px] text-ink-3">
-                Offline Typst editor & live WASM PDF compiler using New Computer Modern.
+                Offline Typst editor &amp; live WASM PDF compiler using New Computer Modern.
               </p>
             </div>
           </div>
 
           {importError && (
-            <div className="mt-4 rounded-control border border-[#3b1d1d] bg-[#170d0d] px-3 py-2 text-[12px] text-bad">
-              {importError}
+            <div className="mt-4">
+              <Banner tone="error">{importError}</Banner>
             </div>
           )}
           {importing && (
@@ -486,12 +680,12 @@ export const ResumeEditorView: React.FC<Props> = ({
                 type="button"
                 disabled={importing}
                 onClick={() => void handleImportWithAgy({ setAsMaster: true })}
-                className="sm:col-span-2 flex items-center justify-between rounded-card border border-white/20 bg-[#ededed] px-4 py-3 text-left text-black transition-colors hover:bg-white disabled:opacity-50"
+                className="sm:col-span-2 flex items-center justify-between rounded-card border border-white/15 bg-ink px-4 py-3 text-left text-canvas transition-colors hover:bg-white disabled:opacity-50"
               >
                 <div>
                   <div className="text-[13px] font-semibold">Import from Uploaded Resume PDF (Pops)</div>
-                  <div className="mt-0.5 text-[11px] text-black/70">
-                    Converts {onboardingStatus?.resume?.name || 'your uploaded PDF'} into ats-classic Typst while preserving links & metrics.
+                  <div className="mt-0.5 text-[11.5px] text-canvas/70">
+                    Converts {onboardingStatus?.resume?.name || 'your uploaded PDF'} into ats-classic Typst while preserving links &amp; metrics.
                   </div>
                 </div>
                 <Sparkles className="h-4 w-4 shrink-0" />
@@ -504,9 +698,9 @@ export const ResumeEditorView: React.FC<Props> = ({
               onClick={() => void handleCreateQuick('profile')}
               className="flex flex-col items-start rounded-card border border-hair-strong bg-card px-4 py-3 text-left transition-colors hover:bg-card-hover disabled:opacity-50"
             >
-              <div className="text-[12px] font-semibold text-ink">Generate from profile.json</div>
-              <div className="mt-1 text-[11px] text-ink-3">
-                Instant deterministic ats-classic Typst resume from your profile & cv.md.
+              <div className="text-[12.5px] font-semibold text-ink">Generate from profile.json</div>
+              <div className="mt-1 text-[11.5px] text-ink-3">
+                Instant deterministic ats-classic Typst resume from your profile &amp; cv.md.
               </div>
             </button>
 
@@ -516,24 +710,25 @@ export const ResumeEditorView: React.FC<Props> = ({
               onClick={() => void handleCreateQuick('template')}
               className="flex flex-col items-start rounded-card border border-hair bg-card px-4 py-3 text-left transition-colors hover:border-hair-strong hover:bg-card-hover disabled:opacity-50"
             >
-              <div className="text-[12px] font-semibold text-ink">Blank ats-classic Template</div>
-              <div className="mt-1 text-[11px] text-ink-3">
+              <div className="text-[12.5px] font-semibold text-ink">Blank ats-classic Template</div>
+              <div className="mt-1 text-[11.5px] text-ink-3">
                 Start from the clean single-page New Computer Modern template.
               </div>
             </button>
           </div>
 
-          <div className="mt-4 flex items-center justify-between border-t border-hair pt-4">
-            <span className="text-[11px] text-ink-4">Or import a .typ, .tex, .md, or .pdf file</span>
-            <button
+          <div className="mt-5 flex items-center justify-between border-t border-hair pt-4">
+            <span className="text-[11.5px] text-ink-3">Or import a .typ, .tex, .md, or .pdf file</span>
+            <Button
               type="button"
+              variant="secondary"
+              size="sm"
               disabled={importing}
               onClick={() => setNewModalOpen(true)}
-              className="inline-flex h-7 items-center gap-1.5 rounded-control border border-hair px-2.5 text-[11px] text-ink-2 hover:border-hair-strong hover:text-white"
             >
               <Upload className="h-3 w-3" />
               Import file / LaTeX
-            </button>
+            </Button>
           </div>
         </div>
         {renderNewModal()}
@@ -541,180 +736,18 @@ export const ResumeEditorView: React.FC<Props> = ({
     );
   }
 
-  function renderNewModal() {
-    if (!newModalOpen) return null;
-    return (
-      <div
-        className="fixed inset-0 z-modal flex items-center justify-center bg-black/75 p-4 anim-fade"
-        onClick={(e) => {
-          if (e.target === e.currentTarget && !importing) setNewModalOpen(false);
-        }}
-      >
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="New or import resume"
-          className="w-full max-w-[540px] rounded-sheet border border-hair-strong bg-panel overflow-hidden shadow-2xl"
-        >
-          <div className="flex h-12 items-center justify-between border-b border-hair px-4">
-            <span className="text-[13px] font-semibold text-ink">New or Import Resume</span>
-            <button
-              type="button"
-              disabled={importing}
-              onClick={() => setNewModalOpen(false)}
-              className="grid h-7 w-7 place-items-center rounded-control text-ink-3 hover:bg-card-hover hover:text-white"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-
-          <div className="space-y-4 p-4">
-            <div>
-              <label className="mb-1 block text-[10px] uppercase tracking-[0.06em] text-ink-4">
-                Resume Name (optional)
-              </label>
-              <input
-                value={newName}
-                onChange={(e) => setNewName(e.target.value)}
-                placeholder="e.g., Master Resume, Backend Focus"
-                className="h-8 w-full rounded-control border border-hair bg-card px-2.5 text-[12px] text-ink placeholder:text-ink-4 outline-none focus:border-hair-strong"
-              />
-            </div>
-
-            {importError && (
-              <div className="rounded-control border border-[#3b1d1d] bg-[#170d0d] px-3 py-2 text-[12px] text-bad">
-                {importError}
-              </div>
-            )}
-            {importing && (
-              <div className="flex items-center gap-2 rounded-control border border-hair-strong bg-card px-3 py-2 text-[12px] text-ink-2">
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                <span>{importStatus || 'Processing…'}</span>
-              </div>
-            )}
-
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              <button
-                type="button"
-                disabled={importing}
-                onClick={() => void handleCreateQuick('profile')}
-                className="rounded-card border border-hair bg-card px-3 py-2.5 text-left hover:border-hair-strong hover:bg-card-hover disabled:opacity-40"
-              >
-                <div className="text-[12px] font-medium text-ink">From profile.json</div>
-                <div className="mt-0.5 text-[11px] text-ink-3">Deterministic ats-classic</div>
-              </button>
-
-              <button
-                type="button"
-                disabled={importing}
-                onClick={() => void handleCreateQuick('template')}
-                className="rounded-card border border-hair bg-card px-3 py-2.5 text-left hover:border-hair-strong hover:bg-card-hover disabled:opacity-40"
-              >
-                <div className="text-[12px] font-medium text-ink">Blank ats-classic</div>
-                <div className="mt-0.5 text-[11px] text-ink-3">Starter Typst template</div>
-              </button>
-
-              {activeResume && (
-                <button
-                  type="button"
-                  disabled={importing}
-                  onClick={() => void handleCreateQuick('clone')}
-                  className="rounded-card border border-hair bg-card px-3 py-2.5 text-left hover:border-hair-strong hover:bg-card-hover disabled:opacity-40"
-                >
-                  <div className="flex items-center gap-1.5 text-[12px] font-medium text-ink">
-                    <Copy className="h-3.5 w-3.5" />Clone current
-                  </div>
-                  <div className="mt-0.5 truncate text-[11px] text-ink-3">{activeResume.name}</div>
-                </button>
-              )}
-
-              {onboardingStatus?.resume?.exists && (
-                <button
-                  type="button"
-                  disabled={importing}
-                  onClick={() => void handleImportWithAgy({ setAsMaster: false })}
-                  className="rounded-card border border-hair bg-card px-3 py-2.5 text-left hover:border-hair-strong hover:bg-card-hover disabled:opacity-40"
-                >
-                  <div className="flex items-center gap-1.5 text-[12px] font-medium text-ink">
-                    <Sparkles className="h-3.5 w-3.5" />Import uploaded PDF
-                  </div>
-                  <div className="mt-0.5 truncate text-[11px] text-ink-3">
-                    {onboardingStatus.resume.name || 'Via Pops'}
-                  </div>
-                </button>
-              )}
-            </div>
-
-            <div className="border-t border-hair pt-3">
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] font-medium text-ink-2">
-                  Upload .typ / .tex / .pdf / .md file
-                </span>
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept=".typ,.tex,.pdf,.md,.txt"
-                  className="hidden"
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    if (file) void handleImportWithAgy({ file });
-                    e.target.value = '';
-                  }}
-                />
-                <button
-                  type="button"
-                  disabled={importing}
-                  onClick={() => fileInputRef.current?.click()}
-                  className="inline-flex h-7 items-center gap-1.5 rounded-control border border-hair-strong bg-card px-2.5 text-[11px] text-ink hover:bg-card-hover disabled:opacity-40"
-                >
-                  <Upload className="h-3 w-3" />
-                  Choose file…
-                </button>
-              </div>
-            </div>
-
-            <div className="border-t border-hair pt-3">
-              <label className="mb-1 block text-[11px] font-medium text-ink-2">
-                Or paste LaTeX (.tex) / Markdown to convert via Pops
-              </label>
-              <textarea
-                rows={4}
-                value={pasteSource}
-                onChange={(e) => setPasteSource(e.target.value)}
-                placeholder="Paste your .tex or resume text here…"
-                className="w-full rounded-control border border-hair bg-card p-2 font-mono text-[11px] text-ink placeholder:text-ink-4 outline-none focus:border-hair-strong"
-              />
-              <div className="mt-2 flex justify-end">
-                <button
-                  type="button"
-                  disabled={importing || !pasteSource.trim()}
-                  onClick={() => void handleImportWithAgy({ rawSource: pasteSource })}
-                  className="inline-flex h-7 items-center gap-1.5 rounded-control bg-[#ededed] px-3 text-[11px] font-semibold text-black hover:bg-white disabled:opacity-40"
-                >
-                  <Sparkles className="h-3 w-3" />
-                  Convert to Typst
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-canvas">
       {/* Studio Toolbar */}
-      <div className="flex h-11 flex-none flex-wrap items-center gap-2 border-b border-hair bg-panel px-3">
-        {/* Saved Resume Switcher */}
+      <div className="flex h-11 flex-none flex-wrap items-center gap-2 border-b border-hair bg-panel px-3.5">
         <div className="relative">
           <button
             type="button"
             onClick={() => setSwitcherOpen((v) => !v)}
-            className="flex h-7 max-w-[280px] items-center gap-2 rounded-control border border-hair-strong bg-card px-2.5 text-[12px] text-ink hover:bg-card-hover"
+            className="flex h-7 max-w-[260px] items-center gap-2 rounded-control border border-hair-strong bg-card px-2.5 text-[12px] text-ink hover:bg-card-hover transition-colors"
           >
             {activeResume.is_master && (
-              <span className="rounded bg-[#1e293b] px-1 py-0.5 font-mono text-[9px] font-semibold uppercase text-info">
+              <span className="rounded bg-info-bg border border-info-line px-1.5 py-px font-mono text-[9.5px] font-semibold uppercase text-info">
                 Master
               </span>
             )}
@@ -725,8 +758,8 @@ export const ResumeEditorView: React.FC<Props> = ({
           {switcherOpen && (
             <>
               <div className="fixed inset-0 z-dropdown" onClick={() => setSwitcherOpen(false)} />
-              <div className="absolute left-0 top-full z-modal mt-1 w-[320px] rounded-card border border-hair-strong bg-panel p-1 shadow-2xl">
-                <div className="px-2 py-1 text-[10px] font-medium uppercase tracking-[0.08em] text-ink-4">
+              <div className="absolute left-0 top-full z-modal mt-1 w-[320px] rounded-card border border-hair-strong bg-panel p-1.5 shadow-2xl">
+                <div className="px-2 py-1 text-[10px] font-medium uppercase tracking-[0.07em] text-ink-4">
                   Saved Resumes ({resumes.length})
                 </div>
                 <div className="max-h-[280px] overflow-y-auto space-y-0.5">
@@ -739,18 +772,16 @@ export const ResumeEditorView: React.FC<Props> = ({
                         onClick={() => void handleSelectResume(r.id)}
                         className={`flex w-full items-center justify-between gap-2 rounded-control px-2.5 py-2 text-left text-[12px] transition-colors ${
                           selected
-                            ? 'bg-[#141416] text-white'
+                            ? 'bg-elevated text-ink font-medium'
                             : 'text-ink-2 hover:bg-card-hover hover:text-ink'
                         }`}
                       >
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-1.5">
-                            {r.is_master && (
-                              <Star className="h-3 w-3 shrink-0 fill-warn text-warn" />
-                            )}
-                            <span className="truncate font-medium">{r.name}</span>
+                            {r.is_master && <Star className="h-3 w-3 shrink-0 fill-warn text-warn" />}
+                            <span className="truncate">{r.name}</span>
                           </div>
-                          <div className="mt-0.5 flex items-center gap-2 font-mono text-[10px] text-ink-4">
+                          <div className="mt-0.5 flex items-center gap-2 font-mono text-[10.5px] text-ink-3">
                             <span>{r.page_count > 0 ? `${r.page_count}p` : 'draft'}</span>
                             {r.company_name && <span className="truncate">· {r.company_name}</span>}
                           </div>
@@ -765,7 +796,6 @@ export const ResumeEditorView: React.FC<Props> = ({
           )}
         </div>
 
-        {/* Inline rename */}
         {renaming ? (
           <form onSubmit={handleRenameSubmit} className="flex items-center gap-1">
             <input
@@ -777,16 +807,18 @@ export const ResumeEditorView: React.FC<Props> = ({
             />
           </form>
         ) : (
-          <button
+          <Button
             type="button"
+            variant="ghost"
+            size="sm"
             onClick={() => {
               setRenameVal(activeResume.name);
               setRenaming(true);
             }}
-            className="hidden sm:inline-flex h-7 items-center rounded-control border border-hair px-2 text-[11px] text-ink-3 hover:border-hair-strong hover:text-ink"
+            className="hidden sm:inline-flex"
           >
             Rename
-          </button>
+          </Button>
         )}
 
         <button
@@ -795,7 +827,7 @@ export const ResumeEditorView: React.FC<Props> = ({
           title={activeResume.is_master ? 'Master Resume' : 'Set as Master Resume'}
           className={`hidden md:inline-flex h-7 items-center gap-1 rounded-control border px-2 text-[11px] transition-colors ${
             activeResume.is_master
-              ? 'border-[#4a3512] bg-[#1a1306] text-warn'
+              ? 'border-warn-line bg-warn-bg text-warn'
               : 'border-hair text-ink-3 hover:border-hair-strong hover:text-ink'
           }`}
         >
@@ -803,30 +835,33 @@ export const ResumeEditorView: React.FC<Props> = ({
           <span>{activeResume.is_master ? 'Master' : 'Set Master'}</span>
         </button>
 
-        <button
+        <Button
           type="button"
+          variant="secondary"
+          size="sm"
           onClick={() => {
             setImportError('');
             setNewModalOpen(true);
           }}
-          className="inline-flex h-7 items-center gap-1 rounded-control border border-hair px-2 text-[11px] text-ink-2 hover:border-hair-strong hover:text-white"
         >
           <Plus className="h-3 w-3" />
           <span className="hidden sm:inline">New / Import</span>
-        </button>
+        </Button>
 
-        <button
+        <Button
           type="button"
-          onClick={() => void handleDeleteCurrent()}
+          variant="ghost"
+          size="sm"
+          iconOnly
+          onClick={() => setConfirmDeleteOpen(true)}
           title="Delete resume"
           aria-label="Delete resume"
-          className="grid h-7 w-7 place-items-center rounded-control border border-hair text-ink-3 hover:border-[#3b1d1d] hover:text-bad"
+          className="hover:text-bad hover:bg-bad-bg"
         >
           <Trash2 className="h-3.5 w-3.5" />
-        </button>
+        </Button>
 
-        {/* Status indicators & actions */}
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex items-center gap-1.5 sm:gap-2">
           <div className="hidden lg:flex items-center gap-2 font-mono text-[11px]">
             <span className={dirty ? 'text-warn' : 'text-ink-4'}>
               {dirty ? 'unsaved' : 'saved'}
@@ -838,10 +873,10 @@ export const ResumeEditorView: React.FC<Props> = ({
               </span>
             ) : pageCount > 0 ? (
               <span
-                className={`rounded border px-1.5 py-0.5 text-[10px] ${
+                className={`rounded-control border px-1.5 py-0.5 text-[10.5px] ${
                   pageCount === 1
-                    ? 'border-[#18382c] bg-[#0a1512] text-ok'
-                    : 'border-[#4a3512] bg-[#1a1306] text-warn'
+                    ? 'border-ok-line bg-ok-bg text-ok'
+                    : 'border-warn-line bg-warn-bg text-warn'
                 }`}
                 title={pageCount > 1 ? 'Exceeds 1 page — tighten bullets or margins' : 'Fits on 1 page'}
               >
@@ -855,55 +890,58 @@ export const ResumeEditorView: React.FC<Props> = ({
             href={`/api/resumes/${activeResume.id}/source`}
             download={`${activeResume.slug}.typ`}
             title="Download .typ source"
-            className="hidden sm:inline-flex h-7 items-center gap-1 rounded-control border border-hair px-2 text-[11px] text-ink-2 hover:border-hair-strong hover:text-white"
+            className="hidden sm:inline-flex h-7 items-center gap-1 rounded-control border border-hair px-2 text-[11px] text-ink-2 hover:border-hair-strong hover:text-ink transition-colors"
           >
             <FileText className="h-3 w-3" />
             <span>.typ</span>
           </a>
 
-          <button
+          <InlineActionError error={actionError} />
+
+          <Button
             type="button"
+            variant="secondary"
+            size="sm"
+            loading={saving}
+            succeeded={saveSucceeded}
             onClick={() => void handleSave()}
-            disabled={saving}
-            className="inline-flex h-7 items-center gap-1.5 rounded-control border border-hair-strong bg-card px-2.5 text-[11px] font-medium text-ink hover:bg-card-hover disabled:opacity-40"
           >
-            {saving ? <Loader2 className="h-3 w-3 animate-spin" /> : <Save className="h-3 w-3" />}
+            <Save className="h-3 w-3" />
             <span>Save</span>
-          </button>
+          </Button>
 
-          <button
+          <Button
             type="button"
+            variant="primary"
+            size="sm"
+            loading={exportingPdf}
+            succeeded={exportSucceeded}
+            disabled={Boolean(compileError)}
             onClick={() => void handleDownloadPDF()}
-            disabled={exportingPdf || Boolean(compileError)}
-            className="inline-flex h-7 items-center gap-1.5 rounded-control bg-[#ededed] px-2.5 text-[11px] font-semibold text-black hover:bg-white disabled:opacity-40"
           >
-            {exportingPdf ? <Loader2 className="h-3 w-3 animate-spin" /> : <Download className="h-3 w-3" />}
+            <Download className="h-3 w-3" />
             <span>Download PDF</span>
-          </button>
+          </Button>
 
-          <button
+          <Button
             type="button"
+            variant={asideOpen ? 'secondary' : 'ghost'}
+            size="sm"
             onClick={() => setAsideOpen((v) => !v)}
-            className={`inline-flex h-7 items-center gap-1 rounded-control border px-2 text-[11px] transition-colors ${
-              asideOpen
-                ? 'border-hair-strong bg-[#141416] text-white'
-                : 'border-hair text-ink-2 hover:border-hair-strong hover:text-white'
-            }`}
+            className={asideOpen ? 'bg-elevated' : ''}
           >
             <Sparkles className="h-3 w-3" />
             <span className="hidden md:inline">Assistant</span>
-          </button>
+          </Button>
         </div>
       </div>
 
       {/* Main 3-pane Studio Area */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        {/* Resizable CodeMirror + Live Preview Split */}
         <div
           ref={splitContainerRef}
           className="flex min-w-0 flex-1 flex-col lg:flex-row overflow-hidden"
         >
-          {/* Left: CodeMirror Typst Editor */}
           <div
             style={{ '--split-pct': `${splitPct}%` } as React.CSSProperties}
             className="h-1/2 lg:h-full w-full lg:w-[var(--split-pct)] shrink-0 overflow-hidden border-b lg:border-b-0 border-hair"
@@ -915,7 +953,6 @@ export const ResumeEditorView: React.FC<Props> = ({
             />
           </div>
 
-          {/* Drag Splitter */}
           <div
             role="separator"
             aria-orientation="vertical"
@@ -923,16 +960,14 @@ export const ResumeEditorView: React.FC<Props> = ({
             className="hidden lg:block w-1 shrink-0 cursor-col-resize bg-hair hover:bg-hair-strong transition-colors"
           />
 
-          {/* Right: Live Offline Typst WASM Preview */}
-          <div className="flex min-w-0 flex-1 flex-col bg-[#080809] overflow-hidden">
-            {/* Preview sub-bar */}
-            <div className="flex h-8 flex-none items-center justify-between border-b border-hair bg-panel px-3 text-[11px] text-ink-3">
+          <div className="flex min-w-0 flex-1 flex-col bg-canvas overflow-hidden">
+            <div className="flex h-9 flex-none items-center justify-between border-b border-hair bg-panel px-3 text-[11px] text-ink-3">
               <div className="flex items-center gap-2">
-                <span>Live Typst Preview</span>
+                <span className="font-medium text-ink-2">Live Typst Preview</span>
                 {pageCount > 1 && (
                   <span className="inline-flex items-center gap-1 text-warn">
                     <AlertTriangle className="h-3 w-3" />
-                    Resume spans {pageCount} pages
+                    Spans {pageCount} pages
                   </span>
                 )}
               </div>
@@ -942,10 +977,8 @@ export const ResumeEditorView: React.FC<Props> = ({
                     key={String(z)}
                     type="button"
                     onClick={() => setZoom(z)}
-                    className={`rounded px-1.5 py-0.5 font-mono text-[10px] ${
-                      zoom === z
-                        ? 'bg-[#1f1f23] text-white'
-                        : 'text-ink-4 hover:text-ink-2'
+                    className={`rounded-control px-1.5 py-0.5 font-mono text-[10.5px] transition-colors ${
+                      zoom === z ? 'bg-elevated text-ink font-medium' : 'text-ink-3 hover:text-ink'
                     }`}
                   >
                     {z === 'fit' ? 'Fit' : `${z}%`}
@@ -955,7 +988,7 @@ export const ResumeEditorView: React.FC<Props> = ({
                   type="button"
                   aria-label="Zoom out"
                   onClick={() => setZoom((z) => (z === 125 ? 100 : 75))}
-                  className="p-0.5 text-ink-4 hover:text-ink"
+                  className="p-1 text-ink-3 hover:text-ink"
                 >
                   <ZoomOut className="h-3 w-3" />
                 </button>
@@ -963,7 +996,7 @@ export const ResumeEditorView: React.FC<Props> = ({
                   type="button"
                   aria-label="Zoom in"
                   onClick={() => setZoom((z) => (z === 75 ? 100 : 125))}
-                  className="p-0.5 text-ink-4 hover:text-ink"
+                  className="p-1 text-ink-3 hover:text-ink"
                 >
                   <ZoomIn className="h-3 w-3" />
                 </button>
@@ -971,14 +1004,14 @@ export const ResumeEditorView: React.FC<Props> = ({
             </div>
 
             {compileError && (
-              <div className="flex-none border-b border-[#3b1d1d] bg-[#170d0d] px-3 py-2 font-mono text-[11px] text-bad whitespace-pre-wrap">
+              <div className="flex-none border-b border-bad-line bg-bad-bg px-3.5 py-2 font-mono text-[11px] text-bad whitespace-pre-wrap">
                 {compileError}
               </div>
             )}
 
             <div className="min-h-0 flex-1 overflow-auto p-4 sm:p-6">
               {svgs.length === 0 && !compiling && !compileError && (
-                <div className="flex h-full items-center justify-center text-[12px] text-ink-4">
+                <div className="flex h-full items-center justify-center text-[12px] text-ink-3">
                   Write Typst on the left to preview…
                 </div>
               )}
@@ -993,7 +1026,7 @@ export const ResumeEditorView: React.FC<Props> = ({
                           ? 'min(100%, 660px)'
                           : `${Math.round((596 * zoom) / 100)}px`,
                     }}
-                    className={`overflow-hidden rounded-[3px] border border-[#2a2a2f] bg-white shadow-2xl transition-opacity ${
+                    className={`overflow-hidden rounded-[4px] border border-hair-strong bg-white shadow-2xl transition-opacity ${
                       compileError ? 'opacity-45' : 'opacity-100'
                     }`}
                   >
@@ -1008,40 +1041,52 @@ export const ResumeEditorView: React.FC<Props> = ({
           </div>
         </div>
 
-        {/* Right: AI Assistant Aside */}
-        {asideOpen && (
-          <>
-            <div className="w-[310px] xl:w-[340px] shrink-0 hidden md:flex flex-col overflow-hidden">
-              <ResumeAssistantAside
-                resume={activeResume}
-                currentSource={source}
-                messages={messages}
-                targetPlacement={targetPlacement}
-                onMessagesChange={setMessages}
-                onApplyProposedSource={handleApplyProposedSource}
-                canRevert={undoStack.length > 0}
-                onRevertLastApply={handleRevertLastApply}
-                onClose={() => setAsideOpen(false)}
-              />
-            </div>
-            <div className="fixed inset-0 z-sheet flex justify-end bg-black/70 md:hidden">
-              <div className="h-full w-full max-w-[360px]">
-                <ResumeAssistantAside
-                  resume={activeResume}
-                  currentSource={source}
-                  messages={messages}
-                  targetPlacement={targetPlacement}
-                  onMessagesChange={setMessages}
-                  onApplyProposedSource={handleApplyProposedSource}
-                  canRevert={undoStack.length > 0}
-                  onRevertLastApply={handleRevertLastApply}
-                  onClose={() => setAsideOpen(false)}
-                />
-              </div>
-            </div>
-          </>
+        {asideOpen && !isMobile && (
+          <div className="w-[310px] xl:w-[340px] shrink-0 hidden md:flex flex-col overflow-hidden">
+            <ResumeAssistantAside
+              resume={activeResume}
+              currentSource={source}
+              messages={messages}
+              targetPlacement={targetPlacement}
+              onMessagesChange={setMessages}
+              onApplyProposedSource={handleApplyProposedSource}
+              canRevert={undoStack.length > 0}
+              onRevertLastApply={handleRevertLastApply}
+              onClose={() => setAsideOpen(false)}
+            />
+          </div>
         )}
       </div>
+
+      <Drawer
+        open={asideOpen && isMobile}
+        onClose={() => setAsideOpen(false)}
+        ariaLabel="Resume assistant"
+        zClass="z-sheet"
+        panelClassName="h-full w-full max-w-[360px]"
+      >
+        <ResumeAssistantAside
+          resume={activeResume}
+          currentSource={source}
+          messages={messages}
+          targetPlacement={targetPlacement}
+          onMessagesChange={setMessages}
+          onApplyProposedSource={handleApplyProposedSource}
+          canRevert={undoStack.length > 0}
+          onRevertLastApply={handleRevertLastApply}
+          onClose={() => setAsideOpen(false)}
+        />
+      </Drawer>
+
+      <ConfirmDialog
+        open={confirmDeleteOpen}
+        title={`Delete "${activeResume.name}"?`}
+        body="This permanently removes the resume source and compiled PDF from your studio. This cannot be undone."
+        confirmLabel="Delete resume"
+        danger
+        onClose={() => setConfirmDeleteOpen(false)}
+        onConfirm={() => void handleDeleteConfirmed()}
+      />
 
       {renderNewModal()}
     </div>

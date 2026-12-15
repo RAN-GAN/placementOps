@@ -11,6 +11,7 @@ import {
 import {
   Sparkles, Send, Check, RotateCcw, X, Loader2, Square, FileCode2,
 } from 'lucide-react';
+import { Banner, Button } from '../../ui';
 
 interface Props {
   resume: ResumeRecord;
@@ -116,9 +117,9 @@ export const ResumeAssistantAside: React.FC<Props> = ({
           },
         },
       );
-    } catch (err: any) {
-      if (err?.name !== 'AbortError') {
-        setStreamError(err?.message || 'Failed to reach Pops assistant.');
+    } catch (err: unknown) {
+      if ((err as Error)?.name !== 'AbortError') {
+        setStreamError(err instanceof Error ? err.message : 'Failed to reach Pops assistant.');
       }
     } finally {
       abortRef.current = null;
@@ -149,49 +150,52 @@ export const ResumeAssistantAside: React.FC<Props> = ({
           <Sparkles className="h-3.5 w-3.5 text-ink-2" />
           <span>Resume Assistant</span>
         </div>
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1">
           {canRevert && (
-            <button
+            <Button
               type="button"
+              variant="secondary"
+              size="xs"
               onClick={onRevertLastApply}
               title="Revert last applied edit"
-              className="inline-flex h-6 items-center gap-1 rounded-control border border-hair px-2 text-[11px] text-ink-2 hover:border-hair-strong hover:text-white"
             >
               <RotateCcw className="h-3 w-3" />
               Revert
-            </button>
+            </Button>
           )}
           {onClose && (
-            <button
+            <Button
               type="button"
+              variant="ghost"
+              size="xs"
+              iconOnly
               onClick={onClose}
               aria-label="Hide assistant"
-              className="grid h-6 w-6 place-items-center rounded-control text-ink-3 hover:bg-card-hover hover:text-white"
             >
               <X className="h-3.5 w-3.5" />
-            </button>
+            </Button>
           )}
         </div>
       </div>
 
       {targetPlacement && (
-        <div className="flex-none border-b border-hair bg-card px-3 py-2 text-[11px]">
+        <div className="flex-none border-b border-hair bg-card px-3 py-2 text-[11.5px]">
           <div className="flex items-center justify-between gap-2">
             <span className="truncate font-medium text-ink">
               {targetPlacement.company_name} — {targetPlacement.role}
             </span>
-            <span className="shrink-0 font-mono text-[10px] text-ok">
+            <span className="shrink-0 font-mono text-[11px] text-ok">
               {targetPlacement.match_score}% fit
             </span>
           </div>
           {targetPlacement.matching_skills?.length > 0 && (
-            <div className="mt-1 truncate text-[10px] text-ink-3">
+            <div className="mt-1 truncate text-[11px] text-ink-3">
               <span className="text-ok">Match:</span>{' '}
               {targetPlacement.matching_skills.slice(0, 6).join(', ')}
             </div>
           )}
           {targetPlacement.missing_skills?.length > 0 && (
-            <div className="mt-0.5 truncate text-[10px] text-ink-4">
+            <div className="mt-0.5 truncate text-[11px] text-ink-3">
               <span className="text-warn">Gaps:</span>{' '}
               {targetPlacement.missing_skills.slice(0, 4).join(', ')}
             </div>
@@ -208,7 +212,7 @@ export const ResumeAssistantAside: React.FC<Props> = ({
               type="button"
               disabled={streaming}
               onClick={() => void handleSend(chip)}
-              className="rounded-control border border-hair bg-card px-2 py-1 text-left text-[11px] text-ink-2 transition-colors hover:border-hair-strong hover:bg-card-hover hover:text-white disabled:opacity-40"
+              className="rounded-control border border-hair bg-card px-2 py-1 text-left text-[11px] text-ink-2 transition-colors hover:border-hair-strong hover:bg-card-hover hover:text-ink disabled:opacity-40"
             >
               {chip}
             </button>
@@ -235,9 +239,9 @@ export const ResumeAssistantAside: React.FC<Props> = ({
           return (
             <div key={m.id} className={`space-y-1.5 ${isUser ? 'text-right' : ''}`}>
               <div
-                className={`inline-block max-w-full rounded-card border px-2.5 py-2 text-left text-[12px] leading-relaxed ${
+                className={`inline-block max-w-full rounded-card border px-3 py-2 text-left text-[12px] leading-relaxed ${
                   isUser
-                    ? 'border-hair-strong bg-[#141416] text-ink'
+                    ? 'border-hair-strong bg-elevated text-ink'
                     : 'border-hair bg-card text-ink-2'
                 }`}
               >
@@ -245,13 +249,13 @@ export const ResumeAssistantAside: React.FC<Props> = ({
               </div>
 
               {hasProposal && (
-                <div className="rounded-card border border-hair-strong bg-[#0d0d10] p-2.5 text-left">
+                <div className="rounded-card border border-hair-strong bg-canvas p-2.5 text-left">
                   <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5 text-[11px] font-medium text-ink">
+                    <div className="flex items-center gap-1.5 text-[11.5px] font-medium text-ink">
                       <FileCode2 className="h-3.5 w-3.5 text-info" />
                       <span>Proposed Typst Update</span>
                     </div>
-                    <span className="font-mono text-[10px] text-ink-4">
+                    <span className="font-mono text-[10.5px] text-ink-3">
                       {m.proposed_source.split('\n').length} lines
                     </span>
                   </div>
@@ -262,21 +266,22 @@ export const ResumeAssistantAside: React.FC<Props> = ({
                       onClick={() => void handleApply(m)}
                       className={`inline-flex h-7 items-center gap-1 rounded-control px-2.5 text-[11px] font-semibold transition-colors ${
                         m.applied
-                          ? 'border border-ok/30 bg-[#0a1a14] text-ok'
-                          : 'bg-[#ededed] text-black hover:bg-white'
+                          ? 'border border-ok-line bg-ok-bg text-ok'
+                          : 'bg-ink text-canvas hover:bg-white'
                       }`}
                     >
                       <Check className="h-3 w-3" />
                       {m.applied ? 'Re-apply to Editor' : 'Apply to Editor'}
                     </button>
                     {!m.applied && (
-                      <button
+                      <Button
                         type="button"
+                        variant="ghost"
+                        size="xs"
                         onClick={() => setDiscardedIds((prev) => ({ ...prev, [m.id]: true }))}
-                        className="inline-flex h-7 items-center gap-1 rounded-control border border-hair px-2 text-[11px] text-ink-3 hover:border-hair-strong hover:text-ink"
                       >
                         Discard
-                      </button>
+                      </Button>
                     )}
                   </div>
                 </div>
@@ -286,17 +291,13 @@ export const ResumeAssistantAside: React.FC<Props> = ({
         })}
 
         {streaming && (
-          <div className="flex items-center gap-2 rounded-card border border-hair bg-card px-2.5 py-2 text-[11px] text-ink-2">
+          <div className="flex items-center gap-2 rounded-card border border-hair bg-card px-2.5 py-2 text-[11.5px] text-ink-2">
             <Loader2 className="h-3.5 w-3.5 animate-spin text-ink-2" />
             <span className="truncate">{statusText || 'Working…'}</span>
           </div>
         )}
 
-        {streamError && (
-          <div className="rounded-card border border-[#3b1d1d] bg-[#170d0d] px-2.5 py-2 text-[11px] text-bad">
-            {streamError}
-          </div>
-        )}
+        {streamError && <Banner tone="error">{streamError}</Banner>}
 
         <div ref={bottomRef} />
       </div>
@@ -321,26 +322,32 @@ export const ResumeAssistantAside: React.FC<Props> = ({
               }
             }}
             placeholder="Ask Pops to edit this resume…"
-            className="min-h-[54px] flex-1 resize-none rounded-control border border-hair bg-card px-2.5 py-1.5 text-[12px] text-ink placeholder:text-ink-4 outline-none focus:border-hair-strong"
+            className="min-h-[54px] flex-1 resize-none rounded-control border border-hair bg-card px-2.5 py-2 text-[12px] text-ink placeholder:text-ink-4 outline-none focus:border-hair-strong"
           />
           {streaming ? (
-            <button
+            <Button
               type="button"
+              variant="danger"
+              size="lg"
+              iconOnly
               onClick={() => abortRef.current?.abort()}
               title="Stop"
-              className="grid h-9 w-9 shrink-0 place-items-center rounded-control border border-hair-strong bg-card text-bad hover:bg-card-hover"
+              aria-label="Stop"
             >
               <Square className="h-3.5 w-3.5" />
-            </button>
+            </Button>
           ) : (
-            <button
+            <Button
               type="submit"
+              variant="primary"
+              size="lg"
+              iconOnly
               disabled={!prompt.trim()}
               title="Send"
-              className="grid h-9 w-9 shrink-0 place-items-center rounded-control bg-[#ededed] text-black hover:bg-white disabled:opacity-40"
+              aria-label="Send"
             >
               <Send className="h-3.5 w-3.5" />
-            </button>
+            </Button>
           )}
         </div>
       </form>

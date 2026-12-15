@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Placement, PlacementMetrics, CandidateProfile, PlacementStatus, UploadedFile, OnboardingStatus, AppVersionStatus,
 } from './types';
+import { TodayView } from './components/TodayView';
 import { KanbanBoard } from './components/KanbanBoard';
 import { TableView } from './components/TableView';
 import { AnalyticsView } from './components/AnalyticsView';
@@ -11,24 +12,46 @@ import { ProfileEditor } from './components/ProfileEditor';
 import { OnboardingView } from './components/OnboardingView';
 import { ResumeEditorView } from './components/ResumeEditorView';
 import { MockInterviewView } from './components/MockInterviewView';
+import { SoftSkillsView } from './components/practice/SoftSkillsView';
 import { AgentDrawer, AgentRequest } from './components/AgentDrawer';
-import { ToastProvider, useToast } from './ui/Toast';
-import { ConfirmDialog } from './ui/ConfirmDialog';
+import {
+  Banner, BottomSheet, Button, ConfirmDialog, InlineActionError, Kbd, Modal, ShortcutsModal, STAGE_LABELS, ToastProvider, useToast, VERDICT_META,
+} from './ui';
 import { useHashRoute, applyFilters, ViewId } from './lib/useFilters';
 import { fetchOnboardingStatus, fetchVersionStatus, sendTelemetryPing, updateTelemetryPreferences } from './lib/api';
 import {
   Kanban, Table2, BarChart3, Plus, RefreshCw, Sparkles,
-  Target, Search, X, Command, Pencil, Compass, FileCode2, Mic,
+  Target, Search, X, Pencil, Compass, FileCode2, Mic, GraduationCap,
+  Inbox, MoreHorizontal, Keyboard, ArrowRight,
 } from 'lucide-react';
 
-const NAV: { id: ViewId; label: string; Icon: typeof Kanban }[] = [
-  { id: 'pipeline', label: 'Pipeline', Icon: Kanban },
-  { id: 'table', label: 'Table', Icon: Table2 },
-  { id: 'insights', label: 'Insights', Icon: BarChart3 },
-  { id: 'resumes', label: 'Resume Editor', Icon: FileCode2 },
-  { id: 'mock-interview', label: 'Mock Interview', Icon: Mic },
-  { id: 'onboarding', label: 'Setup', Icon: Compass },
+interface NavItem {
+  id: ViewId;
+  label: string;
+  shortLabel?: string;
+  Icon: typeof Kanban;
+  group: 'tracker' | 'studio';
+}
+
+const NAV: NavItem[] = [
+  { id: 'today', label: 'Today', Icon: Inbox, group: 'tracker' },
+  { id: 'pipeline', label: 'Pipeline', Icon: Kanban, group: 'tracker' },
+  { id: 'table', label: 'Table', Icon: Table2, group: 'tracker' },
+  { id: 'insights', label: 'Insights', Icon: BarChart3, group: 'tracker' },
+  { id: 'resumes', label: 'Resume Studio', shortLabel: 'Resumes', Icon: FileCode2, group: 'studio' },
+  { id: 'mock-interview', label: 'Mock Interview', shortLabel: 'Interview', Icon: Mic, group: 'studio' },
+  { id: 'soft-skills', label: 'Soft Skills', shortLabel: 'Skills', Icon: GraduationCap, group: 'studio' },
 ];
+
+type PaletteItem = {
+  id: string;
+  group: 'Actions' | 'Navigation' | 'Drives';
+  label: string;
+  meta?: string;
+  dot?: string;
+  keys?: string[];
+  run: () => void;
+};
 
 function AppInner() {
   const route = useHashRoute();
@@ -50,14 +73,34 @@ function AppInner() {
   const [confirm, setConfirm] = useState<{ title: string; body: string; onConfirm: () => void } | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteQ, setPaletteQ] = useState('');
+  const [paletteIdx, setPaletteIdx] = useState(0);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [telemetrySavingChoice, setTelemetrySavingChoice] = useState<boolean | null>(null);
+  const [telemetryError, setTelemetryError] = useState('');
   const didAutoRouteRef = useRef(false);
+  const paletteListRef = useRef<HTMLDivElement | null>(null);
+  const paletteInputRef = useRef<HTMLInputElement | null>(null);
 
   const filtered = useMemo(() => applyFilters(placements, route.filters), [placements, route.filters]);
   const selectedPlacement = useMemo(() => {
     if (!route.driveId) return null;
     return placements.find((p) => p.id === route.driveId) || null;
   }, [placements, route.driveId]);
+
+  const urgentCount = useMemo(() => {
+    const now = Date.now();
+    const twoDays = 2 * 86_400_000;
+    return placements.filter((p) => {
+      if (p.status === 'Offer' || p.status === 'Rejected') return false;
+      if (!p.deadline?.trim()) return false;
+      const t = Date.parse(p.deadline.trim().replace(' ', 'T'));
+      if (Number.isNaN(t)) return false;
+      if (p.status === 'Discovered' && t < now) return true;
+      return t >= now && t <= now + twoDays;
+    }).length;
+  }, [placements]);
 
   const fetchData = useCallback(async (quiet = false) => {
     if (!quiet) setIsLoading(true);
@@ -89,17 +132,16 @@ function AppInner() {
       }
       if (healthRes && healthRes.ok) {
         const h = await healthRes.json();
-        setHealth({ ok: true, message: h.db_ok ? `db ok · ${h.placements_count ?? 0} records` : 'db issue' });
+        setHealth({ ok: true, message: h.db_ok ? `db ok · ${h.placements_count ?? 0}` : 'db issue' });
         if (typeof h.version === 'string' && h.version) {
           setVersionInfo((prev) => prev || { current_version: h.version, update_available: false, is_dev: h.version === 'dev' });
         }
       } else {
-        // fallback: if metrics loaded, we are connected
         setHealth(metricsRes.ok ? { ok: true, message: 'connected' } : { ok: false, message: 'offline' });
       }
     } catch (err) {
       console.error('Failed to fetch data:', err);
-      setHealth({ ok: false, message: 'server unreachable' });
+      setHealth({ ok: false, message: 'unreachable' });
       if (!quiet) push('Could not reach the local server.', 'error');
     } finally {
       if (!quiet) setIsLoading(false);
@@ -197,36 +239,59 @@ function AppInner() {
   }, [telemetryEnabled]);
 
   const handleTelemetryChoice = async (enabled: boolean) => {
+    if (telemetrySavingChoice !== null) return;
+    setTelemetrySavingChoice(enabled);
+    setTelemetryError('');
     try {
       const updated = await updateTelemetryPreferences({ enabled, notice_seen: true });
       setOnboardingStatus((prev) => (prev ? { ...prev, telemetry: updated } : prev));
-      push(enabled ? 'Anonymous telemetry enabled.' : 'Anonymous telemetry disabled.', 'info');
-    } catch {
-      push('Could not save telemetry preference.', 'error');
+    } catch (err) {
+      setTelemetryError(err instanceof Error ? err.message : 'Could not save preference.');
+    } finally {
+      setTelemetrySavingChoice(null);
     }
   };
 
-  // keyboard shortcuts
+  // Global keyboard shortcuts
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement)?.tagName?.toLowerCase();
       const typing = tag === 'input' || tag === 'textarea' || tag === 'select' || (e.target as HTMLElement)?.isContentEditable;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault(); setPaletteOpen((v) => !v); return;
+        e.preventDefault();
+        setPaletteOpen((v) => !v);
+        setPaletteQ('');
+        setPaletteIdx(0);
+        return;
       }
       if (typing) return;
-      if (e.key === '/' && !paletteOpen) { e.preventDefault(); const el = document.getElementById('global-search') as HTMLInputElement | null; el?.focus(); return; }
+      if (e.key === '/' && !paletteOpen) {
+        e.preventDefault();
+        const el = document.getElementById('global-search') as HTMLInputElement | null;
+        if (el) el.focus();
+        else {
+          setPaletteOpen(true);
+          setPaletteQ('');
+          setPaletteIdx(0);
+        }
+        return;
+      }
+      if (e.key === '?' && !paletteOpen) {
+        e.preventDefault();
+        setShortcutsOpen((v) => !v);
+        return;
+      }
       if (e.key === 'n') { e.preventDefault(); route.openAdd(); return; }
-      if (e.key === 'Escape') { setPaletteOpen(false); }
       if (e.key === 'g') {
-        // wait for next key
         const handler = (ev: KeyboardEvent) => {
           const k = ev.key.toLowerCase();
+          if (k === 't') route.navigate('today');
           if (k === 'p') route.navigate('pipeline');
           if (k === 'b') route.navigate('table');
           if (k === 'i') route.navigate('insights');
           if (k === 'r') route.navigate('resumes');
           if (k === 'm') route.navigate('mock-interview');
+          if (k === 's') route.navigate('soft-skills');
           window.removeEventListener('keydown', handler, true);
         };
         window.addEventListener('keydown', handler, true);
@@ -246,7 +311,11 @@ function AppInner() {
         body: JSON.stringify({ status: newStatus, note: 'Status updated from dashboard' }),
       });
       if (!res.ok) throw new Error(await res.text());
-      push(`Moved to ${newStatus}.`, 'success', prev ? { label: 'Undo', onClick: () => { void handleStatusChange(id, prev); } } : undefined);
+      push(
+        `Moved to ${STAGE_LABELS[newStatus] || newStatus}.`,
+        'success',
+        prev ? { label: 'Undo', onClick: () => { void handleStatusChange(id, prev); } } : undefined,
+      );
       fetchData(true);
     } catch (err) {
       console.error(err);
@@ -256,20 +325,13 @@ function AppInner() {
   };
 
   const handleNotesUpdate = async (id: number, notes: string) => {
-    try {
-      const res = await fetch(`/api/placements/${id}/notes`, {
-        method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ notes }),
-      });
-      if (!res.ok) throw new Error(await res.text());
-      setPlacements((prev) => prev.map((p) => (p.id === id ? { ...p, notes } : p)));
-      push('Notes saved.', 'success');
-      fetchData(true);
-    } catch (err) {
-      console.error(err);
-      push('Could not save notes.', 'error');
-      throw err;
-    }
+    const res = await fetch(`/api/placements/${id}/notes`, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ notes }),
+    });
+    if (!res.ok) throw new Error((await res.text()).trim() || 'Could not save notes.');
+    setPlacements((prev) => prev.map((p) => (p.id === id ? { ...p, notes } : p)));
+    void fetchData(true);
   };
 
   const handleDelete = async (id: number) => {
@@ -279,16 +341,20 @@ function AppInner() {
       title: `Delete ${target.company_name}?`,
       body: `This removes the drive record (#${String(target.report_number).padStart(3, '0')}) from the tracker. This cannot be undone.`,
       onConfirm: async () => {
+        const snapshot = placements;
+        const wasOpen = route.driveId === id;
         setConfirm(null);
+        setPlacements((prev) => prev.filter((p) => p.id !== id));
+        if (wasOpen) route.closeDrive();
         try {
           const res = await fetch(`/api/placements/${id}`, { method: 'DELETE' });
           if (!res.ok) throw new Error(await res.text());
-          setPlacements((prev) => prev.filter((p) => p.id !== id));
-          if (route.driveId === id) route.closeDrive();
           push('Drive deleted.', 'success');
-          fetchData(true);
+          void fetchData(true);
         } catch (err) {
           console.error(err);
+          setPlacements(snapshot);
+          if (wasOpen) route.openDrive(id);
           push('Could not delete drive.', 'error');
         }
       },
@@ -308,7 +374,6 @@ function AppInner() {
     const saved = (await res.json()) as CandidateProfile;
     setProfile(saved);
     setOnboardingStatus((prev) => (prev ? { ...prev, profile_exists: true, profile_complete: true } : prev));
-    push('Profile saved to profile.json.', 'success');
     void fetchData(true);
   };
 
@@ -323,7 +388,6 @@ function AppInner() {
     }
     const updated = (await res.json()) as Placement;
     setPlacements((prev) => prev.map((p) => (p.id === id ? updated : p)));
-    push('Drive updated.', 'success');
     void fetchData(true);
   };
 
@@ -349,16 +413,61 @@ function AppInner() {
   };
 
   const handleAddPlacement = async (placementData: Partial<Placement>) => {
+    const tempId = -Date.now();
+    const uiKey = `opt-${tempId}`;
+    const nextReportNum = placements.reduce((max, p) => Math.max(max, p.report_number || 0), 0) + 1;
+    const nowIso = new Date().toISOString();
+    const optimistic: Placement = {
+      id: tempId,
+      report_number: nextReportNum,
+      company_name: placementData.company_name || '',
+      role: placementData.role || '',
+      job_type: placementData.job_type || 'Full-time',
+      tier: placementData.tier || 'Dream',
+      location: placementData.location || 'Not specified',
+      ctc: placementData.ctc || '',
+      ctc_numeric: placementData.ctc_numeric || 0,
+      stipend: placementData.stipend || '',
+      eligibility_verdict: placementData.eligibility_verdict || 'ELIGIBLE',
+      eligibility_reasons: placementData.eligibility_reasons || [],
+      min_cgpa: placementData.min_cgpa || 0,
+      min_tenth_percentage: placementData.min_tenth_percentage,
+      min_twelfth_percentage: placementData.min_twelfth_percentage,
+      max_active_backlogs: placementData.max_active_backlogs,
+      allowed_degrees: placementData.allowed_degrees,
+      allowed_branches: placementData.allowed_branches || [],
+      graduation_year: placementData.graduation_year || new Date().getFullYear(),
+      match_score: placementData.match_score || 0,
+      matching_skills: placementData.matching_skills || [],
+      missing_skills: placementData.missing_skills || [],
+      prep_insights: [],
+      selection_rounds: [],
+      deadline: placementData.deadline || '',
+      oa_date: placementData.oa_date || '',
+      interview_date: placementData.interview_date || '',
+      apply_url: placementData.apply_url || '',
+      raw_message: placementData.raw_message || '',
+      status: placementData.status || 'Discovered',
+      notes: '',
+      source: placementData.source || 'web_manual',
+      report_path: '',
+      created_at: nowIso,
+      updated_at: nowIso,
+      _uiKey: uiKey,
+    };
+
+    setPlacements((prev) => [optimistic, ...prev]);
     try {
       const res = await fetch('/api/placements', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(placementData),
       });
       if (!res.ok) throw new Error((await res.text()).trim() || 'Failed to record placement drive.');
-      push('Drive recorded.', 'success');
-      fetchData();
+      const saved = (await res.json()) as Placement;
+      setPlacements((prev) => prev.map((p) => (p.id === tempId ? { ...saved, _uiKey: uiKey } : p)));
+      void fetchData(true);
     } catch (err) {
       console.error(err);
-      push(err instanceof Error ? err.message : 'Could not record drive.', 'error');
+      setPlacements((prev) => prev.filter((p) => p.id !== tempId));
       throw err;
     }
   };
@@ -368,27 +477,53 @@ function AppInner() {
     setAssistantOpen(true);
   };
 
-  const paletteItems = useMemo(() => {
+  const paletteItems = useMemo<PaletteItem[]>(() => {
     const q = paletteQ.toLowerCase().trim();
-    const actions = [
-      { id: 'a-pipeline', label: 'Go to Pipeline', run: () => route.navigate('pipeline') },
-      { id: 'a-table', label: 'Go to Table', run: () => route.navigate('table') },
-      { id: 'a-insights', label: 'Go to Insights', run: () => route.navigate('insights') },
-      { id: 'a-resumes', label: 'Go to Resume Editor', run: () => route.navigate('resumes') },
-      { id: 'a-mock', label: 'Go to Mock Interview', run: () => route.navigate('mock-interview') },
-      { id: 'a-add', label: 'Add a drive', run: () => route.openAdd() },
-      { id: 'a-onboarding', label: 'Run onboarding / Import resume', run: () => route.navigate('onboarding') },
-      { id: 'a-profile', label: 'Edit profile', run: () => (profile ? setProfileOpen(true) : route.navigate('onboarding')) },
-      { id: 'a-agy', label: 'Ask Pops', run: () => setAssistantOpen(true) },
+    const actions: PaletteItem[] = [
+      { id: 'a-add', group: 'Actions', label: 'Add drive', keys: ['N'], run: () => route.openAdd() },
+      { id: 'a-agy', group: 'Actions', label: 'Ask Pops', run: () => setAssistantOpen(true) },
+      { id: 'a-profile', group: 'Actions', label: 'Edit profile', run: () => (profile ? setProfileOpen(true) : route.navigate('onboarding')) },
+      { id: 'a-onboarding', group: 'Actions', label: 'Setup & import resume', run: () => route.navigate('onboarding') },
+      { id: 'a-shortcuts', group: 'Actions', label: 'Keyboard shortcuts', keys: ['?'], run: () => setShortcutsOpen(true) },
     ];
-    const drives = placements.map((p) => ({ id: `d-${p.id}`, label: `${p.company_name} — ${p.role}`, run: () => route.openDrive(p.id) }));
-    const all = [...actions, ...drives];
-    return q ? all.filter((i) => i.label.toLowerCase().includes(q)).slice(0, 12) : all.slice(0, 10);
-  }, [paletteQ, placements, route]);
+    const navItems: PaletteItem[] = [
+      { id: 'n-today', group: 'Navigation', label: 'Go to Today', keys: ['G', 'T'], run: () => route.navigate('today') },
+      { id: 'n-pipeline', group: 'Navigation', label: 'Go to Pipeline', keys: ['G', 'P'], run: () => route.navigate('pipeline') },
+      { id: 'n-table', group: 'Navigation', label: 'Go to Table', keys: ['G', 'B'], run: () => route.navigate('table') },
+      { id: 'n-insights', group: 'Navigation', label: 'Go to Insights', keys: ['G', 'I'], run: () => route.navigate('insights') },
+      { id: 'n-resumes', group: 'Navigation', label: 'Go to Resume Studio', keys: ['G', 'R'], run: () => route.navigate('resumes') },
+      { id: 'n-mock', group: 'Navigation', label: 'Go to Mock Interview', keys: ['G', 'M'], run: () => route.navigate('mock-interview') },
+      { id: 'n-soft-skills', group: 'Navigation', label: 'Go to Soft Skills', keys: ['G', 'S'], run: () => route.navigate('soft-skills') },
+    ];
+    const drives: PaletteItem[] = placements.map((p) => ({
+      id: `d-${p.id}`,
+      group: 'Drives',
+      label: `${p.company_name} — ${p.role}`,
+      meta: `#${String(p.report_number).padStart(3, '0')} · ${STAGE_LABELS[p.status] || p.status}`,
+      dot: VERDICT_META[p.eligibility_verdict]?.dot,
+      run: () => route.openDrive(p.id),
+    }));
+    const all = [...actions, ...navItems, ...drives];
+    if (!q) return [...actions.slice(0, 3), ...navItems.slice(0, 4), ...drives.slice(0, 6)];
+    return all.filter((i) => `${i.label} ${i.meta || ''}`.toLowerCase().includes(q)).slice(0, 14);
+  }, [paletteQ, placements, profile, route]);
+
+  useEffect(() => {
+    setPaletteIdx(0);
+  }, [paletteQ, paletteOpen]);
+
+  useEffect(() => {
+    if (!paletteOpen) return;
+    const activeEl = paletteListRef.current?.querySelector(`[data-idx="${paletteIdx}"]`) as HTMLElement | null;
+    activeEl?.scrollIntoView({ block: 'nearest' });
+  }, [paletteIdx, paletteOpen]);
 
   const activeLabel = NAV.find((n) => n.id === route.view)?.label || 'Pipeline';
-
   const needsSetup = Boolean(onboardingStatus && (!onboardingStatus.profile_exists || !onboardingStatus.profile_complete));
+  const activePipelineCount = useMemo(
+    () => placements.filter((p) => !['Offer', 'Rejected'].includes(p.status)).length,
+    [placements],
+  );
 
   if (route.view === 'onboarding' || needsSetup) {
     return (
@@ -405,212 +540,320 @@ function AppInner() {
     );
   }
 
+  const renderNavItem = (item: NavItem) => {
+    const active = route.view === item.id;
+    const count =
+      item.id === 'today'
+        ? urgentCount > 0 ? urgentCount : null
+        : item.id === 'pipeline'
+          ? activePipelineCount
+          : item.id === 'table'
+            ? placements.length
+            : null;
+    return (
+      <button
+        key={item.id}
+        type="button"
+        onClick={() => route.navigate(item.id)}
+        aria-current={active ? 'page' : undefined}
+        className={`w-full h-8 px-2.5 rounded-control flex items-center gap-2.5 text-[12.5px] transition-colors ${
+          active
+            ? 'bg-elevated text-ink font-medium border border-hair-strong'
+            : 'text-ink-2 hover:bg-card-hover hover:text-ink border border-transparent'
+        }`}
+      >
+        <item.Icon className={`w-3.5 h-3.5 shrink-0 ${active ? 'text-ink' : 'text-ink-3'}`} />
+        <span className="flex-1 text-left truncate">{item.label}</span>
+        {count !== null && (
+          <span
+            className={`font-mono text-[10.5px] ${
+              item.id === 'today' && urgentCount > 0 ? 'text-warn font-medium' : active ? 'text-ink-2' : 'text-ink-4'
+            }`}
+          >
+            {count}
+          </span>
+        )}
+      </button>
+    );
+  };
+
   return (
     <div className="h-[100dvh] w-screen bg-canvas text-ink flex overflow-hidden">
-      {/* Sidebar (desktop) */}
-      <aside className="hidden lg:flex w-[208px] shrink-0 flex-col border-r border-hair bg-panel">
-        <div className="h-[56px] flex items-center gap-2.5 px-4 border-b border-hair">
-          <div className="w-[22px] h-[22px] rounded-[5px] border border-hair-strong grid place-items-center text-ink-2">
+      {/* Desktop Sidebar */}
+      <aside className="hidden lg:flex w-[216px] shrink-0 flex-col border-r border-hair bg-panel">
+        <div className="h-[52px] flex items-center gap-2.5 px-4 border-b border-hair">
+          <div className="w-[22px] h-[22px] rounded-control border border-hair-strong bg-card grid place-items-center text-ink">
             <Target className="w-3 h-3" />
           </div>
-          <div className="min-w-0">
-            <div className="text-[13px] font-semibold tracking-[-0.02em] text-ink truncate">PlacementOps</div>
-          </div>
+          <span className="text-[13px] font-semibold tracking-[-0.02em] text-ink truncate">
+            PlacementOps
+          </span>
         </div>
 
-        <nav className="p-2 space-y-0.5" aria-label="Primary">
-          {NAV.map(({ id, label, Icon }) => {
-            const active = route.view === id;
-            const count = id === 'pipeline' ? placements.filter((p) => !['Offer','Rejected'].includes(p.status)).length : null;
-            return (
-              <button key={id} onClick={() => route.navigate(id)}
-                aria-current={active ? 'page' : undefined}
-                className={`w-full h-8 px-2.5 rounded-control flex items-center gap-2 text-[12px] transition-colors ${active ? 'bg-[#141416] text-white border border-hair-strong' : 'text-ink-2 hover:bg-card-hover hover:text-ink border border-transparent'}`}>
-                <Icon className="w-3.5 h-3.5 shrink-0" />
-                <span className="flex-1 text-left">{label}</span>
-                {count !== null && <span className="font-mono text-[10px] text-ink-4">{count}</span>}
-              </button>
-            );
-          })}
+        <nav className="flex-1 overflow-y-auto p-2.5 space-y-5" aria-label="Primary">
+          <div className="space-y-0.5">
+            <div className="px-2.5 pb-1 text-[10px] font-medium uppercase tracking-[0.07em] text-ink-4">
+              Workspace
+            </div>
+            {NAV.filter((n) => n.group === 'tracker').map(renderNavItem)}
+          </div>
+
+          <div className="space-y-0.5">
+            <div className="px-2.5 pb-1 text-[10px] font-medium uppercase tracking-[0.07em] text-ink-4">
+              Studio
+            </div>
+            {NAV.filter((n) => n.group === 'studio').map(renderNavItem)}
+          </div>
         </nav>
 
-        <div className="mt-auto p-3 border-t border-hair space-y-2">
+        <div className="mt-auto p-2.5 border-t border-hair space-y-2">
+          <button
+            type="button"
+            onClick={() => route.navigate('onboarding')}
+            className="w-full h-8 px-2.5 rounded-control flex items-center gap-2.5 text-[12px] text-ink-3 hover:bg-card-hover hover:text-ink transition-colors"
+          >
+            <Compass className="w-3.5 h-3.5 shrink-0" />
+            <span className="flex-1 text-left">Setup &amp; import</span>
+          </button>
+
           {profile ? (
             <button
               type="button"
               onClick={() => setProfileOpen(true)}
               title="Edit profile.json"
               aria-label="Edit profile"
-              className="group w-full rounded-card border border-hair bg-card px-2.5 py-2 text-left transition-colors hover:border-hair-strong hover:bg-card-hover focus:outline-none focus-visible:border-hair-strong"
+              className="group w-full rounded-card border border-hair bg-card px-2.5 py-2 text-left transition-colors hover:border-hair-strong hover:bg-card-hover"
             >
               <div className="flex items-center gap-1.5">
-                <div className="min-w-0 flex-1 text-[12px] text-ink truncate">{profile.name}</div>
+                <div className="min-w-0 flex-1 text-[12px] font-medium text-ink truncate">{profile.name}</div>
                 <Pencil className="h-3 w-3 shrink-0 text-ink-4 opacity-0 transition-opacity group-hover:opacity-100" />
               </div>
-              <div className="mt-0.5 font-mono text-[10px] text-ink-3 truncate">
-                {profile.education.branch_code || 'CSE'} · {profile.education.cgpa.toFixed(2)} CGPA · {profile.education.graduation_year}
+              <div className="mt-0.5 font-mono text-[10.5px] text-ink-3 truncate">
+                {profile.education.branch_code || 'CSE'} · {profile.education.cgpa.toFixed(2)} · {profile.education.graduation_year}
               </div>
             </button>
           ) : (
             <button
               type="button"
               onClick={() => route.navigate('onboarding')}
-              className="w-full rounded-card border border-[#4a3512] bg-[#1a1306] px-2.5 py-2 text-left transition-colors hover:border-warn"
+              className="w-full rounded-card border border-warn-line bg-warn-bg px-2.5 py-2 text-left transition-colors hover:border-warn"
             >
               <div className="text-[12px] font-medium text-ink">Complete setup</div>
-              <div className="mt-0.5 font-mono text-[10px] text-warn truncate">
+              <div className="mt-0.5 font-mono text-[10.5px] text-warn truncate">
                 Create profile.json →
               </div>
             </button>
           )}
-          <div className="flex items-center gap-1.5 text-[10px] text-ink-3" title={health.message}>
-            <span className={`w-1.5 h-1.5 rounded-full ${health.ok ? 'bg-ok' : 'bg-bad'}`} />
-            <span className="truncate">{health.message}</span>
-          </div>
-          {versionInfo && (
-            <div className="flex items-center justify-between gap-1.5 text-[10px] text-ink-3">
-              <div className="min-w-0 flex items-center gap-1.5 truncate">
-                <span className="font-mono text-ink-2 shrink-0">
-                  {versionInfo.current_version || 'dev'}
-                </span>
+
+          <div className="flex items-center justify-between gap-2 px-1 pt-0.5 text-[10.5px] text-ink-3">
+            <div className="min-w-0 flex items-center gap-1.5 truncate" title={health.message}>
+              <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${health.ok ? 'bg-ok' : 'bg-bad'}`} />
+              <span className="truncate font-mono">{health.message}</span>
+            </div>
+            {versionInfo && (
+              <div className="flex items-center gap-1 shrink-0">
                 {versionInfo.update_available && versionInfo.latest_version ? (
                   <a
                     href={versionInfo.release_url || 'https://github.com/RAN-GAN/placementOps/releases'}
                     target="_blank"
                     rel="noreferrer"
-                    title={`New release ${versionInfo.latest_version} available — run "placement update" or download`}
-                    className="truncate rounded border border-[#4a3512] bg-[#1a1306] px-1.5 py-px font-mono text-[9.5px] text-warn hover:border-warn"
+                    title={`New release ${versionInfo.latest_version} available`}
+                    className="rounded border border-warn-line bg-warn-bg px-1.5 py-px font-mono text-[10px] text-warn hover:border-warn"
                   >
-                    Update {versionInfo.latest_version}
+                    {versionInfo.latest_version}
                   </a>
-                ) : versionInfo.latest_version && !versionInfo.is_dev ? (
-                  <span className="text-ok truncate" title={`Running latest release ${versionInfo.latest_version}`}>
-                    · Latest
-                  </span>
-                ) : versionInfo.latest_version && versionInfo.is_dev ? (
-                  <span className="text-ink-4 truncate" title={`Latest release is ${versionInfo.latest_version}`}>
-                    · rel {versionInfo.latest_version}
-                  </span>
-                ) : versionInfo.error ? (
-                  <span className="text-ink-4 truncate" title={versionInfo.error}>
-                    · offline
-                  </span>
-                ) : null}
+                ) : (
+                  <span className="font-mono text-ink-4">{versionInfo.current_version || 'dev'}</span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => void checkVersion(true)}
+                  disabled={versionChecking}
+                  title="Check for updates"
+                  aria-label="Check for updates"
+                  className="grid h-5 w-5 place-items-center rounded text-ink-4 hover:text-ink disabled:opacity-50"
+                >
+                  <RefreshCw className={`h-2.5 w-2.5 ${versionChecking ? 'animate-spin' : ''}`} />
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => void checkVersion(true)}
-                disabled={versionChecking}
-                title="Check for updates"
-                aria-label="Check for updates"
-                className="grid h-5 w-5 shrink-0 place-items-center rounded text-ink-4 hover:text-ink disabled:opacity-50"
-              >
-                <RefreshCw className={`h-2.5 w-2.5 ${versionChecking ? 'animate-spin' : ''}`} />
-              </button>
-            </div>
-          )}
+            )}
+          </div>
         </div>
       </aside>
 
-      {/* Main */}
+      {/* Main workspace */}
       <div className="flex-1 min-w-0 flex flex-col">
-        {/* Header */}
-        <header className="h-[56px] flex-none flex items-center gap-2 px-3 sm:px-4 border-b border-hair bg-canvas">
-          <div className="lg:hidden flex items-center gap-2 shrink-0 mr-1">
-            <div className="w-[22px] h-[22px] rounded-[5px] border border-hair-strong grid place-items-center text-ink-2">
+        {/* Global Header */}
+        <header className="h-[52px] flex-none flex items-center gap-2.5 px-3 sm:px-5 border-b border-hair bg-canvas">
+          <div className="lg:hidden flex items-center gap-2 shrink-0">
+            <div className="w-[22px] h-[22px] rounded-control border border-hair-strong bg-card grid place-items-center text-ink">
               <Target className="w-3 h-3" />
             </div>
-            <span className="text-[13px] font-semibold tracking-[-0.02em] text-ink">{activeLabel}</span>
+            <span className="text-[14px] font-semibold tracking-[-0.02em] text-ink">{activeLabel}</span>
           </div>
 
-          <div className="hidden lg:block text-[15px] font-semibold tracking-[-0.015em] text-ink">{activeLabel}</div>
+          <h1 className="hidden lg:block text-[14px] font-semibold tracking-[-0.015em] text-ink">
+            {activeLabel}
+          </h1>
 
           {versionInfo?.update_available && versionInfo.latest_version && (
             <a
               href={versionInfo.release_url || 'https://github.com/RAN-GAN/placementOps/releases'}
               target="_blank"
               rel="noreferrer"
-              title={`Update available (${versionInfo.current_version} → ${versionInfo.latest_version}). Run "placement update" in terminal.`}
-              className="lg:hidden inline-flex items-center rounded-control border border-[#4a3512] bg-[#1a1306] px-2 py-1 font-mono text-[10.5px] text-warn shrink-0"
+              title={`Update available (${versionInfo.current_version} → ${versionInfo.latest_version})`}
+              className="lg:hidden inline-flex items-center rounded-control border border-warn-line bg-warn-bg px-2 py-0.5 font-mono text-[10.5px] text-warn shrink-0"
             >
               Update {versionInfo.latest_version}
             </a>
           )}
 
-          <div className="flex-1 min-w-0 max-w-[420px] ml-auto lg:ml-4">
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 text-ink-4 absolute left-2.5 top-1/2 -translate-y-1/2" />
-              <input id="global-search" value={route.filters.q}
-                onChange={(e) => route.setFilters({ q: e.target.value })}
-                placeholder="Search drives…  (/)" aria-label="Search drives"
-                className="w-full h-8 pl-8 pr-8 bg-card border border-hair rounded-control text-[12px] text-ink placeholder:text-ink-4 outline-none focus:border-hair-strong" />
-              {route.filters.q && (
-                <button onClick={() => route.setFilters({ q: '' })} aria-label="Clear search" className="absolute right-2 top-1/2 -translate-y-1/2 text-ink-4 hover:text-ink">
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </div>
+          <div className="ml-auto flex items-center gap-1.5 sm:gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setPaletteOpen(true);
+                setPaletteQ('');
+                setPaletteIdx(0);
+              }}
+              aria-label="Open command palette"
+              className="h-8 flex items-center gap-2 rounded-control border border-hair bg-panel px-2.5 text-[12px] text-ink-3 hover:border-hair-strong hover:text-ink-2 transition-colors sm:w-[220px]"
+            >
+              <Search className="w-3.5 h-3.5 shrink-0 text-ink-4" />
+              <span className="hidden sm:inline flex-1 text-left truncate">Jump to…</span>
+              <Kbd className="hidden sm:inline-flex">⌘K</Kbd>
+            </button>
+
+            <Button
+              variant="ghost"
+              size="md"
+              iconOnly
+              onClick={() => { fetchData(true); push('Refreshing…', 'info'); }}
+              title="Refresh data"
+              aria-label="Refresh data"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
+            </Button>
+
+            <Button
+              variant="ghost"
+              size="md"
+              iconOnly
+              onClick={() => setShortcutsOpen(true)}
+              title="Keyboard shortcuts (?)"
+              aria-label="Keyboard shortcuts"
+              className="hidden sm:inline-flex"
+            >
+              <Keyboard className="w-3.5 h-3.5" />
+            </Button>
+
+            <Button
+              variant="secondary"
+              size="md"
+              onClick={() => setAssistantOpen(true)}
+              title="Ask Pops"
+              aria-label="Ask Pops"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span className="hidden md:inline">Ask Pops</span>
+            </Button>
+
+            <Button
+              variant="primary"
+              size="md"
+              onClick={route.openAdd}
+              aria-label="Add drive"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span className="hidden md:inline">Add drive</span>
+            </Button>
           </div>
-
-          <button onClick={() => { fetchData(true); push('Refreshing…', 'info'); }} title="Refresh" aria-label="Refresh"
-            className="grid place-items-center h-8 w-8 rounded-control border border-hair text-ink-3 hover:text-ink hover:border-hair-strong hover:bg-card-hover shrink-0">
-            <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
-          </button>
-
-          <button onClick={() => setPaletteOpen(true)} title="Command palette (Ctrl+K)" aria-label="Command palette"
-            className="hidden sm:grid place-items-center h-8 w-8 rounded-control border border-hair text-ink-3 hover:text-ink hover:border-hair-strong hover:bg-card-hover shrink-0">
-            <Command className="w-3.5 h-3.5" />
-          </button>
-
-          <button onClick={() => setAssistantOpen(true)} title="Ask Pops" aria-label="Ask Pops"
-            className="flex h-8 items-center gap-1.5 rounded-control border border-hair px-2.5 text-[12px] text-ink-2 hover:border-hair-strong hover:bg-card-hover hover:text-white shrink-0">
-            <Sparkles className="w-3.5 h-3.5" />
-            <span className="hidden md:inline">Ask Pops</span>
-          </button>
-
-          <button onClick={route.openAdd} aria-label="Add drive"
-            className="flex h-8 items-center gap-1.5 rounded-control border border-white/20 bg-[#ededed] px-2.5 text-[12px] font-semibold text-black hover:bg-white shrink-0">
-            <Plus className="w-3.5 h-3.5" />
-            <span className="hidden md:inline">Add drive</span>
-          </button>
         </header>
+
+        {/* Server offline banner */}
+        {!health.ok && !isLoading && (
+          <div className="flex-none border-b border-bad-line bg-bad-bg px-4 py-2">
+            <Banner
+              tone="error"
+              className="border-0 bg-transparent p-0"
+              action={
+                <Button variant="secondary" size="xs" onClick={() => void fetchData()}>
+                  Retry
+                </Button>
+              }
+            >
+              Local server unreachable. Check that <code className="font-mono">placement web</code> is running.
+            </Banner>
+          </div>
+        )}
 
         {/* One-time telemetry transparency notice */}
         {onboardingStatus?.telemetry?.configured && onboardingStatus.telemetry.enabled && !onboardingStatus.telemetry.notice_seen && (
-          <div className="flex-none border-b border-hair bg-panel/90 px-4 py-2 text-[12px] flex flex-wrap items-center justify-between gap-2">
+          <div className="flex-none border-b border-hair bg-panel px-4 py-2 text-[12px] flex flex-wrap items-center justify-between gap-2">
             <span className="text-ink-2">
-              PlacementOps sends anonymous feature &amp; OS/version counts to improve the tool — never your profile, resumes, or company data. Change anytime in Profile.
+              PlacementOps sends anonymous feature &amp; OS/version counts to improve the tool — never your profile, resumes, or company data.
             </span>
             <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
+              <InlineActionError error={telemetryError} />
+              <Button
+                variant="ghost"
+                size="xs"
+                loading={telemetrySavingChoice === false}
+                disabled={telemetrySavingChoice !== null}
                 onClick={() => void handleTelemetryChoice(false)}
-                className="h-7 rounded-control border border-hair px-2.5 text-[11px] text-ink-3 hover:border-hair-strong hover:text-white"
               >
                 Disable
-              </button>
-              <button
-                type="button"
+              </Button>
+              <Button
+                variant="secondary"
+                size="xs"
+                loading={telemetrySavingChoice === true}
+                disabled={telemetrySavingChoice !== null}
                 onClick={() => void handleTelemetryChoice(true)}
-                className="h-7 rounded-control border border-hair-strong bg-[#1b1b1f] px-2.5 text-[11px] font-medium text-white hover:bg-[#25252b]"
               >
                 Got it
-              </button>
+              </Button>
             </div>
           </div>
         )}
 
-        {/* Content */}
+        {/* View Content */}
         <main className="flex-1 min-h-0 flex flex-col overflow-hidden">
+          {route.view === 'today' && (
+            <TodayView
+              placements={placements}
+              profile={profile}
+              isLoading={isLoading}
+              onOpen={(id) => route.openDrive(id)}
+              onAdd={route.openAdd}
+              onAskAgy={() => setAssistantOpen(true)}
+              onGoPipeline={() => route.navigate('pipeline')}
+              onGoTable={(f) => route.navigate('table', f)}
+              onEditProfile={() => (profile ? setProfileOpen(true) : route.navigate('onboarding'))}
+            />
+          )}
           {route.view === 'pipeline' && (
-            <KanbanBoard placements={filtered} allPlacements={placements}
-              filters={route.filters} onFiltersChange={route.setFilters}
-              onSelect={(p) => route.openDrive(p.id)} onStatusChange={handleStatusChange} />
+            <KanbanBoard
+              placements={filtered}
+              allPlacements={placements}
+              isLoading={isLoading}
+              filters={route.filters}
+              onFiltersChange={route.setFilters}
+              onSelect={(p) => route.openDrive(p.id)}
+              onStatusChange={handleStatusChange}
+            />
           )}
           {route.view === 'table' && (
-            <TableView placements={filtered} allCount={placements.length}
-              filters={route.filters} onFiltersChange={route.setFilters}
-              onSelect={(p) => route.openDrive(p.id)} onStatusChange={handleStatusChange} onDelete={handleDelete} />
+            <TableView
+              placements={filtered}
+              allCount={placements.length}
+              isLoading={isLoading}
+              filters={route.filters}
+              onFiltersChange={route.setFilters}
+              onSelect={(p) => route.openDrive(p.id)}
+              onStatusChange={handleStatusChange}
+              onDelete={handleDelete}
+            />
           )}
           {route.view === 'insights' && (
             <AnalyticsView
@@ -634,86 +877,252 @@ function AppInner() {
               requestedDriveId={route.driveId}
             />
           )}
+          {route.view === 'soft-skills' && (
+            <SoftSkillsView
+              placements={placements}
+              requestedModuleId={route.moduleId}
+              requestedDriveId={route.driveId}
+              onSelectModule={(m) => route.openSoftSkills(m)}
+            />
+          )}
         </main>
 
-        {/* Mobile bottom nav */}
-        <nav className="lg:hidden flex-none border-t border-hair bg-panel grid grid-cols-6" aria-label="Primary">
-          {NAV.map(({ id, label, Icon }) => {
+        {/* Mobile Bottom Navigation */}
+        <nav
+          className="lg:hidden flex-none border-t border-hair bg-panel grid grid-cols-5 pb-[env(safe-area-inset-bottom)]"
+          aria-label="Primary"
+        >
+          {NAV.filter((n) => n.group === 'tracker').map(({ id, label, Icon }) => {
             const active = route.view === id;
             return (
-              <button key={id} onClick={() => route.navigate(id)} aria-current={active ? 'page' : undefined}
-                className={`flex flex-col items-center justify-center gap-1 py-2.5 min-h-[52px] text-[10px] ${active ? 'text-white' : 'text-ink-4'}`}>
+              <button
+                key={id}
+                type="button"
+                onClick={() => {
+                  setMobileMoreOpen(false);
+                  route.navigate(id);
+                }}
+                aria-current={active ? 'page' : undefined}
+                className={`flex flex-col items-center justify-center gap-1 py-2 min-h-[52px] text-[10.5px] transition-colors ${
+                  active ? 'text-ink font-medium' : 'text-ink-3'
+                }`}
+              >
                 <Icon className="w-4 h-4" />
                 <span>{label}</span>
               </button>
             );
           })}
+          <button
+            type="button"
+            onClick={() => setMobileMoreOpen((v) => !v)}
+            aria-expanded={mobileMoreOpen}
+            className={`flex flex-col items-center justify-center gap-1 py-2 min-h-[52px] text-[10.5px] transition-colors ${
+              mobileMoreOpen || route.view === 'resumes' || route.view === 'mock-interview' || route.view === 'soft-skills'
+                ? 'text-ink font-medium'
+                : 'text-ink-3'
+            }`}
+          >
+            <MoreHorizontal className="w-4 h-4" />
+            <span>More</span>
+          </button>
         </nav>
       </div>
 
-      {/* Command palette */}
-      {paletteOpen && (
-        <div className="fixed inset-0 z-palette bg-black/70 anim-fade flex items-start justify-center p-4 pt-[12vh]" onClick={(e) => { if (e.target === e.currentTarget) setPaletteOpen(false); }}>
-          <div role="dialog" aria-modal="true" aria-label="Command palette" className="w-full max-w-[560px] rounded-sheet border border-hair-strong bg-panel overflow-hidden shadow-2xl">
-            <div className="flex items-center gap-2 px-3 border-b border-hair">
-              <Search className="w-4 h-4 text-ink-4 shrink-0" />
-              <input autoFocus value={paletteQ} onChange={(e) => setPaletteQ(e.target.value)}
-                placeholder="Jump to a drive or action…"
-                className="w-full h-11 bg-transparent text-[13px] text-ink placeholder:text-ink-4 outline-none"
-                onKeyDown={(e) => { if (e.key === 'Escape') setPaletteOpen(false); if (e.key === 'Enter' && paletteItems[0]) { paletteItems[0].run(); setPaletteOpen(false); setPaletteQ(''); } }} />
-              <span className="text-[10px] font-mono text-ink-4 border border-hair rounded px-1.5 py-0.5">ESC</span>
-            </div>
-            <div className="max-h-[320px] overflow-y-auto p-1">
-              {paletteItems.map((item) => (
-                <button key={item.id} onClick={() => { item.run(); setPaletteOpen(false); setPaletteQ(''); }}
-                  className="w-full text-left px-3 py-2 rounded-control text-[12px] text-ink-2 hover:bg-card-hover hover:text-white">
-                  {item.label}
-                </button>
-              ))}
-              {paletteItems.length === 0 && <div className="px-3 py-6 text-center text-[12px] text-ink-4">No matches.</div>}
-            </div>
-          </div>
+      {/* Mobile More Sheet */}
+      <BottomSheet
+        open={mobileMoreOpen}
+        onClose={() => setMobileMoreOpen(false)}
+        ariaLabel="More navigation options"
+        zClass="z-sheet"
+        wrapperClassName="lg:hidden"
+        panelClassName="rounded-t-sheet border-t border-hair-strong bg-panel p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] space-y-2"
+      >
+        <div className="flex items-center justify-between pb-2 border-b border-hair">
+          <span className="text-[13px] font-semibold text-ink">More</span>
+          <Button variant="ghost" size="sm" iconOnly aria-label="Close menu" onClick={() => setMobileMoreOpen(false)}>
+            <X className="w-4 h-4" />
+          </Button>
         </div>
-      )}
+        <div className="space-y-1">
+          {NAV.filter((n) => n.group === 'studio').map(({ id, label, Icon }) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => {
+                setMobileMoreOpen(false);
+                route.navigate(id);
+              }}
+              className="w-full h-11 px-3 rounded-control flex items-center gap-3 text-[13px] text-ink hover:bg-card-hover transition-colors duration-[120ms]"
+            >
+              <Icon className="w-4 h-4 text-ink-3" />
+              <span className="flex-1 text-left">{label}</span>
+              <ArrowRight className="w-3.5 h-3.5 text-ink-4" />
+            </button>
+          ))}
+          <button
+            type="button"
+            onClick={() => {
+              setMobileMoreOpen(false);
+              if (profile) setProfileOpen(true);
+              else route.navigate('onboarding');
+            }}
+            className="w-full h-11 px-3 rounded-control flex items-center gap-3 text-[13px] text-ink hover:bg-card-hover transition-colors duration-[120ms]"
+          >
+            <Pencil className="w-4 h-4 text-ink-3" />
+            <span className="flex-1 text-left">Edit profile</span>
+            <ArrowRight className="w-3.5 h-3.5 text-ink-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMobileMoreOpen(false);
+              route.navigate('onboarding');
+            }}
+            className="w-full h-11 px-3 rounded-control flex items-center gap-3 text-[13px] text-ink hover:bg-card-hover transition-colors duration-[120ms]"
+          >
+            <Compass className="w-4 h-4 text-ink-3" />
+            <span className="flex-1 text-left">Setup &amp; import resume</span>
+            <ArrowRight className="w-3.5 h-3.5 text-ink-4" />
+          </button>
+        </div>
+      </BottomSheet>
 
-      <ConfirmDialog open={!!confirm} title={confirm?.title || ''} body={confirm?.body || ''} danger confirmLabel="Delete"
-        onClose={() => setConfirm(null)} onConfirm={() => confirm?.onConfirm()} />
+      {/* Command Palette */}
+      <Modal
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        ariaLabel="Command palette"
+        zClass="z-palette"
+        align="top"
+        initialFocusRef={paletteInputRef}
+        panelClassName="w-full max-w-[560px] rounded-sheet border border-hair-strong bg-panel overflow-hidden shadow-2xl"
+      >
+        <div className="flex items-center gap-2.5 px-3.5 border-b border-hair">
+          <Search className="w-4 h-4 text-ink-3 shrink-0" />
+          <input
+            ref={paletteInputRef}
+            value={paletteQ}
+            onChange={(e) => setPaletteQ(e.target.value)}
+            placeholder="Jump to a drive, view, or action…"
+            className="w-full h-12 bg-transparent text-[13px] text-ink placeholder:text-ink-4 outline-none"
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowDown') {
+                e.preventDefault();
+                setPaletteIdx((i) => (paletteItems.length ? (i + 1) % paletteItems.length : 0));
+              } else if (e.key === 'ArrowUp') {
+                e.preventDefault();
+                setPaletteIdx((i) => (paletteItems.length ? (i - 1 + paletteItems.length) % paletteItems.length : 0));
+              } else if (e.key === 'Enter' && paletteItems[paletteIdx]) {
+                e.preventDefault();
+                paletteItems[paletteIdx].run();
+                setPaletteOpen(false);
+                setPaletteQ('');
+              }
+            }}
+          />
+          <Kbd>ESC</Kbd>
+        </div>
 
-      {selectedPlacement && route.view !== 'mock-interview' && (
-        <PlacementDetail
-          placement={selectedPlacement}
-          onClose={route.closeDrive}
-          onStatusChange={handleStatusChange}
-          onNotesUpdate={handleNotesUpdate}
-          onUpdateDetails={handleUpdatePlacement}
-          onAskAgy={handleAskAgyForDrive}
-          onMockInterview={(p) => route.openMockInterview(p.id)}
-          onOpenResume={(resumeId) => route.openResume(resumeId)}
-          onDelete={handleDelete}
-        />
-      )}
+        <div ref={paletteListRef} className="max-h-[360px] overflow-y-auto p-1.5">
+          {paletteItems.length === 0 ? (
+            <div className="px-3 py-8 text-center text-[12px] text-ink-3">No matching drives or actions.</div>
+          ) : (
+            paletteItems.map((item, idx) => {
+              const prevGroup = idx > 0 ? paletteItems[idx - 1].group : null;
+              const showGroup = item.group !== prevGroup;
+              const active = idx === paletteIdx;
+              return (
+                <div key={item.id}>
+                  {showGroup && (
+                    <div className="px-2.5 pt-2 pb-1 text-[10px] font-medium uppercase tracking-[0.07em] text-ink-4">
+                      {item.group}
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    data-idx={idx}
+                    onMouseEnter={() => setPaletteIdx(idx)}
+                    onClick={() => {
+                      item.run();
+                      setPaletteOpen(false);
+                      setPaletteQ('');
+                    }}
+                    className={`w-full flex items-center gap-2.5 text-left px-2.5 py-2 rounded-control text-[12.5px] transition-colors duration-[120ms] ${
+                      active ? 'bg-elevated text-ink' : 'text-ink-2 hover:bg-card-hover'
+                    }`}
+                  >
+                    {item.dot && <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${item.dot}`} />}
+                    <span className="flex-1 truncate">{item.label}</span>
+                    {item.meta && (
+                      <span className="font-mono text-[11px] text-ink-3 shrink-0">{item.meta}</span>
+                    )}
+                    {item.keys && (
+                      <span className="flex items-center gap-1 shrink-0">
+                        {item.keys.map((k, kIdx) => (
+                          <Kbd key={`${item.id}-${kIdx}`}>{k}</Kbd>
+                        ))}
+                      </span>
+                    )}
+                  </button>
+                </div>
+              );
+            })
+          )}
+        </div>
+      </Modal>
 
-      <AgentDrawer open={assistantOpen} request={agentRequest}
+      <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+
+      <ConfirmDialog
+        open={!!confirm}
+        title={confirm?.title || ''}
+        body={confirm?.body || ''}
+        danger
+        confirmLabel="Delete"
+        onClose={() => setConfirm(null)}
+        onConfirm={() => confirm?.onConfirm()}
+      />
+
+      <PlacementDetail
+        placement={route.view !== 'mock-interview' ? selectedPlacement : null}
+        open={Boolean(selectedPlacement && route.view !== 'mock-interview')}
+        onClose={route.closeDrive}
+        onStatusChange={handleStatusChange}
+        onNotesUpdate={handleNotesUpdate}
+        onUpdateDetails={handleUpdatePlacement}
+        onAskAgy={handleAskAgyForDrive}
+        onMockInterview={(p) => route.openMockInterview(p.id)}
+        onOpenResume={(resumeId) => route.openResume(resumeId)}
+        onDelete={handleDelete}
+      />
+
+      <AgentDrawer
+        open={assistantOpen}
+        request={agentRequest}
         onClose={() => setAssistantOpen(false)}
-        onPipelineRefresh={() => { fetchData(true); push('Tracker updated by Pops.', 'success'); }} />
+        onPipelineRefresh={() => { fetchData(true); push('Tracker updated by Pops.', 'success'); }}
+      />
 
-      {profileOpen && profile && (
-        <ProfileEditor
-          profile={profile}
-          telemetry={onboardingStatus?.telemetry}
-          onTelemetryChange={(next) => {
-            setOnboardingStatus((prev) => (prev ? { ...prev, telemetry: next } : prev));
-            push(next.config_enabled ? 'Anonymous telemetry enabled.' : 'Anonymous telemetry disabled.', 'info');
-          }}
-          onClose={() => setProfileOpen(false)}
-          onSave={handleSaveProfile}
-          onOpenOnboarding={() => route.navigate('onboarding')}
-        />
-      )}
+      <ProfileEditor
+        open={profileOpen && Boolean(profile)}
+        profile={profile}
+        telemetry={onboardingStatus?.telemetry}
+        onTelemetryChange={(next) => {
+          setOnboardingStatus((prev) => (prev ? { ...prev, telemetry: next } : prev));
+          push(next.config_enabled ? 'Anonymous telemetry enabled.' : 'Anonymous telemetry disabled.', 'info');
+        }}
+        onClose={() => setProfileOpen(false)}
+        onSave={handleSaveProfile}
+        onOpenOnboarding={() => route.navigate('onboarding')}
+      />
 
-      {route.modal === 'add' && (
-        <AddPlacementModal onClose={route.closeAdd} onAdd={handleAddPlacement} onRunAgent={handleRunAgent} profile={profile} />
-      )}
+      <AddPlacementModal
+        open={route.modal === 'add'}
+        onClose={route.closeAdd}
+        onAdd={handleAddPlacement}
+        onRunAgent={handleRunAgent}
+        profile={profile}
+      />
     </div>
   );
 }

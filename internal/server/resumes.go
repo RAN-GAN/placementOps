@@ -1,11 +1,13 @@
 package server
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
@@ -1187,9 +1189,13 @@ func (s *Server) handleTailorPlacementResume(w http.ResponseWriter, r *http.Requ
 func (s *Server) extractAttachmentText(att models.UploadedFile) string {
 	rootDir := s.resumeRootDir()
 	absPath := filepath.Join(rootDir, filepath.FromSlash(att.Path))
+	return extractTextFromPath(absPath)
+}
+
+func extractTextFromPath(absPath string) string {
 	ext := strings.ToLower(filepath.Ext(absPath))
 	switch ext {
-	case ".txt", ".md", ".tex", ".typ":
+	case ".txt", ".md", ".tex", ".typ", ".csv", ".json", ".log", ".yaml", ".yml":
 		if data, err := os.ReadFile(absPath); err == nil {
 			return strings.TrimSpace(string(data))
 		}
@@ -1204,6 +1210,50 @@ func (s *Server) extractAttachmentText(att models.UploadedFile) string {
 				}
 			}
 		}
+	case ".docx":
+		if text := extractDocxText(absPath); text != "" {
+			return text
+		}
+	}
+	return ""
+}
+
+func extractDocxText(absPath string) string {
+	zr, err := zip.OpenReader(absPath)
+	if err != nil {
+		return ""
+	}
+	defer zr.Close()
+
+	for _, f := range zr.File {
+		if f.Name != "word/document.xml" {
+			continue
+		}
+		rc, err := f.Open()
+		if err != nil {
+			return ""
+		}
+		defer rc.Close()
+
+		var b strings.Builder
+		dec := xml.NewDecoder(rc)
+		for {
+			tok, tokErr := dec.Token()
+			if tokErr != nil {
+				break
+			}
+			switch el := tok.(type) {
+			case xml.StartElement:
+				if el.Name.Local == "p" && b.Len() > 0 {
+					b.WriteByte('\n')
+				} else if el.Name.Local == "tab" {
+					b.WriteByte('\t')
+				}
+			case xml.CharData:
+				b.Write(el)
+			}
+		}
+		return strings.TrimSpace(b.String())
 	}
 	return ""
 }

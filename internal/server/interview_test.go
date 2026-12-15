@@ -89,6 +89,7 @@ func TestInterviewHTTPWebSocketPersistenceAndHistory(t *testing.T) {
 	}
 
 	srv, dir := newTestServer(t)
+	srv.wsDisconnectGrace = 80 * time.Millisecond
 	srv.interviewMgr = interview.NewManager(interview.ManagerConfig{
 		VoiceTriggerDelay: 80 * time.Millisecond,
 		AgentEndGrace:     100 * time.Millisecond,
@@ -300,5 +301,86 @@ done
 	var items []models.MockInterview
 	if err := json.NewDecoder(histResp.Body).Decode(&items); err != nil || len(items) != 1 {
 		t.Fatalf("expected 1 history item, got %d (err=%v)", len(items), err)
+	}
+}
+
+func TestTextInterviewModeWorkspaceAndSubscoreFeedback(t *testing.T) {
+	srv, dir := newTestServer(t)
+	fakeAgy := filepath.Join(dir, "fake-agy")
+	script := `#!/bin/sh
+if echo "$*" | grep -q -- "--help"; then
+  printf "Usage: agy --output-format stream-json\n"
+  exit 0
+fi
+if echo "$*" | grep -q "Generate"; then
+  exit 0
+fi
+if echo "$*" | grep -q "evaluating a completed mock placement interview"; then
+  cat <<'EOF'
+{"event":"init","conversation_id":"conv-eval-1"}
+{"event":"result","result":{"conversation_id":"conv-eval-1","status":"SUCCESS","response":"` + "\x60\x60\x60" + `json\n{\"overall_score\":86,\"verdict\":\"Hire\",\"subscores\":[{\"criterion\":\"Problem Decomposition\",\"score\":88,\"note\":\"Clarified constraints upfront.\"}]}\n` + "\x60\x60\x60" + `\n### Overall Assessment\nStrong coding clarity."}}
+EOF
+  exit 0
+fi
+cat <<'EOF'
+{"event":"init","conversation_id":"conv-text-1"}
+{"event":"result","result":{"conversation_id":"conv-text-1","status":"SUCCESS","response":"Given an array of integers nums and an integer target, return indices of the two numbers that add up to target.\n[END_INTERVIEW]"}}
+EOF
+`
+	if err := os.WriteFile(fakeAgy, []byte(script), 0o755); err != nil {
+		t.Fatalf("write fake agy: %v", err)
+	}
+	t.Setenv("AGY_BIN", fakeAgy)
+	t.Setenv("PLACEMENT_AGENT_MODE", "cold")
+
+	httpSrv := httptest.NewServer(srv.Handler())
+	defer httpSrv.Close()
+
+	createResp, err := http.Post(httpSrv.URL+"/api/interview/sessions", "application/json", bytes.NewBufferString(`{
+		"interview_focus":"DSA / Problem Solving",
+		"mode":"text",
+		"custom_company":"Google",
+		"custom_role":"SWE Intern"
+	}`))
+	if err != nil {
+		t.Fatalf("POST create text session: %v", err)
+	}
+	defer createResp.Body.Close()
+	if createResp.StatusCode != http.StatusCreated {
+		t.Fatalf("expected 201, got %d", createResp.StatusCode)
+	}
+	var created struct {
+		SessionID string `json:"session_id"`
+		Mode      string `json:"mode"`
+	}
+	if err := json.NewDecoder(createResp.Body).Decode(&created); err != nil {
+		t.Fatalf("decode created: %v", err)
+	}
+	if created.Mode != "text" || created.SessionID == "" {
+		t.Fatalf("unexpected created payload: %+v", created)
+	}
+
+	turnResp, err := http.Post(httpSrv.URL+"/api/interview/sessions/"+created.SessionID+"/turn", "application/json", bytes.NewBufferString(`{
+		"start":true,
+		"workspace_text":"def solve(nums, target): return []",
+		"language":"python"
+	}`))
+	if err != nil {
+		t.Fatalf("POST turn: %v", err)
+	}
+	turnResp.Body.Close()
+
+	deadline := time.Now().Add(4 * time.Second)
+	var rec *models.MockInterview
+	for time.Now().Before(deadline) {
+		got, gErr := srv.repo.GetMockInterview(created.SessionID)
+		if gErr == nil && got.FeedbackStatus == "ready" {
+			rec = got
+			break
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	if rec == nil || rec.OverallScore != 86 || len(rec.Subscores) != 1 || rec.WorkspaceText == "" {
+		t.Fatalf("expected subscores + workspace persisted, got %+v", rec)
 	}
 }

@@ -2,7 +2,9 @@ package server
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +14,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -19,6 +22,7 @@ import (
 	"placement-tracker/internal/agent"
 	"placement-tracker/internal/interview"
 	"placement-tracker/internal/models"
+	"placement-tracker/internal/practice"
 	"placement-tracker/internal/telemetry"
 )
 
@@ -32,17 +36,37 @@ const (
 const interviewFeedbackPreamble = `You are a strict, fair technical hiring panelist evaluating a completed mock placement interview transcript.
 
 STRICT RULES:
-1. Evaluate ONLY based on the actual transcript and role context provided below. Do NOT invent answers the candidate never gave.
+1. Evaluate ONLY based on the actual transcript, workspace code/notes, and role context provided below. Do NOT invent answers the candidate never gave.
 2. NEVER invoke any file, command, or web tools. Respond directly in a single turn.
-3. If the candidate repeatedly answered "no", skipped questions, or refused to engage, score strictly (0-30), set verdict to "Incomplete" or "No Hire", and call out the disengagement clearly.
-4. Output a brief JSON block at the top:
-` + "```json\n" + `{"overall_score": 0, "verdict": "Strong Hire|Hire|Borderline|No Hire|Incomplete"}` + "\n```" + `
-followed by concise, actionable markdown sections:
+3. Calibrate scores honestly (0-35: disengaged/empty/skipped; 36-55: surface-level or major gaps; 56-75: solid baseline with minor gaps; 76-90: strong, concrete, sound trade-offs; 91-100: exceptional).
+4. If the candidate repeatedly answered "no", skipped questions, or refused to engage, score strictly (0-30), set verdict to "Incomplete" or "No Hire", and call out the disengagement clearly.
+5. Output ONE fenced JSON block at the top matching this exact schema:
+` + "```json\n" + `{"overall_score": 0, "verdict": "Strong Hire|Hire|Borderline|No Hire|Incomplete", "subscores": [{"criterion": "...", "score": 0, "note": "..."}]}` + "\n```" + `
+   Score EVERY requested rubric criterion in subscores (0-100) and cite a concrete phrase or technical detail from the transcript in each note.
+6. Follow with concise, actionable markdown sections:
 - ### Overall Assessment
 - ### Strengths
 - ### Gaps & Missed Opportunities
 - ### Question-by-Question Notes
 - ### Next Steps to Improve`
+
+type textInterviewSession struct {
+	mu             sync.Mutex
+	id             string
+	systemPreamble string
+	conversationID string
+	startedAt      time.Time
+	turns          []models.InterviewTurn
+	ended          bool
+}
+
+func newTextInterviewID() string {
+	buf := make([]byte, 8)
+	if _, err := rand.Read(buf); err != nil {
+		return fmt.Sprintf("iv-%d", time.Now().UnixNano())
+	}
+	return "iv-" + hex.EncodeToString(buf)
+}
 
 type defaultResumeInfo struct {
 	Exists      bool   `json:"exists"`
@@ -58,6 +82,7 @@ type interviewSetupRequest struct {
 	IncludeResume   *bool                 `json:"include_resume"`
 	IncludeReport   bool                  `json:"include_report"`
 	InterviewFocus  string                `json:"interview_focus"`
+	Mode            string                `json:"mode"` // voice | text
 	CustomCompany   string                `json:"custom_company"`
 	CustomRole      string                `json:"custom_role"`
 	PastedContext   string                `json:"pasted_context"`
@@ -135,6 +160,72 @@ func (s *Server) handleInterviewSessions(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	mode := strings.ToLower(strings.TrimSpace(req.Mode))
+	if mode != "text" {
+		mode = "voice"
+	}
+
+	setup, staged, err := s.buildInterviewSetupContext(req)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	setup.Mode = mode
+
+	var placementIDPtr *int64
+	if req.PlacementID > 0 {
+		pid := req.PlacementID
+		placementIDPtr = &pid
+	}
+
+	if mode == "text" {
+		if s.agentPool == nil {
+			http.Error(w, "interview runner unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		id := newTextInterviewID()
+		now := time.Now().UTC()
+		ts := &textInterviewSession{
+			id:             id,
+			systemPreamble: interview.BuildInterviewPrompt(setup),
+			startedAt:      now,
+			turns:          []models.InterviewTurn{},
+		}
+		s.mu.Lock()
+		if s.textInterviews == nil {
+			s.textInterviews = map[string]*textInterviewSession{}
+		}
+		s.textInterviews[id] = ts
+		s.mu.Unlock()
+
+		_ = s.repo.CreateMockInterview(&models.MockInterview{
+			ID:             id,
+			PlacementID:    placementIDPtr,
+			CompanyName:    setup.Company,
+			Role:           setup.Role,
+			InterviewFocus: setup.InterviewFocus,
+			Mode:           "text",
+			Status:         "active",
+			StartedAt:      now,
+			FeedbackStatus: "pending",
+		})
+		if s.telemetry != nil {
+			hasAtt := len(req.Attachments) > 0 || len(req.AuthorizedPaths) > 0
+			s.telemetry.Track(telemetry.Event{
+				Event:          telemetry.EventAgentRun,
+				Feature:        "mock_interview_text",
+				Status:         "started",
+				HasAttachments: &hasAtt,
+			})
+		}
+		writeJSON(w, http.StatusCreated, map[string]any{
+			"session_id": id,
+			"state":      "active",
+			"mode":       "text",
+		})
+		return
+	}
+
 	av := s.interviewMgr.CheckAvailability(r.Context(), false)
 	if !av.PTYSupported {
 		http.Error(w, av.Error, http.StatusNotImplemented)
@@ -143,18 +234,6 @@ func (s *Server) handleInterviewSessions(w http.ResponseWriter, r *http.Request)
 	if !av.Available {
 		http.Error(w, av.Error, http.StatusServiceUnavailable)
 		return
-	}
-
-	setup, staged, err := s.buildInterviewSetupContext(req)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-
-	var placementIDPtr *int64
-	if req.PlacementID > 0 {
-		pid := req.PlacementID
-		placementIDPtr = &pid
 	}
 
 	onEnd := func(sess *interview.Session) {
@@ -180,6 +259,7 @@ func (s *Server) handleInterviewSessions(w http.ResponseWriter, r *http.Request)
 		CompanyName:    setup.Company,
 		Role:           setup.Role,
 		InterviewFocus: setup.InterviewFocus,
+		Mode:           "voice",
 		Status:         string(session.State()),
 		StartedAt:      session.StartedAt(),
 		FeedbackStatus: "pending",
@@ -198,6 +278,7 @@ func (s *Server) handleInterviewSessions(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"session_id": session.ID(),
 		"state":      session.State(),
+		"mode":       "voice",
 	})
 }
 
@@ -263,13 +344,21 @@ func (s *Server) generateInterviewFeedback(interviewID string) {
 	_ = s.repo.UpdateMockInterviewFeedback(interviewID, "generating", rec.OverallScore, rec.Verdict, rec.FeedbackMarkdown)
 
 	var prompt strings.Builder
-	fmt.Fprintf(&prompt, "Company: %s\nRole: %s\nFocus: %s\nDuration: %d seconds\nEnd Reason: %s\n\n",
+	criteria := interview.FocusRubricCriteria(rec.InterviewFocus)
+	fmt.Fprintf(&prompt, "Company: %s\nRole: %s\nFocus: %s\nMode: %s\nDuration: %d seconds\nEnd Reason: %s\nRubric Criteria (score each 0-100): %s\n\n",
 		nonEmptyOr(rec.CompanyName, "General"),
 		nonEmptyOr(rec.Role, "Software Role"),
 		nonEmptyOr(rec.InterviewFocus, "Technical & Behavioral"),
+		nonEmptyOr(rec.Mode, "voice"),
 		rec.DurationSeconds,
 		nonEmptyOr(rec.EndReason, "completed"),
+		strings.Join(criteria, ", "),
 	)
+	if strings.TrimSpace(rec.WorkspaceText) != "" {
+		prompt.WriteString("Candidate Code / Architecture Scratchpad:\n```\n")
+		prompt.WriteString(truncateText(rec.WorkspaceText, 8000))
+		prompt.WriteString("\n```\n\n")
+	}
 	if len(convLines) > 0 {
 		prompt.WriteString("Transcript:\n")
 		prompt.WriteString(strings.Join(convLines, "\n"))
@@ -292,18 +381,22 @@ func (s *Server) generateInterviewFeedback(interviewID string) {
 		if runErr != nil {
 			errMsg = runErr.Error()
 		}
-		_ = s.repo.UpdateMockInterviewFeedback(
+		_ = s.repo.UpdateMockInterviewFeedbackWithSubscores(
 			interviewID,
 			"failed",
 			0,
+			nil,
 			"Pending",
 			fmt.Sprintf("### Feedback Unavailable\n%s\n\nYou can retry generating feedback anytime from this session view.", errMsg),
 		)
 		return
 	}
 
-	score, verdict, md := parseFeedbackResponse(res.Response)
-	_ = s.repo.UpdateMockInterviewFeedback(interviewID, "ready", score, verdict, md)
+	score, subscores, verdict, _, md := practice.ParseEvaluationResponse(res.Response)
+	if strings.TrimSpace(verdict) == "" {
+		verdict = "Completed"
+	}
+	_ = s.repo.UpdateMockInterviewFeedbackWithSubscores(interviewID, "ready", score, subscores, verdict, md)
 }
 
 func parseFeedbackResponse(raw string) (int, string, string) {
@@ -346,6 +439,15 @@ func nonEmptyOr(v, fallback string) string {
 	return strings.TrimSpace(v)
 }
 
+func (s *Server) getTextInterview(id string) *textInterviewSession {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.textInterviews == nil {
+		return nil
+	}
+	return s.textInterviews[id]
+}
+
 func (s *Server) handleInterviewSessionRoutes(w http.ResponseWriter, r *http.Request) {
 	rel := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/interview/sessions/"), "/")
 	parts := strings.Split(rel, "/")
@@ -355,6 +457,11 @@ func (s *Server) handleInterviewSessionRoutes(w http.ResponseWriter, r *http.Req
 	}
 	sessionID := parts[0]
 	action := parts[1]
+
+	if textSess := s.getTextInterview(sessionID); textSess != nil {
+		s.handleTextInterviewAction(w, r, textSess, action)
+		return
+	}
 
 	session, err := s.interviewMgr.Get(sessionID)
 	if err != nil {
@@ -382,13 +489,209 @@ func (s *Server) handleInterviewSessionRoutes(w http.ResponseWriter, r *http.Req
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]string{"status": "sent"})
+	case "workspace":
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		var body struct {
+			Language string `json:"language"`
+			Content  string `json:"content"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 128*1024)).Decode(&body); err != nil {
+			http.Error(w, "invalid request body: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		_ = s.repo.UpdateMockInterviewWorkspace(session.ID(), body.Content)
+		if err := session.SendWorkspaceSnapshot(body.Language, body.Content); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"status": "sent"})
 	case "stop":
 		if r.Method != http.MethodPost {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
+		s.cancelInterviewDisconnect(session.ID())
 		_ = session.StopWithReason("user_stopped")
 		writeJSON(w, http.StatusOK, map[string]any{"status": "stopped", "state": session.State()})
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func (s *Server) handleTextInterviewAction(w http.ResponseWriter, r *http.Request, ts *textInterviewSession, action string) {
+	switch action {
+	case "turn":
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		var req struct {
+			Message       string `json:"message"`
+			Start         bool   `json:"start"`
+			WorkspaceText string `json:"workspace_text"`
+			Language      string `json:"language"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 256*1024)).Decode(&req); err != nil {
+			http.Error(w, "invalid request body: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		userMsg := strings.TrimSpace(req.Message)
+		if !req.Start && userMsg == "" && strings.TrimSpace(req.WorkspaceText) == "" {
+			http.Error(w, "message is required", http.StatusBadRequest)
+			return
+		}
+
+		ts.mu.Lock()
+		if ts.ended {
+			ts.mu.Unlock()
+			http.Error(w, "interview already ended", http.StatusConflict)
+			return
+		}
+		convID := ts.conversationID
+		preamble := ""
+		if convID == "" {
+			preamble = ts.systemPreamble
+		}
+		if userMsg != "" {
+			ts.turns = append(ts.turns, models.InterviewTurn{
+				Seq:       len(ts.turns) + 1,
+				Speaker:   "candidate",
+				Text:      userMsg,
+				Timestamp: time.Now().UnixMilli(),
+			})
+		}
+		var promptBuf strings.Builder
+		if req.Start && len(ts.turns) == 0 {
+			promptBuf.WriteString("Start the interview now. Greet briefly and present Question 1 / Problem 1.")
+		} else {
+			if convID == "" && len(ts.turns) > 1 {
+				promptBuf.WriteString("Transcript so far:\n")
+				for _, t := range ts.turns[:len(ts.turns)-1] {
+					promptBuf.WriteString(t.Speaker + ": " + t.Text + "\n")
+				}
+				promptBuf.WriteString("\n")
+			}
+			if userMsg != "" {
+				promptBuf.WriteString("Candidate response:\n" + userMsg)
+			}
+			if strings.TrimSpace(req.WorkspaceText) != "" {
+				lang := nonEmptyOr(req.Language, "code")
+				fmt.Fprintf(&promptBuf, "\n\n[Candidate Code / Scratchpad (%s)]\n```\n%s\n```", lang, truncateText(req.WorkspaceText, 6000))
+			}
+		}
+		turnsSnapshot := append([]models.InterviewTurn(nil), ts.turns...)
+		ts.mu.Unlock()
+
+		if strings.TrimSpace(req.WorkspaceText) != "" {
+			_ = s.repo.UpdateMockInterviewWorkspace(ts.id, req.WorkspaceText)
+		}
+		_ = s.repo.UpdateMockInterviewSession(ts.id, "active", "", nil, int(time.Since(ts.startedAt).Seconds()), turnsSnapshot, "")
+
+		sse, err := newSSEWriter(w)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("Connection", "keep-alive")
+
+		res, runErr := s.agentPool.RunTurn(r.Context(), agent.Options{
+			SystemPreamble: preamble,
+			Prompt:         promptBuf.String(),
+			ConversationID: convID,
+			Cwd:            filepath.Dir(s.profilePath),
+		}, func(ev agent.Event) {
+			if ev.Kind == "text" && ev.Text != "" {
+				sse.Send("text", map[string]any{"text": ev.Text, "step_index": ev.StepIndex})
+			}
+		})
+		if runErr != nil || res == nil {
+			msg := "Interview turn failed."
+			if runErr != nil {
+				msg = runErr.Error()
+			}
+			sse.Send("error", map[string]string{"message": msg})
+			sse.Send("done", map[string]any{"status": "error", "error": msg})
+			return
+		}
+
+		rawResp := strings.TrimSpace(res.Response)
+		ended := strings.Contains(rawResp, "[END_INTERVIEW]")
+		cleanResp := strings.TrimSpace(strings.ReplaceAll(rawResp, "[END_INTERVIEW]", ""))
+
+		ts.mu.Lock()
+		if res.ConversationID != "" {
+			ts.conversationID = res.ConversationID
+		}
+		var newTurn *models.InterviewTurn
+		if cleanResp != "" {
+			t := models.InterviewTurn{
+				Seq:       len(ts.turns) + 1,
+				Speaker:   "interviewer",
+				Text:      cleanResp,
+				Timestamp: time.Now().UnixMilli(),
+			}
+			ts.turns = append(ts.turns, t)
+			newTurn = &t
+		}
+		if ended {
+			ts.ended = true
+		}
+		finalTurns := append([]models.InterviewTurn(nil), ts.turns...)
+		ts.mu.Unlock()
+
+		dur := int(time.Since(ts.startedAt).Seconds())
+		if ended {
+			now := time.Now().UTC()
+			_ = s.repo.UpdateMockInterviewSession(ts.id, "completed", "agent_ended", &now, dur, finalTurns, "")
+			_ = s.repo.UpdateMockInterviewFeedbackWithSubscores(ts.id, "generating", 0, nil, "", "")
+			go s.generateInterviewFeedback(ts.id)
+		} else {
+			_ = s.repo.UpdateMockInterviewSession(ts.id, "active", "", nil, dur, finalTurns, "")
+		}
+
+		sse.Send("turn", map[string]any{"turn": newTurn, "ended": ended})
+		sse.Send("done", map[string]any{"status": "ok", "ended": ended})
+
+	case "workspace":
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		var body struct {
+			Language string `json:"language"`
+			Content  string `json:"content"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 128*1024)).Decode(&body); err != nil {
+			http.Error(w, "invalid request body: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		_ = s.repo.UpdateMockInterviewWorkspace(ts.id, body.Content)
+		writeJSON(w, http.StatusOK, map[string]string{"status": "saved"})
+
+	case "stop":
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		ts.mu.Lock()
+		alreadyEnded := ts.ended
+		ts.ended = true
+		finalTurns := append([]models.InterviewTurn(nil), ts.turns...)
+		ts.mu.Unlock()
+		if !alreadyEnded {
+			now := time.Now().UTC()
+			dur := int(time.Since(ts.startedAt).Seconds())
+			_ = s.repo.UpdateMockInterviewSession(ts.id, "completed", "user_stopped", &now, dur, finalTurns, "")
+			_ = s.repo.UpdateMockInterviewFeedbackWithSubscores(ts.id, "generating", 0, nil, "", "")
+			go s.generateInterviewFeedback(ts.id)
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"status": "stopped", "state": "stopped"})
+
 	default:
 		http.NotFound(w, r)
 	}
@@ -424,10 +727,12 @@ func (s *Server) handleInterviewHistoryByID(w http.ResponseWriter, r *http.Reque
 	id := parts[0]
 
 	if len(parts) == 2 && parts[1] == "feedback" && r.Method == http.MethodPost {
-		if _, err := s.repo.GetMockInterview(id); err != nil {
+		rec, err := s.repo.GetMockInterview(id)
+		if err != nil {
 			http.NotFound(w, r)
 			return
 		}
+		_ = s.repo.UpdateMockInterviewFeedbackWithSubscores(id, "generating", rec.OverallScore, rec.Subscores, rec.Verdict, rec.FeedbackMarkdown)
 		go s.generateInterviewFeedback(id)
 		writeJSON(w, http.StatusAccepted, map[string]string{"status": "generating"})
 		return
@@ -461,12 +766,51 @@ func (s *Server) handleInterviewHistoryByID(w http.ResponseWriter, r *http.Reque
 	}
 }
 
+func (s *Server) cancelInterviewDisconnect(sessionID string) {
+	s.mu.Lock()
+	if s.disconnectTimers != nil {
+		if t, ok := s.disconnectTimers[sessionID]; ok {
+			t.Stop()
+			delete(s.disconnectTimers, sessionID)
+		}
+	}
+	s.mu.Unlock()
+}
+
+func (s *Server) scheduleInterviewDisconnect(session *interview.Session) {
+	if session == nil || session.IsEnded() {
+		return
+	}
+	id := session.ID()
+	s.mu.Lock()
+	if s.disconnectTimers == nil {
+		s.disconnectTimers = map[string]*time.Timer{}
+	}
+	if old, ok := s.disconnectTimers[id]; ok {
+		old.Stop()
+	}
+	grace := s.wsDisconnectGrace
+	if grace <= 0 {
+		grace = 20 * time.Second
+	}
+	s.disconnectTimers[id] = time.AfterFunc(grace, func() {
+		s.mu.Lock()
+		delete(s.disconnectTimers, id)
+		s.mu.Unlock()
+		if !session.IsEnded() {
+			_ = session.StopWithReason("disconnected")
+		}
+	})
+	s.mu.Unlock()
+}
+
 func (s *Server) handleInterviewWS(w http.ResponseWriter, r *http.Request, session *interview.Session) {
 	conn, err := interviewWSUpgrader.Upgrade(w, r, nil)
 	if err != nil {
 		return
 	}
 
+	s.cancelInterviewDisconnect(session.ID())
 	replay, ch, unsub := session.Subscribe()
 	defer unsub()
 
@@ -510,7 +854,7 @@ func (s *Server) handleInterviewWS(w http.ResponseWriter, r *http.Request, sessi
 		if err := writeEvent(ev); err != nil {
 			_ = conn.Close()
 			<-doneRead
-			_ = session.StopWithReason("disconnected")
+			s.scheduleInterviewDisconnect(session)
 			return
 		}
 	}
@@ -531,7 +875,7 @@ func (s *Server) handleInterviewWS(w http.ResponseWriter, r *http.Request, sessi
 			if err := writeEvent(ev); err != nil {
 				_ = conn.Close()
 				<-doneRead
-				_ = session.StopWithReason("disconnected")
+				s.scheduleInterviewDisconnect(session)
 				return
 			}
 		case <-pingTicker.C:
@@ -539,12 +883,12 @@ func (s *Server) handleInterviewWS(w http.ResponseWriter, r *http.Request, sessi
 			if err := conn.WriteMessage(websocket.PingMessage, nil); err != nil {
 				_ = conn.Close()
 				<-doneRead
-				_ = session.StopWithReason("disconnected")
+				s.scheduleInterviewDisconnect(session)
 				return
 			}
 		case <-doneRead:
 			_ = conn.Close()
-			_ = session.StopWithReason("disconnected")
+			s.scheduleInterviewDisconnect(session)
 			return
 		}
 	}
@@ -596,6 +940,14 @@ func (s *Server) resolveDefaultResume() (defaultResumeInfo, string, *interview.S
 										Path:        cleanRel,
 									}, trimCap(string(raw), maxResumeContextLen), nil
 								}
+							}
+							if extracted := extractTextFromPath(absPath); extracted != "" {
+								return defaultResumeInfo{
+									Exists:      true,
+									SourceLabel: "Profile Resume",
+									Name:        name,
+									Path:        cleanRel,
+								}, trimCap(extracted, maxResumeContextLen), nil
 							}
 							return defaultResumeInfo{
 								Exists:      true,
@@ -708,6 +1060,18 @@ func (s *Server) buildInterviewSetupContext(req interviewSetupRequest) (intervie
 					continue
 				}
 			}
+		} else if totalInline < maxSetupTotalBytes {
+			if extracted := extractTextFromPath(absPath); extracted != "" {
+				content := trimCap(extracted, maxSetupUploadBytes)
+				totalInline += len(content)
+				ctx.UploadedTexts = append(ctx.UploadedTexts, interview.UploadedContext{
+					Name:    a.Name,
+					Content: content,
+				})
+				if !req.AuthorizeFiles {
+					continue
+				}
+			}
 		}
 		if req.AuthorizeFiles || !isPlainTextExt(ext) {
 			staged = append(staged, interview.StagedFile{
@@ -803,6 +1167,38 @@ func (s *Server) loadInterviewProfileSummary() string {
 	var prof map[string]any
 	if err := json.Unmarshal(data, &prof); err != nil {
 		return ""
+	}
+	var lines []string
+	addStr := func(label string, keys ...string) {
+		for _, k := range keys {
+			if v, ok := prof[k].(string); ok && strings.TrimSpace(v) != "" {
+				lines = append(lines, fmt.Sprintf("- %s: %s", label, strings.TrimSpace(v)))
+				return
+			}
+		}
+	}
+	addStr("Name", "name", "full_name")
+	addStr("Degree", "degree", "program")
+	addStr("Branch", "branch", "department")
+	if v, ok := prof["graduation_year"]; ok {
+		lines = append(lines, fmt.Sprintf("- Graduation Year: %v", v))
+	}
+	if v, ok := prof["cgpa"]; ok {
+		lines = append(lines, fmt.Sprintf("- CGPA: %v", v))
+	}
+	if skills, ok := prof["skills"].([]any); ok && len(skills) > 0 {
+		var sList []string
+		for _, sk := range skills {
+			if st := strings.TrimSpace(fmt.Sprintf("%v", sk)); st != "" {
+				sList = append(sList, st)
+			}
+		}
+		if len(sList) > 0 {
+			lines = append(lines, "- Skills: "+strings.Join(sList, ", "))
+		}
+	}
+	if len(lines) > 0 {
+		return trimCap(strings.Join(lines, "\n"), 8*1024)
 	}
 	delete(prof, "resume")
 	encoded, err := json.Marshal(prof)

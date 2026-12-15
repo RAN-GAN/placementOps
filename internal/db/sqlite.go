@@ -190,6 +190,7 @@ func (d *DB) migrate() error {
 		company_name TEXT NOT NULL DEFAULT '',
 		role TEXT NOT NULL DEFAULT '',
 		interview_focus TEXT NOT NULL DEFAULT '',
+		mode TEXT NOT NULL DEFAULT 'voice',
 		status TEXT NOT NULL DEFAULT 'starting',
 		end_reason TEXT NOT NULL DEFAULT '',
 		started_at DATETIME DEFAULT CURRENT_TIMESTAMP,
@@ -199,13 +200,46 @@ func (d *DB) migrate() error {
 		raw_log TEXT NOT NULL DEFAULT '',
 		feedback_status TEXT NOT NULL DEFAULT 'pending',
 		overall_score INTEGER NOT NULL DEFAULT 0,
+		subscores_json TEXT NOT NULL DEFAULT '[]',
 		verdict TEXT NOT NULL DEFAULT '',
 		feedback_markdown TEXT NOT NULL DEFAULT '',
+		workspace_text TEXT NOT NULL DEFAULT '',
 		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 		updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
 	);
 	CREATE INDEX IF NOT EXISTS idx_mock_interviews_created ON mock_interviews(created_at DESC);
 	CREATE INDEX IF NOT EXISTS idx_mock_interviews_placement ON mock_interviews(placement_id);
+
+	CREATE TABLE IF NOT EXISTS practice_sessions (
+		id TEXT PRIMARY KEY,
+		module_id TEXT NOT NULL,
+		activity_type TEXT NOT NULL DEFAULT '',
+		mode TEXT NOT NULL DEFAULT 'text',
+		placement_id INTEGER REFERENCES placements(id) ON DELETE SET NULL,
+		voice_session_id TEXT NOT NULL DEFAULT '',
+		conversation_id TEXT NOT NULL DEFAULT '',
+		topic TEXT NOT NULL DEFAULT '',
+		brief_json TEXT NOT NULL DEFAULT '{}',
+		prompt_context TEXT NOT NULL DEFAULT '',
+		difficulty TEXT NOT NULL DEFAULT 'standard',
+		tone TEXT NOT NULL DEFAULT '',
+		status TEXT NOT NULL DEFAULT 'active',
+		duration_seconds INTEGER NOT NULL DEFAULT 0,
+		turns_json TEXT NOT NULL DEFAULT '[]',
+		metrics_json TEXT NOT NULL DEFAULT '',
+		submission_text TEXT NOT NULL DEFAULT '',
+		feedback_status TEXT NOT NULL DEFAULT 'pending',
+		overall_score INTEGER NOT NULL DEFAULT 0,
+		subscores_json TEXT NOT NULL DEFAULT '[]',
+		verdict TEXT NOT NULL DEFAULT '',
+		feedback_markdown TEXT NOT NULL DEFAULT '',
+		improved_draft TEXT NOT NULL DEFAULT '',
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+		updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+	);
+	CREATE INDEX IF NOT EXISTS idx_practice_module ON practice_sessions(module_id);
+	CREATE INDEX IF NOT EXISTS idx_practice_created ON practice_sessions(created_at DESC);
+	CREATE INDEX IF NOT EXISTS idx_practice_placement ON practice_sessions(placement_id);
 	`
 	if _, err := d.Exec(schema); err != nil {
 		return err
@@ -227,6 +261,19 @@ func (d *DB) migrate() error {
 		"needs_reverify INTEGER DEFAULT 0",
 	} {
 		if _, err := d.Exec("ALTER TABLE placements ADD COLUMN " + col); err != nil &&
+			!strings.Contains(strings.ToLower(err.Error()), "duplicate column name") {
+			return err
+		}
+	}
+
+	for _, alter := range []string{
+		"ALTER TABLE mock_interviews ADD COLUMN mode TEXT NOT NULL DEFAULT 'voice'",
+		"ALTER TABLE mock_interviews ADD COLUMN subscores_json TEXT NOT NULL DEFAULT '[]'",
+		"ALTER TABLE mock_interviews ADD COLUMN workspace_text TEXT NOT NULL DEFAULT ''",
+		"ALTER TABLE practice_sessions ADD COLUMN conversation_id TEXT NOT NULL DEFAULT ''",
+		"ALTER TABLE practice_sessions ADD COLUMN brief_json TEXT NOT NULL DEFAULT '{}'",
+	} {
+		if _, err := d.Exec(alter); err != nil &&
 			!strings.Contains(strings.ToLower(err.Error()), "duplicate column name") {
 			return err
 		}

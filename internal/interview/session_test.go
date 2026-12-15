@@ -711,3 +711,40 @@ exit 0
 		t.Fatalf("expected keyring_auto authenticated fallback, got %+v", avDesktop)
 	}
 }
+
+func TestBuildInterviewPromptFocusPlaybooksAndTurnState(t *testing.T) {
+	dsa := BuildInterviewPrompt(SetupContext{InterviewFocus: "DSA / Problem Solving", Mode: "text"})
+	if !strings.Contains(dsa, "progressive coding/algorithmic problems") || !strings.Contains(dsa, "[Candidate Code / Scratchpad]") {
+		t.Fatalf("expected DSA playbook in prompt:\n%s", dsa)
+	}
+	sd := BuildInterviewPrompt(SetupContext{InterviewFocus: "System Design & Architecture"})
+	if !strings.Contains(sd, "Bottleneck deep-dive") && !strings.Contains(sd, "Bottleneck deep-dive (caching") {
+		t.Fatalf("expected System Design playbook in prompt:\n%s", sd)
+	}
+	if len(FocusRubricCriteria("DSA / Problem Solving")) != 4 || FocusRubricCriteria("HR / Behavioral")[0] != "STAR Structure & Specificity" {
+		t.Fatalf("unexpected FocusRubricCriteria output")
+	}
+
+	a := &outputAnalyzer{}
+	_, _, _ = a.feed([]byte("Auto mode\nREADY\n? for shortcuts\n● Live 00:00 · listening · f6 mute\n"))
+	evs, _, _ := a.feed([]byte("Thinking...\n"))
+	sawThinking := false
+	for _, ev := range evs {
+		if ev.TurnState == "thinking" {
+			sawThinking = true
+		}
+	}
+	if !sawThinking {
+		t.Fatalf("expected turn_state=thinking event, got %+v", evs)
+	}
+	evs2, _, _ := a.feed([]byte("● Tell me about a tricky concurrency bug you fixed.\n"))
+	sawSpeaking := false
+	for _, ev := range evs2 {
+		if ev.TurnState == "speaking" {
+			sawSpeaking = true
+		}
+	}
+	if !sawSpeaking {
+		t.Fatalf("expected turn_state=speaking event, got %+v", evs2)
+	}
+}

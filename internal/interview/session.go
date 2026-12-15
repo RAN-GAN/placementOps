@@ -478,6 +478,45 @@ func (s *Session) SendNote(text string) error {
 	return s.writePTY([]byte("\r"))
 }
 
+// SendWorkspaceSnapshot forwards a code/architecture scratchpad update into the
+// live PTY as a compact single-line summary while preserving full formatted text in
+// the candidate's transcript.
+func (s *Session) SendWorkspaceSnapshot(language, content string) error {
+	raw := strings.TrimSpace(content)
+	if raw == "" {
+		return fmt.Errorf("workspace content is empty")
+	}
+	lang := strings.TrimSpace(language)
+	if lang == "" {
+		lang = "notes"
+	}
+	compact := strings.Join(strings.Fields(strings.ReplaceAll(strings.ReplaceAll(raw, "\r\n", " ; "), "\n", " ; ")), " ")
+	if len(compact) > 3500 {
+		compact = compact[:3500] + " ...[truncated]"
+	}
+	ptyLine := fmt.Sprintf("[Candidate Code / Scratchpad (%s)]: %s", lang, compact)
+	if err := s.writePTY([]byte(ptyLine)); err != nil {
+		return err
+	}
+
+	turn := models.InterviewTurn{
+		Speaker:   "candidate",
+		Text:      fmt.Sprintf("[Note] [%s scratchpad]\n%s", lang, raw),
+		Timestamp: time.Now().UnixMilli(),
+	}
+	s.mu.Lock()
+	turn = s.analyzer.transcript.appendExplicit(turn)
+	s.mu.Unlock()
+	s.recordEvent(Event{
+		Type:      "transcript",
+		Turn:      &turn,
+		Timestamp: turn.Timestamp,
+	})
+
+	time.Sleep(150 * time.Millisecond)
+	return s.writePTY([]byte("\r"))
+}
+
 // TriggerVoice sends `/voice live` followed by a brief pause and CR so Ink's
 // slash-command autocomplete submits the full command reliably.
 func (s *Session) TriggerVoice() error {

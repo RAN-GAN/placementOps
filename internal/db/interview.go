@@ -11,26 +11,29 @@ import (
 )
 
 const mockInterviewCols = `
-	id, placement_id, company_name, role, interview_focus,
+	id, placement_id, company_name, role, interview_focus, mode,
 	status, end_reason, started_at, ended_at, duration_seconds,
-	transcript_json, raw_log, feedback_status, overall_score,
-	verdict, feedback_markdown, created_at, updated_at
+	transcript_json, raw_log, feedback_status, overall_score, subscores_json,
+	verdict, feedback_markdown, workspace_text, created_at, updated_at
 `
 
 func scanMockInterview(s rowScanner) (*models.MockInterview, error) {
 	var m models.MockInterview
 	var placementID sql.NullInt64
 	var endedAt sql.NullTime
-	var transcriptJSON string
+	var transcriptJSON, subscoresJSON string
 
 	err := s.Scan(
-		&m.ID, &placementID, &m.CompanyName, &m.Role, &m.InterviewFocus,
+		&m.ID, &placementID, &m.CompanyName, &m.Role, &m.InterviewFocus, &m.Mode,
 		&m.Status, &m.EndReason, &m.StartedAt, &endedAt, &m.DurationSeconds,
-		&transcriptJSON, &m.RawLog, &m.FeedbackStatus, &m.OverallScore,
-		&m.Verdict, &m.FeedbackMarkdown, &m.CreatedAt, &m.UpdatedAt,
+		&transcriptJSON, &m.RawLog, &m.FeedbackStatus, &m.OverallScore, &subscoresJSON,
+		&m.Verdict, &m.FeedbackMarkdown, &m.WorkspaceText, &m.CreatedAt, &m.UpdatedAt,
 	)
 	if err != nil {
 		return nil, err
+	}
+	if strings.TrimSpace(m.Mode) == "" {
+		m.Mode = "voice"
 	}
 	if placementID.Valid {
 		v := placementID.Int64
@@ -46,6 +49,12 @@ func scanMockInterview(s rowScanner) (*models.MockInterview, error) {
 	if m.Transcript == nil {
 		m.Transcript = []models.InterviewTurn{}
 	}
+	if strings.TrimSpace(subscoresJSON) != "" {
+		_ = json.Unmarshal([]byte(subscoresJSON), &m.Subscores)
+	}
+	if m.Subscores == nil {
+		m.Subscores = []models.PracticeSubscore{}
+	}
 	return &m, nil
 }
 
@@ -57,6 +66,9 @@ func (r *Repository) CreateMockInterview(m *models.MockInterview) error {
 	if m.StartedAt.IsZero() {
 		m.StartedAt = time.Now().UTC()
 	}
+	if strings.TrimSpace(m.Mode) == "" {
+		m.Mode = "voice"
+	}
 	if strings.TrimSpace(m.Status) == "" {
 		m.Status = "starting"
 	}
@@ -67,6 +79,10 @@ func (r *Repository) CreateMockInterview(m *models.MockInterview) error {
 	if len(transcriptBytes) == 0 || string(transcriptBytes) == "null" {
 		transcriptBytes = []byte("[]")
 	}
+	subBytes, _ := json.Marshal(m.Subscores)
+	if len(subBytes) == 0 || string(subBytes) == "null" {
+		subBytes = []byte("[]")
+	}
 
 	var pid any
 	if m.PlacementID != nil && *m.PlacementID > 0 {
@@ -75,15 +91,15 @@ func (r *Repository) CreateMockInterview(m *models.MockInterview) error {
 
 	_, err := r.db.Exec(`
 		INSERT INTO mock_interviews (
-			id, placement_id, company_name, role, interview_focus,
+			id, placement_id, company_name, role, interview_focus, mode,
 			status, end_reason, started_at, duration_seconds,
-			transcript_json, raw_log, feedback_status, overall_score,
-			verdict, feedback_markdown
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		m.ID, pid, m.CompanyName, m.Role, m.InterviewFocus,
+			transcript_json, raw_log, feedback_status, overall_score, subscores_json,
+			verdict, feedback_markdown, workspace_text
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		m.ID, pid, m.CompanyName, m.Role, m.InterviewFocus, m.Mode,
 		m.Status, m.EndReason, m.StartedAt, m.DurationSeconds,
-		string(transcriptBytes), m.RawLog, m.FeedbackStatus, m.OverallScore,
-		m.Verdict, m.FeedbackMarkdown,
+		string(transcriptBytes), m.RawLog, m.FeedbackStatus, m.OverallScore, string(subBytes),
+		m.Verdict, m.FeedbackMarkdown, m.WorkspaceText,
 	)
 	if err != nil {
 		return fmt.Errorf("failed to create mock interview: %w", err)
@@ -112,14 +128,37 @@ func (r *Repository) UpdateMockInterviewSession(id, status, endReason string, en
 
 // UpdateMockInterviewFeedback persists evaluation status, score, verdict, and markdown feedback.
 func (r *Repository) UpdateMockInterviewFeedback(id, feedbackStatus string, overallScore int, verdict, markdown string) error {
+	return r.UpdateMockInterviewFeedbackWithSubscores(id, feedbackStatus, overallScore, nil, verdict, markdown)
+}
+
+// UpdateMockInterviewFeedbackWithSubscores persists evaluation status, score, subscores, verdict, and markdown feedback.
+func (r *Repository) UpdateMockInterviewFeedbackWithSubscores(id, feedbackStatus string, overallScore int, subscores []models.PracticeSubscore, verdict, markdown string) error {
+	subBytes, _ := json.Marshal(subscores)
+	if len(subBytes) == 0 || string(subBytes) == "null" {
+		subBytes = []byte("[]")
+	}
 	_, err := r.db.Exec(`
 		UPDATE mock_interviews
-		SET feedback_status = ?, overall_score = ?, verdict = ?, feedback_markdown = ?, updated_at = CURRENT_TIMESTAMP
+		SET feedback_status = ?, overall_score = ?, subscores_json = ?, verdict = ?, feedback_markdown = ?, updated_at = CURRENT_TIMESTAMP
 		WHERE id = ?`,
-		feedbackStatus, overallScore, verdict, markdown, id,
+		feedbackStatus, overallScore, string(subBytes), verdict, markdown, id,
 	)
 	if err != nil {
 		return fmt.Errorf("failed to update mock interview feedback: %w", err)
+	}
+	return nil
+}
+
+// UpdateMockInterviewWorkspace persists the latest code/architecture pad text for the interview.
+func (r *Repository) UpdateMockInterviewWorkspace(id, workspaceText string) error {
+	_, err := r.db.Exec(`
+		UPDATE mock_interviews
+		SET workspace_text = ?, updated_at = CURRENT_TIMESTAMP
+		WHERE id = ?`,
+		workspaceText, id,
+	)
+	if err != nil {
+		return fmt.Errorf("failed to update mock interview workspace: %w", err)
 	}
 	return nil
 }

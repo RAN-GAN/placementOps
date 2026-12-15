@@ -43,6 +43,9 @@ type Server struct {
 	agentCancels      map[string]context.CancelFunc
 	agentPool         *agent.Pool
 	interviewMgr      *interview.Manager
+	textInterviews    map[string]*textInterviewSession
+	disconnectTimers  map[string]*time.Timer
+	wsDisconnectGrace time.Duration
 	resumeConvIDs     map[int64]string
 	telemetry         *telemetry.Client
 	versionMu         sync.Mutex
@@ -181,6 +184,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/interview/sessions/", s.handleInterviewSessionRoutes)
 	mux.HandleFunc("/api/interview/history", s.handleInterviewHistory)
 	mux.HandleFunc("/api/interview/history/", s.handleInterviewHistoryByID)
+	mux.HandleFunc("/api/practice/modules", s.handlePracticeModules)
+	mux.HandleFunc("/api/practice/prompt", s.handlePracticePrompt)
+	mux.HandleFunc("/api/practice/sessions", s.handlePracticeSessions)
+	mux.HandleFunc("/api/practice/sessions/", s.handlePracticeSessionRoutes)
 	mux.HandleFunc("/api/resumes", s.handleResumes)
 	mux.HandleFunc("/api/resumes/", s.handleResumeRoutes)
 	mux.HandleFunc("/api/telemetry", s.handleTelemetrySettings)

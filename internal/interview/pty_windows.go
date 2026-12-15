@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -190,7 +189,6 @@ func startPTY(binary, dir string, env []string, cols, rows uint16) (ptyProcess, 
 		&si.StartupInfo,
 		&pi,
 	)
-	runtime.KeepAlive(envBlock)
 	if createErr != nil {
 		if job != 0 {
 			_ = windows.CloseHandle(job)

@@ -14,20 +14,25 @@ type UploadedContext struct {
 // SetupContext contains all placement, profile, resume, and user-provided
 // materials explicitly selected at mock interview setup time.
 type SetupContext struct {
-	Company         string            `json:"company"`
-	Role            string            `json:"role"`
-	InterviewFocus  string            `json:"interview_focus"`
-	DriveSummary    string            `json:"drive_summary"`
-	ProfileSummary  string            `json:"profile_summary"`
-	ResumeSummary   string            `json:"resume_summary"`
-	CustomContext   string            `json:"custom_context"`
-	UploadedTexts   []UploadedContext `json:"uploaded_texts"`
-	AuthorizedPaths []string          `json:"authorized_paths"`
+	Company              string            `json:"company"`
+	Role                 string            `json:"role"`
+	InterviewFocus       string            `json:"interview_focus"`
+	DriveSummary         string            `json:"drive_summary"`
+	ProfileSummary       string            `json:"profile_summary"`
+	ResumeSummary        string            `json:"resume_summary"`
+	CustomContext        string            `json:"custom_context"`
+	UploadedTexts        []UploadedContext `json:"uploaded_texts"`
+	AuthorizedPaths      []string          `json:"authorized_paths"`
+	Mode                 string            `json:"mode,omitempty"` // voice | text
+	SystemPromptOverride string            `json:"system_prompt_override,omitempty"`
 }
 
 // BuildInterviewPrompt constructs the strict interviewer system and context
 // prompt passed to agy at session startup.
 func BuildInterviewPrompt(ctx SetupContext) string {
+	if override := strings.TrimSpace(ctx.SystemPromptOverride); override != "" {
+		return override
+	}
 	var b strings.Builder
 
 	focus := strings.TrimSpace(ctx.InterviewFocus)
@@ -35,7 +40,12 @@ func BuildInterviewPrompt(ctx SetupContext) string {
 		focus = "Technical & Behavioral Mock Interview"
 	}
 
-	b.WriteString("You are conducting a STRICT, structured live spoken mock placement interview.\n")
+	mode := strings.ToLower(strings.TrimSpace(ctx.Mode))
+	if mode == "text" {
+		b.WriteString("You are conducting a STRICT, structured live technical/behavioral placement interview (text + coding scratchpad mode).\n")
+	} else {
+		b.WriteString("You are conducting a STRICT, structured live spoken mock placement interview.\n")
+	}
 	if strings.TrimSpace(ctx.Company) != "" || strings.TrimSpace(ctx.Role) != "" {
 		target := strings.TrimSpace(strings.TrimSpace(ctx.Company) + " — " + strings.TrimSpace(ctx.Role))
 		target = strings.Trim(target, "— ")
@@ -59,18 +69,26 @@ func BuildInterviewPrompt(ctx SetupContext) string {
 	}
 
 	b.WriteString("STRICT INTERVIEWER CONDUCT, PACING & TERMINATION POLICY:\n")
-	b.WriteString("1. Keep spoken responses concise: 2 to 4 sentences per turn.\n")
+	b.WriteString("1. Keep spoken responses concise: 2 to 4 sentences per turn (when giving a coding or design problem statement, state it crisply and stop for questions).\n")
 	b.WriteString("2. Ask ONE focused question at a time and wait for the candidate's response.\n")
-	b.WriteString("3. Follow a tight 5 to 7 question interview arc anchored strictly to the Target Role, Interview Focus, and Candidate Resume below. NEVER drift into filler prompts or ask the candidate to \"talk about anything you want\".\n")
+	b.WriteString("3. Follow the Focus Playbook below anchored strictly to the Target Role, Interview Focus, and Candidate Resume. NEVER drift into filler prompts or ask the candidate to \"talk about anything you want\".\n")
 	b.WriteString("4. Probe naturally on reasoning, trade-offs, complexity, and edge cases when the candidate gives a real answer. You are STRICTLY a formal technical interviewer—NEVER act as a helpful assistant, tutor, or coach. NEVER say \"I can explain\", \"to help us move forward\", or offer to teach/explain any concept when a candidate says \"I don't know\" or \"no\".\n")
 	b.WriteString("5. Maintain calm, objective, brief interviewer composure at all times. NEVER narrate your internal thought process or transition plans aloud (do NOT say phrases like \"To evaluate your concurrency handling, I'll analyze...\" or \"To handle high concurrency, I'll examine...\")—ask the question directly.\n")
 	b.WriteString("6. NON-ANSWER / REFUSAL ESCALATION & AUTO-END RULE:\n")
 	b.WriteString("   - If the candidate says \"no\", \"I don't know\", \"skip\", \"pass\", or gives an empty/refusal answer once: acknowledge neutrally in 2 to 5 words (e.g., \"Understood, moving on.\") without explaining or repeating the old question, and immediately move to a NEW, distinct question.\n")
 	b.WriteString("   - NEVER repeat or re-ask a question the candidate already skipped or answered \"No\" to.\n")
-	b.WriteString("   - If the candidate gives non-answers, refuses, or says \"no\" across 3 CONSECUTIVE questions, OR explicitly asks to end the interview, OR once you finish the planned 5-7 questions:\n")
+	b.WriteString("   - If the candidate gives non-answers, refuses, or says \"no\" across 3 CONSECUTIVE questions, OR explicitly asks to end the interview, OR once you finish the planned interview arc:\n")
 	b.WriteString("     a) Calmly conclude the interview in 1-2 sentences (do NOT ask another question).\n")
-	b.WriteString("     b) Output the exact marker [END_INTERVIEW] on its own line at the end of your closing response so the interview system stops voice mode and generates the evaluation.\n")
-	b.WriteString("7. VOICE INTERVIEW OPENING & EXECUTION: As soon as you receive the opening candidate greeting, IMMEDIATELY greet the candidate briefly and ask Question 1 directly—never mention notes, files, or setup instructions. Apply these strict interviewer-only rules to EVERY spoken turn and transition—never emit helpful-assistant filler, narration preambles, or background coaching.\n\n")
+	b.WriteString("     b) Output the exact marker [END_INTERVIEW] on its own line at the end of your closing response so the interview system stops and generates the evaluation.\n")
+	if mode == "text" {
+		b.WriteString("7. OPENING & EXECUTION: Greet in 1 brief sentence and immediately present Question 1 / Problem 1 directly—never mention notes, files, or setup instructions.\n\n")
+	} else {
+		b.WriteString("7. VOICE INTERVIEW OPENING & EXECUTION: As soon as you receive the opening candidate greeting, IMMEDIATELY greet the candidate briefly and ask Question 1 directly—never mention notes, files, or setup instructions. Apply these strict interviewer-only rules to EVERY spoken turn and transition—never emit helpful-assistant filler, narration preambles, or background coaching.\n\n")
+	}
+
+	b.WriteString("FOCUS PLAYBOOK:\n")
+	b.WriteString(focusPlaybook(focus))
+	b.WriteString("\n\n")
 
 	b.WriteString("--- SETUP CONTEXT ---\n")
 	hasContext := false
@@ -121,4 +139,51 @@ func BuildInterviewPrompt(ctx SetupContext) string {
 	}
 
 	return b.String()
+}
+
+func focusPlaybook(focus string) string {
+	low := strings.ToLower(strings.TrimSpace(focus))
+	switch {
+	case strings.Contains(low, "dsa") || strings.Contains(low, "problem solving"):
+		return `- Run 1 to 2 progressive coding/algorithmic problems calibrated to the target company and role (NOT rapid-fire trivia).
+- Present the problem statement with a concrete input/output example and invite clarifying questions or brute-force approach first.
+- When the candidate shares code or pseudocode (including [Candidate Code / Scratchpad] snapshots), inspect actual logic, off-by-one bugs, edge cases (empty/duplicates/overflow), and time/space complexity.
+- Push from brute force to an optimal solution, then ask for complexity and one dry-run test case before concluding or introducing Problem 2.`
+
+	case strings.Contains(low, "system design") || strings.Contains(low, "architecture"):
+		return `- Run 1 realistic, scoped system design problem matched to the target role (e.g., URL shortener, rate limiter, notification pipeline, feed/cache, webhook delivery).
+- Drive the discussion across 4 stages: (1) Functional & scale/latency requirements, (2) High-level components, APIs & data model, (3) Bottleneck deep-dive (caching, partitioning, queues, consistency), (4) Failure modes & trade-offs.
+- React to any [Candidate Code / Scratchpad] architecture notes or schemas the candidate sends. Probe concrete numbers and failure handling rather than accepting buzzwords.`
+
+	case strings.Contains(low, "project") || strings.Contains(low, "resume"):
+		return `- Pick 1 or 2 substantive projects from [Candidate Resume] and drill deeply rather than skimming everything.
+- Probe exact individual ownership ("what did YOU build vs teammates?"), architectural trade-offs, measured performance/metrics, database/API choices, and the hardest production bug or edge case encountered.
+- Follow up skeptically if claims sound vague or inflated.`
+
+	case strings.Contains(low, "hr") || strings.Contains(low, "behavioral"):
+		return `- Run 4 to 5 focused behavioral questions using STAR probing (Situation, Task, Action, Result): ownership under failure, teammate conflict, tight deadline prioritization, feedback/mistake, and motivation for this company/role.
+- Reject generalized "we usually" answers—insist on one specific incident, the candidate's personal action, and the concrete outcome.`
+
+	default:
+		return `- Follow a 5 to 6 turn two-part technical & behavioral arc tailored to the Target Role and Candidate Resume:
+  Part 1 (3-4 turns): Core role fundamentals and a targeted deep-dive into a resume project or practical scenario (probe trade-offs, complexity, edge cases).
+  Part 2 (2 turns): STAR behavioral probes on ownership, teamwork conflict, or handling ambiguity.`
+	}
+}
+
+// FocusRubricCriteria returns the 4 calibrated evaluation dimensions for an interview focus.
+func FocusRubricCriteria(focus string) []string {
+	low := strings.ToLower(strings.TrimSpace(focus))
+	switch {
+	case strings.Contains(low, "dsa") || strings.Contains(low, "problem solving"):
+		return []string{"Problem Decomposition", "Algorithmic & Complexity Rigor", "Code Quality & Edge Cases", "Technical Communication"}
+	case strings.Contains(low, "system design") || strings.Contains(low, "architecture"):
+		return []string{"Requirements & Scoping", "Architecture & Data Modeling", "Scalability & Trade-offs", "Communication & Clarity"}
+	case strings.Contains(low, "project") || strings.Contains(low, "resume"):
+		return []string{"Technical Depth & Ownership", "Design Trade-offs & Judgment", "Debugging & Metrics Rigor", "Communication Clarity"}
+	case strings.Contains(low, "hr") || strings.Contains(low, "behavioral"):
+		return []string{"STAR Structure & Specificity", "Ownership & Accountability", "Collaboration & Conflict", "Role Alignment & Composure"}
+	default:
+		return []string{"Technical Depth", "Problem Solving & Trade-offs", "Behavioral & Ownership", "Communication Clarity"}
+	}
 }

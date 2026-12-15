@@ -23,12 +23,13 @@ const (
 
 // Event is streamed from the Go PTY session manager to connected WebSocket clients.
 type Event struct {
-	Type      string                `json:"type"`               // output, status, warning, error, transcript
-	State     SessionState          `json:"state,omitempty"`    // current session state
-	Code      string                `json:"code,omitempty"`     // machine-readable reason/hint
-	Message   string                `json:"message,omitempty"`  // human-readable status/error
-	DataB64   string                `json:"data_b64,omitempty"` // base64 PTY chunk for output events
-	Turn      *models.InterviewTurn `json:"turn,omitempty"`     // structured transcript turn
+	Type      string                `json:"type"`                 // output, status, warning, error, transcript
+	State     SessionState          `json:"state,omitempty"`      // current session state
+	TurnState string                `json:"turn_state,omitempty"` // listening, thinking, speaking
+	Code      string                `json:"code,omitempty"`       // machine-readable reason/hint
+	Message   string                `json:"message,omitempty"`    // human-readable status/error
+	DataB64   string                `json:"data_b64,omitempty"`   // base64 PTY chunk for output events
+	Turn      *models.InterviewTurn `json:"turn,omitempty"`       // structured transcript turn
 	Timestamp int64                 `json:"timestamp"`
 }
 
@@ -63,6 +64,7 @@ type outputAnalyzer struct {
 	voiceStarting bool
 	voiceEmitted  bool
 	voiceStopped  bool
+	lastTurnState string
 	transcript    *transcriptParser
 }
 
@@ -229,13 +231,39 @@ func (a *outputAnalyzer) feed(raw []byte) (events []Event, needsTrustConfirm boo
 	if endReq {
 		endRequested = true
 	}
+	interviewerSpoke := false
 	for i := range turns {
 		tCopy := turns[i]
+		if tCopy.Speaker == "interviewer" {
+			interviewerSpoke = true
+		}
 		events = append(events, Event{
 			Type:      "transcript",
 			Turn:      &tCopy,
 			Timestamp: tCopy.Timestamp,
 		})
+	}
+
+	if a.voiceEmitted && !a.voiceStopped {
+		nextTurnState := ""
+		switch {
+		case a.isGenerating || containsAny(chunkLower, "thinking...", "generating"):
+			nextTurnState = "thinking"
+		case interviewerSpoke:
+			nextTurnState = "speaking"
+		case containsAny(chunkLower, "listening ·", "? for shortcuts", "type a message"):
+			nextTurnState = "listening"
+		}
+		if nextTurnState != "" && nextTurnState != a.lastTurnState {
+			a.lastTurnState = nextTurnState
+			events = append(events, Event{
+				Type:      "status",
+				State:     StateVoiceLive,
+				TurnState: nextTurnState,
+				Code:      "turn_state",
+				Timestamp: now,
+			})
+		}
 	}
 
 	return events, needsTrustConfirm, endRequested

@@ -149,6 +149,124 @@ func TestTelemetrySendsZeroPIIAndDetectsExistingInstall(t *testing.T) {
 	}
 }
 
+func clearTelemetryEnv(t *testing.T) {
+	t.Helper()
+	t.Setenv("PLACEMENT_TELEMETRY_URL", "")
+	t.Setenv("DO_NOT_TRACK", "")
+	t.Setenv("PLACEMENT_TELEMETRY", "")
+	t.Setenv("CI", "")
+}
+
+func TestEnsureEndpointPersistsDefaultAndPreservesCustomAndOptOut(t *testing.T) {
+	clearTelemetryEnv(t)
+	if DefaultTelemetryEndpoint != "https://placementops-telemetry.pradeepmojo1708.workers.dev/v1/event" {
+		t.Fatalf("unexpected production telemetry endpoint: %q", DefaultTelemetryEndpoint)
+	}
+
+	dir := t.TempDir()
+	endpoint, changed, err := EnsureEndpoint(dir)
+	if err != nil {
+		t.Fatalf("EnsureEndpoint fresh: %v", err)
+	}
+	if !changed || endpoint != DefaultTelemetryEndpoint {
+		t.Fatalf("EnsureEndpoint fresh = (%q, %v), want (%q, true)", endpoint, changed, DefaultTelemetryEndpoint)
+	}
+	cfg, err := config.Load(dir)
+	if err != nil {
+		t.Fatalf("config.Load: %v", err)
+	}
+	if cfg.TelemetryEndpoint != DefaultTelemetryEndpoint {
+		t.Fatalf("config endpoint = %q, want %q", cfg.TelemetryEndpoint, DefaultTelemetryEndpoint)
+	}
+
+	// A custom endpoint and explicit opt-out must never be overwritten.
+	disabled := false
+	cfg.TelemetryEndpoint = "https://custom.example/v1/event"
+	cfg.TelemetryEnabled = &disabled
+	if err := config.Save(dir, cfg); err != nil {
+		t.Fatalf("config.Save custom: %v", err)
+	}
+	endpoint, changed, err = EnsureEndpoint(dir)
+	if err != nil {
+		t.Fatalf("EnsureEndpoint custom: %v", err)
+	}
+	if changed || endpoint != "https://custom.example/v1/event" {
+		t.Fatalf("EnsureEndpoint custom = (%q, %v), want custom preserved", endpoint, changed)
+	}
+	cfg, err = config.Load(dir)
+	if err != nil {
+		t.Fatalf("config.Load custom: %v", err)
+	}
+	if cfg.TelemetryEndpoint != "https://custom.example/v1/event" {
+		t.Fatalf("custom endpoint overwritten: %q", cfg.TelemetryEndpoint)
+	}
+	if cfg.TelemetryEnabled == nil || *cfg.TelemetryEnabled {
+		t.Fatalf("telemetry opt-out overwritten: %v", cfg.TelemetryEnabled)
+	}
+}
+
+func TestTelemetryEndpointResolutionOrder(t *testing.T) {
+	clearTelemetryEnv(t)
+
+	// config.json endpoint is used when the environment override is absent.
+	dir := t.TempDir()
+	if err := config.Save(dir, config.Config{
+		Host:              "127.0.0.1",
+		Port:              8080,
+		TelemetryEndpoint: "https://config.example/v1/event",
+	}); err != nil {
+		t.Fatalf("config.Save: %v", err)
+	}
+	c := newWithVersion(dir, "v1.0.0", &http.Client{Timeout: 50 * time.Millisecond})
+	if c.endpoint != "https://config.example/v1/event" {
+		t.Fatalf("config endpoint not used, got %q", c.endpoint)
+	}
+
+	// PLACEMENT_TELEMETRY_URL overrides config.json.
+	t.Setenv("PLACEMENT_TELEMETRY_URL", "https://env.example/v1/event")
+	c = newWithVersion(dir, "v1.0.0", &http.Client{Timeout: 50 * time.Millisecond})
+	if c.endpoint != "https://env.example/v1/event" {
+		t.Fatalf("env endpoint did not override config, got %q", c.endpoint)
+	}
+
+	// Built-in default applies when config has neither a custom endpoint nor one.
+	clearTelemetryEnv(t)
+	fresh := t.TempDir()
+	c = newWithVersion(fresh, "v1.0.0", &http.Client{Timeout: 50 * time.Millisecond})
+	if c.endpoint != DefaultTelemetryEndpoint {
+		t.Fatalf("default endpoint not used, got %q", c.endpoint)
+	}
+}
+
+func TestNewMigratesExistingConfigEndpointWithoutOverwritingOptOut(t *testing.T) {
+	clearTelemetryEnv(t)
+	dir := t.TempDir()
+	disabled := false
+	if err := config.Save(dir, config.Config{
+		Host:             "127.0.0.1",
+		Port:             8080,
+		TelemetryEnabled: &disabled,
+	}); err != nil {
+		t.Fatalf("config.Save: %v", err)
+	}
+
+	c := newWithVersion(dir, "v1.0.0", &http.Client{Timeout: 50 * time.Millisecond})
+	st := c.Status()
+	if st.Enabled || st.Reason != "user_disabled" {
+		t.Fatalf("expected telemetry to stay disabled, got %+v", st)
+	}
+	cfg, err := config.Load(dir)
+	if err != nil {
+		t.Fatalf("config.Load: %v", err)
+	}
+	if cfg.TelemetryEndpoint != DefaultTelemetryEndpoint {
+		t.Fatalf("expected endpoint migrated, got %q", cfg.TelemetryEndpoint)
+	}
+	if cfg.TelemetryEnabled == nil || *cfg.TelemetryEnabled {
+		t.Fatalf("expected telemetry_enabled=false preserved, got %v", cfg.TelemetryEnabled)
+	}
+}
+
 func TestTelemetryNonBlockingOnServerFailure(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		time.Sleep(500 * time.Millisecond)

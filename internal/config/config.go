@@ -20,6 +20,7 @@ type Config struct {
 	URL                 string `json:"url"`
 	InstallID           string `json:"install_id,omitempty"`
 	TelemetryEnabled    *bool  `json:"telemetry_enabled,omitempty"`
+	TelemetryEndpoint   string `json:"telemetry_endpoint,omitempty"`
 	TelemetryNoticeSeen bool   `json:"telemetry_notice_seen,omitempty"`
 }
 
@@ -107,6 +108,7 @@ func resolveAndListenWithCandidates(dataDir, host string, requestedPort int, def
 			URL:                 FormatURL(requestedPort),
 			InstallID:           existing.InstallID,
 			TelemetryEnabled:    existing.TelemetryEnabled,
+			TelemetryEndpoint:   existing.TelemetryEndpoint,
 			TelemetryNoticeSeen: existing.TelemetryNoticeSeen,
 		}
 		if err := Save(dataDir, cfg); err != nil {
@@ -149,6 +151,7 @@ func resolveAndListenWithCandidates(dataDir, host string, requestedPort int, def
 			URL:                 FormatURL(p),
 			InstallID:           existing.InstallID,
 			TelemetryEnabled:    existing.TelemetryEnabled,
+			TelemetryEndpoint:   existing.TelemetryEndpoint,
 			TelemetryNoticeSeen: existing.TelemetryNoticeSeen,
 		}
 		if err := Save(dataDir, cfg); err != nil {

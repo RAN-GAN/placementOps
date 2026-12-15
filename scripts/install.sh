@@ -35,6 +35,10 @@ info() { printf "    %s\n" "$*"; }
 warn() { printf "\033[1;33m[warn]\033[0m %s\n" "$*"; }
 err()  { printf "\033[1;31m[err]\033[0m %s\n" "$*" >&2; }
 
+xml_escape() {
+  printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' -e 's/"/\&quot;/g' -e "s/'/\&apos;/g"
+}
+
 has_tty() {
   if [ "${PLACEMENT_NONINTERACTIVE:-0}" = "1" ]; then
     return 1
@@ -257,6 +261,11 @@ init_data_dir() {
   log "Initializing data directory at $DATA_DIR..."
   mkdir -p "$DATA_DIR"
   "$BIN_PATH" --data-dir "$DATA_DIR" doctor >/dev/null 2>&1 || true
+  if "$BIN_PATH" --data-dir "$DATA_DIR" telemetry configure >/dev/null 2>&1; then
+    info "Telemetry endpoint ready (existing custom endpoint/opt-out preserved)."
+  else
+    warn "Could not configure telemetry endpoint automatically; existing settings were left unchanged."
+  fi
 }
 
 install_web_service() {
@@ -266,6 +275,10 @@ install_web_service() {
       local unit_dir="$HOME/.config/systemd/user"
       local unit_file="$unit_dir/placementops.service"
       mkdir -p "$unit_dir"
+      local preserved_env=""
+      if [ -f "$unit_file" ]; then
+        preserved_env="$(grep -E '^[[:space:]]*Environment=.*(PLACEMENT_TELEMETRY|DO_NOT_TRACK)' "$unit_file" || true)"
+      fi
       cat > "$unit_file" <<EOF
 [Unit]
 Description=PlacementOps Local Dashboard & AI Tracker
@@ -274,6 +287,7 @@ After=network-online.target
 [Service]
 Type=simple
 Environment=PATH=${HOME}/.local/bin:${HOME}/bin:/usr/local/bin:/usr/bin:/bin
+${preserved_env}
 ExecStart=${BIN_PATH} --data-dir ${DATA_DIR} web
 Restart=on-failure
 RestartSec=3
@@ -294,6 +308,18 @@ EOF
     local plist_dir="$HOME/Library/LaunchAgents"
     local plist_file="$plist_dir/com.placementops.web.plist"
     mkdir -p "$plist_dir"
+    local preserved_env_xml=""
+    if [ -f "$plist_file" ] && [ -x /usr/libexec/PlistBuddy ]; then
+      local key value
+      for key in PLACEMENT_TELEMETRY_URL PLACEMENT_TELEMETRY DO_NOT_TRACK; do
+        value="$(/usr/libexec/PlistBuddy -c "Print :EnvironmentVariables:${key}" "$plist_file" 2>/dev/null || true)"
+        if [ -n "$value" ]; then
+          preserved_env_xml="${preserved_env_xml}    <key>${key}</key>
+    <string>$(xml_escape "$value")</string>
+"
+        fi
+      done
+    fi
     cat > "$plist_file" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -312,7 +338,7 @@ EOF
   <dict>
     <key>PATH</key>
     <string>${HOME}/.local/bin:${HOME}/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
-  </dict>
+${preserved_env_xml}  </dict>
   <key>RunAtLoad</key>
   <true/>
   <key>KeepAlive</key>
@@ -403,6 +429,39 @@ EOF
       chmod +x "$HOME/Desktop/PlacementOps.desktop"
       info "Created desktop shortcut: $HOME/Desktop/PlacementOps.desktop"
     fi
+
+    local quit_entry="$app_dir/placementops-quit.desktop"
+    cat > "$quit_entry" <<EOF
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Quit PlacementOps (Exam)
+Comment=Stop PlacementOps and disable auto-start for exam browsers
+Exec="${BIN_PATH}" --data-dir "${DATA_DIR}" pause
+Icon=process-stop
+Terminal=false
+Categories=Office;Utility;
+EOF
+    chmod +x "$quit_entry"
+    local resume_entry="$app_dir/placementops-resume.desktop"
+    cat > "$resume_entry" <<EOF
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Resume PlacementOps
+Comment=Re-enable auto-start and start PlacementOps
+Exec="${BIN_PATH}" --data-dir "${DATA_DIR}" resume
+Icon=media-playback-start
+Terminal=false
+Categories=Office;Utility;
+EOF
+    chmod +x "$resume_entry"
+    if [ -d "$HOME/Desktop" ]; then
+      cp "$quit_entry" "$HOME/Desktop/Quit PlacementOps (Exam).desktop"
+      cp "$resume_entry" "$HOME/Desktop/Resume PlacementOps.desktop"
+      chmod +x "$HOME/Desktop/Quit PlacementOps (Exam).desktop" "$HOME/Desktop/Resume PlacementOps.desktop"
+      info "Created exam-mode shortcuts: Quit PlacementOps (Exam) and Resume PlacementOps"
+    fi
   else
     local webloc="$HOME/Desktop/PlacementOps.webloc"
     mkdir -p "$HOME/Desktop"
@@ -417,6 +476,20 @@ EOF
 </plist>
 EOF
     info "Created desktop shortcut: $webloc"
+
+    local quit_cmd="$HOME/Desktop/Quit PlacementOps (Exam).command"
+    cat > "$quit_cmd" <<EOF
+#!/bin/bash
+exec "${BIN_PATH}" --data-dir "${DATA_DIR}" pause
+EOF
+    chmod +x "$quit_cmd"
+    local resume_cmd="$HOME/Desktop/Resume PlacementOps.command"
+    cat > "$resume_cmd" <<EOF
+#!/bin/bash
+exec "${BIN_PATH}" --data-dir "${DATA_DIR}" resume
+EOF
+    chmod +x "$resume_cmd"
+    info "Created exam-mode shortcuts: Quit PlacementOps (Exam) and Resume PlacementOps"
   fi
 }
 

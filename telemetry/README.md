@@ -39,9 +39,14 @@
 
 6. Point PlacementOps release builds at your endpoint:
    ```bash
-   make release TELEMETRY_URL=https://placementops-telemetry.<subdomain>.workers.dev/v1/event
+   make release TELEMETRY_URL=https://placementops-telemetry.pradeepmojo1708.workers.dev/v1/event
    ```
-   Or set `DefaultEndpoint` in `internal/telemetry/telemetry.go`.
+   The production endpoint (`https://placementops-telemetry.pradeepmojo1708.workers.dev/v1/event`)
+   is the default in `internal/telemetry/telemetry.go` (`DefaultTelemetryEndpoint`) and the
+   `Makefile`. Installers and existing installations persist it in `config.json`
+   (`telemetry_endpoint`) only when no endpoint is already configured; custom endpoints and
+   telemetry opt-outs are preserved. `PLACEMENT_TELEMETRY_URL` still overrides everything at
+   runtime, and `placement telemetry configure` runs the same idempotent migration.
 
 ## Local Testing
 

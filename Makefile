@@ -8,7 +8,7 @@ BINARY := placementOps
 CMD := ./cmd/placement
 DIST := dist
 VERSION ?= $(shell git describe --tags --exact-match 2>/dev/null || echo dev)
-TELEMETRY_URL ?=
+TELEMETRY_URL ?= https://placementops-telemetry.pradeepmojo1708.workers.dev/v1/event
 LDFLAGS := -s -w -X placement-tracker/internal/updater.Version=$(VERSION)
 ifneq ($(strip $(TELEMETRY_URL)),)
 LDFLAGS += -X placement-tracker/internal/telemetry.DefaultEndpoint=$(TELEMETRY_URL)

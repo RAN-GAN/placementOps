@@ -100,6 +100,7 @@ func TestResolveAndListenPrefersPrimaryPortWhenAvailable(t *testing.T) {
 		URL:                 FormatURL(fallbackPort),
 		InstallID:           "550e8400-e29b-41d4-a716-446655440000",
 		TelemetryEnabled:    &enabled,
+		TelemetryEndpoint:   "https://custom-telemetry.example/v1/event",
 		TelemetryNoticeSeen: true,
 	}); err != nil {
 		t.Fatalf("Save: %v", err)
@@ -122,5 +123,8 @@ func TestResolveAndListenPrefersPrimaryPortWhenAvailable(t *testing.T) {
 	}
 	if !cfg.TelemetryNoticeSeen {
 		t.Fatalf("expected TelemetryNoticeSeen=true preserved")
+	}
+	if cfg.TelemetryEndpoint != "https://custom-telemetry.example/v1/event" {
+		t.Fatalf("expected TelemetryEndpoint preserved, got %q", cfg.TelemetryEndpoint)
 	}
 }

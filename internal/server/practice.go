@@ -8,7 +8,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -37,6 +41,7 @@ type practiceCreateRequest struct {
 type practiceTurnRequest struct {
 	Message string `json:"message"`
 	Start   bool   `json:"start"`
+	Retry   bool   `json:"retry"`
 }
 
 type practiceEvaluateRequest struct {
@@ -75,10 +80,12 @@ func (s *Server) handlePracticeModules(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	av := s.interviewMgr.CheckAvailability(r.Context(), false)
+	agentAv := agent.CheckAvailability(r.Context())
 	writeJSON(w, http.StatusOK, map[string]any{
-		"modules":      practice.Catalog(),
-		"stats":        stats,
-		"voice_status": av,
+		"modules":         practice.Catalog(),
+		"stats":           stats,
+		"voice_status":    av,
+		"agent_available": s.agentPool != nil && agentAv.Available,
 	})
 }
 
@@ -317,8 +324,13 @@ func (s *Server) createPracticeSession(w http.ResponseWriter, r *http.Request) {
 	}
 
 	initialTurns := []models.PracticeTurn{}
-	if mode == "text" && brief != nil && strings.TrimSpace(brief.OpeningLine) != "" {
+	if mod.ID != models.ModulePublicSpeaking && (mode == "text" || mode == "voice") && brief != nil && strings.TrimSpace(brief.OpeningLine) != "" {
 		initialTurns = splitPersonaTurnsWithBrief(mod.ID, brief.OpeningLine, 0, brief)
+	}
+
+	if mode == "voice" && s.agentPool == nil {
+		http.Error(w, "practice agent runner is unavailable", http.StatusServiceUnavailable)
+		return
 	}
 
 	sess := &models.PracticeSession{
@@ -336,46 +348,6 @@ func (s *Server) createPracticeSession(w http.ResponseWriter, r *http.Request) {
 		Turns:          initialTurns,
 		Subscores:      []models.PracticeSubscore{},
 		FeedbackStatus: "pending",
-	}
-
-	if mode == "voice" {
-		av := s.interviewMgr.CheckAvailability(r.Context(), false)
-		if !av.PTYSupported {
-			http.Error(w, av.Error, http.StatusNotImplemented)
-			return
-		}
-		if !av.Available {
-			http.Error(w, av.Error, http.StatusServiceUnavailable)
-			return
-		}
-
-		voicePrompt := practice.BuildVoicePrompt(mod, act, sess, ctxBundle)
-		practiceID := sess.ID
-		moduleID := mod.ID
-		briefCopy := brief
-
-		onEnd := func(ivSess *interview.Session) {
-			s.finalizeVoicePractice(practiceID, moduleID, briefCopy, ivSess)
-		}
-
-		voiceSess, err := s.interviewMgr.Start(r.Context(), interview.SetupContext{
-			Company:              mod.Title,
-			Role:                 act.Title,
-			InterviewFocus:       topic,
-			SystemPromptOverride: voicePrompt,
-		}, nil, onEnd)
-		if err != nil {
-			switch {
-			case errors.Is(err, interview.ErrSessionActive):
-				http.Error(w, err.Error(), http.StatusConflict)
-			case errors.Is(err, interview.ErrPTYUnsupported):
-				http.Error(w, err.Error(), http.StatusNotImplemented)
-			default:
-				http.Error(w, err.Error(), http.StatusInternalServerError)
-			}
-			return
-		}
-		sess.VoiceSessionID = voiceSess.ID()
 	}
 
 	if err := s.repo.CreatePracticeSession(sess); err != nil {
@@ -418,21 +390,36 @@ func (s *Server) finalizeVoicePractice(practiceID string, moduleID models.Practi
 	if endedAt.IsZero() {
 		endedAt = time.Now().UTC()
 	}
-	durationSec := int(endedAt.Sub(ivSess.StartedAt()).Seconds())
-	if durationSec < 0 {
-		durationSec = 0
+	qaDurationSec := int(endedAt.Sub(ivSess.StartedAt()).Seconds())
+	if qaDurationSec < 0 {
+		qaDurationSec = 0
 	}
 
 	rawTurns, _ := ivSess.TranscriptSnapshot()
-	practiceTurns := convertVoiceTurnsToPracticeWithBrief(moduleID, rawTurns, brief)
-	metrics := practice.ComputeTranscriptMetrics(practiceTurns)
+	qaTurns := convertVoiceTurnsToPracticeWithBrief(moduleID, rawTurns, brief)
+
+	var combinedTurns []models.PracticeTurn
+	totalDuration := qaDurationSec
+	if existing, err := s.repo.GetPracticeSession(practiceID); err == nil && existing != nil {
+		if len(existing.Turns) > 0 {
+			combinedTurns = append(combinedTurns, existing.Turns...)
+		}
+		if existing.DurationSeconds > 0 {
+			totalDuration = existing.DurationSeconds + qaDurationSec
+		}
+	}
+	for _, t := range qaTurns {
+		t.Seq = len(combinedTurns) + 1
+		combinedTurns = append(combinedTurns, t)
+	}
+	metrics := practice.ComputeTranscriptMetrics(combinedTurns)
 
 	status := "completed"
 	if ivSess.State() == interview.StateError || ivSess.State() == interview.StateAuthRequired {
 		status = "error"
 	}
 
-	_ = s.repo.UpdatePracticeSessionTurns(practiceID, status, durationSec, practiceTurns, metrics)
+	_ = s.repo.UpdatePracticeSessionTurns(practiceID, status, totalDuration, combinedTurns, metrics)
 
 	if ivSess.EndReason() == "server_shutdown" {
 		return
@@ -537,10 +524,16 @@ func (s *Server) handlePracticeSessionRoutes(w http.ResponseWriter, r *http.Requ
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}
+			_ = os.RemoveAll(filepath.Join(filepath.Dir(s.profilePath), "data", "uploads", "practice_audio", id))
 			writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
 		default:
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		}
+		return
+	}
+
+	if len(parts) == 3 && parts[1] == "audio" {
+		s.handlePracticeAudioFile(w, r, id, parts[2])
 		return
 	}
 
@@ -552,6 +545,10 @@ func (s *Server) handlePracticeSessionRoutes(w http.ResponseWriter, r *http.Requ
 	switch action {
 	case "turn":
 		s.handlePracticeTurn(w, r, id)
+	case "audio-turn":
+		s.handlePracticeAudioTurn(w, r, id)
+	case "qa-voice":
+		s.handlePracticeQAVoice(w, r, id)
 	case "evaluate":
 		s.handlePracticeEvaluate(w, r, id)
 	case "stop":
@@ -585,12 +582,14 @@ func (s *Server) handlePracticeTurn(w http.ResponseWriter, r *http.Request, id s
 	}
 
 	userMsg := strings.TrimSpace(req.Message)
-	if !req.Start && userMsg == "" {
+	if !req.Start && !req.Retry && userMsg == "" {
 		http.Error(w, "message is required", http.StatusBadRequest)
 		return
 	}
 
-	if userMsg != "" {
+	if req.Retry && userMsg == "" && len(sess.Turns) > 0 && sess.Turns[len(sess.Turns)-1].Speaker == "candidate" {
+		userMsg = strings.TrimSpace(sess.Turns[len(sess.Turns)-1].Text)
+	} else if userMsg != "" {
 		sess.Turns = append(sess.Turns, models.PracticeTurn{
 			Seq:       len(sess.Turns) + 1,
 			Speaker:   "candidate",
@@ -611,15 +610,7 @@ func (s *Server) handlePracticeTurn(w http.ResponseWriter, r *http.Request, id s
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
 
-	var ctxBundle practice.ContextBundle
-	if sess.PlacementID != nil && *sess.PlacementID > 0 {
-		if p, pErr := s.repo.GetPlacement(*sess.PlacementID); pErr == nil {
-			ctxBundle.DriveSummary = formatDriveSummary(p)
-		}
-	}
-	ctxBundle.ProfileSummary = s.loadInterviewProfileSummary()
-	_, resumeText, _ := s.resolveDefaultResume()
-	ctxBundle.ResumeSummary = resumeText
+	ctxBundle := s.buildPracticeContextBundle(sess.PlacementID)
 
 	warmResume := strings.TrimSpace(sess.ConversationID) != ""
 	preamble := ""
@@ -681,10 +672,20 @@ func splitPersonaTurns(moduleID models.PracticeModuleID, text string, seqStart i
 func splitPersonaTurnsWithBrief(moduleID models.PracticeModuleID, text string, seqStart int, brief *models.PracticeBrief) []models.PracticeTurn {
 	now := time.Now().UnixMilli()
 	if moduleID != models.ModuleGroupDiscussion {
+		speaker := "stakeholder"
+		fallback := "Partner"
+		switch moduleID {
+		case models.ModuleCommunication, models.ModulePublicSpeaking:
+			speaker = "coach"
+			fallback = "Coach"
+		case models.ModuleInterviewEtiquette:
+			speaker = "coach"
+			fallback = "HR Panel"
+		}
 		return []models.PracticeTurn{{
 			Seq:       seqStart + 1,
-			Speaker:   "stakeholder",
-			Label:     personaLabelFromBrief(brief, "Partner"),
+			Speaker:   speaker,
+			Label:     personaLabelFromBrief(brief, fallback),
 			Text:      text,
 			Timestamp: now,
 		}}
@@ -737,6 +738,358 @@ func splitPersonaTurnsWithBrief(moduleID models.PracticeModuleID, text string, s
 		}}
 	}
 	return out
+}
+
+func (s *Server) buildPracticeContextBundle(placementID *int64) practice.ContextBundle {
+	var ctxBundle practice.ContextBundle
+	if placementID != nil && *placementID > 0 {
+		if p, err := s.repo.GetPlacement(*placementID); err == nil {
+			ctxBundle.DriveSummary = formatDriveSummary(p)
+		}
+	}
+	ctxBundle.ProfileSummary = s.loadInterviewProfileSummary()
+	_, resumeText, _ := s.resolveDefaultResume()
+	ctxBundle.ResumeSummary = resumeText
+	return ctxBundle
+}
+
+var allowedPracticeAudioExts = map[string]bool{
+	".wav":  true,
+	".webm": true,
+	".ogg":  true,
+	".mp3":  true,
+	".m4a":  true,
+	".mp4":  true,
+}
+
+func mimeForAudioExt(ext string) string {
+	switch strings.ToLower(ext) {
+	case ".wav":
+		return "audio/wav"
+	case ".webm":
+		return "audio/webm"
+	case ".ogg":
+		return "audio/ogg"
+	case ".mp3":
+		return "audio/mpeg"
+	case ".m4a", ".mp4":
+		return "audio/mp4"
+	default:
+		return "application/octet-stream"
+	}
+}
+
+func maybeTranscodeToWav(ctx context.Context, srcPath string) (string, bool) {
+	ext := strings.ToLower(filepath.Ext(srcPath))
+	if ext == ".wav" {
+		return srcPath, false
+	}
+	ffmpegBin, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		return srcPath, false
+	}
+	wavPath := strings.TrimSuffix(srcPath, ext) + ".wav"
+	tCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(tCtx, ffmpegBin, "-y", "-i", srcPath, "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", wavPath)
+	if out, runErr := cmd.CombinedOutput(); runErr != nil {
+		_ = out
+		_ = os.Remove(wavPath)
+		return srcPath, false
+	}
+	_ = os.Remove(srcPath)
+	return wavPath, true
+}
+
+func (s *Server) handlePracticeAudioTurn(w http.ResponseWriter, r *http.Request, id string) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if s.agentPool == nil {
+		http.Error(w, "practice agent runner is unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	sess, err := s.repo.GetPracticeSession(id)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	mod, ok := practice.LookupModule(sess.ModuleID)
+	if !ok {
+		http.Error(w, "unknown module", http.StatusBadRequest)
+		return
+	}
+	act := practice.LookupActivity(mod, sess.ActivityType)
+
+	r.Body = http.MaxBytesReader(w, r.Body, 25<<20)
+	if err := r.ParseMultipartForm(10 << 20); err != nil {
+		http.Error(w, "failed to parse audio upload: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	defer r.MultipartForm.RemoveAll()
+
+	fhList := r.MultipartForm.File["audio"]
+	if len(fhList) == 0 {
+		http.Error(w, "audio file is required", http.StatusBadRequest)
+		return
+	}
+	fh := fhList[0]
+	ext := strings.ToLower(filepath.Ext(fh.Filename))
+	if ext == "" {
+		ext = ".wav"
+	}
+	if !allowedPracticeAudioExts[ext] {
+		http.Error(w, fmt.Sprintf("unsupported audio format: %s", ext), http.StatusBadRequest)
+		return
+	}
+
+	durationSec, _ := strconv.Atoi(strings.TrimSpace(r.FormValue("duration_seconds")))
+	if durationSec < 0 {
+		durationSec = 0
+	}
+	prepNotes := strings.TrimSpace(r.FormValue("prep_notes"))
+
+	audioDir := filepath.Join(filepath.Dir(s.profilePath), "data", "uploads", "practice_audio", id)
+	if err := os.MkdirAll(audioDir, 0o755); err != nil {
+		http.Error(w, "failed to prepare audio directory: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	turnNum := len(sess.Turns) + 1
+	filename := fmt.Sprintf("turn-%d-%d%s", turnNum, time.Now().UnixMilli(), ext)
+	savedPath := filepath.Join(audioDir, filename)
+
+	srcFile, err := fh.Open()
+	if err != nil {
+		http.Error(w, "failed to read uploaded audio: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	dstFile, err := os.OpenFile(savedPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	if err != nil {
+		srcFile.Close()
+		http.Error(w, "failed to save audio file: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	written, copyErr := io.Copy(dstFile, srcFile)
+	srcFile.Close()
+	closeErr := dstFile.Close()
+	if copyErr != nil || closeErr != nil || written == 0 {
+		_ = os.Remove(savedPath)
+		http.Error(w, "uploaded audio is empty or unreadable", http.StatusBadRequest)
+		return
+	}
+
+	if transcodedPath, ok := maybeTranscodeToWav(r.Context(), savedPath); ok {
+		savedPath = transcodedPath
+		filename = filepath.Base(transcodedPath)
+		ext = ".wav"
+		if info, statErr := os.Stat(savedPath); statErr == nil {
+			written = info.Size()
+		}
+	}
+
+	ctxBundle := s.buildPracticeContextBundle(sess.PlacementID)
+	warmResume := strings.TrimSpace(sess.ConversationID) != ""
+	preamble := ""
+	if !warmResume {
+		preamble = practice.BuildAudioTurnSystemPreamble(mod, act, sess, ctxBundle)
+	}
+	prompt := practice.BuildAudioTurnPrompt(mod, sess, durationSec, prepNotes, warmResume)
+
+	turnCtx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+	defer cancel()
+
+	res, runErr := s.agentPool.RunTurn(turnCtx, agent.Options{
+		SystemPreamble: preamble,
+		Prompt:         prompt,
+		ConversationID: sess.ConversationID,
+		Cwd:            filepath.Dir(s.profilePath),
+		Attachments: []models.UploadedFile{{
+			Name: filename,
+			Path: savedPath,
+			Type: mimeForAudioExt(ext),
+			Size: written,
+		}},
+	}, func(agent.Event) {})
+
+	if runErr != nil || res == nil || strings.TrimSpace(res.Response) == "" {
+		_ = os.Remove(savedPath)
+		msg := "Could not analyze recorded audio."
+		if runErr != nil {
+			msg = runErr.Error()
+		}
+		http.Error(w, msg, http.StatusServiceUnavailable)
+		return
+	}
+
+	if res.ConversationID != "" && res.ConversationID != sess.ConversationID {
+		sess.ConversationID = res.ConversationID
+		_ = s.repo.UpdatePracticeConversationID(sess.ID, res.ConversationID)
+	}
+
+	parsed := practice.ParseAudioTurnResponse(res.Response)
+	if strings.TrimSpace(parsed.Transcript) == "" {
+		_ = os.Remove(savedPath)
+		http.Error(w, "No speech detected in the recording. Please check your microphone and try again.", http.StatusUnprocessableEntity)
+		return
+	}
+
+	now := time.Now().UnixMilli()
+	audioURL := fmt.Sprintf("/api/practice/sessions/%s/audio/%s", url.PathEscape(id), url.PathEscape(filename))
+	candTurn := models.PracticeTurn{
+		Seq:              len(sess.Turns) + 1,
+		Speaker:          "candidate",
+		Label:            "You",
+		Text:             parsed.Transcript,
+		Timestamp:        now,
+		AudioURL:         audioURL,
+		AudioDurationSec: durationSec,
+	}
+	sess.Turns = append(sess.Turns, candTurn)
+
+	var replyTurns []models.PracticeTurn
+	if strings.TrimSpace(parsed.Reply) != "" {
+		replyTurns = splitPersonaTurnsWithBrief(sess.ModuleID, parsed.Reply, len(sess.Turns), sess.Brief)
+		sess.Turns = append(sess.Turns, replyTurns...)
+	}
+
+	if notes := strings.TrimSpace(parsed.DeliveryNotes); notes != "" {
+		mergedCtx := strings.TrimSpace(sess.PromptContext)
+		if mergedCtx != "" {
+			mergedCtx += "\n"
+		}
+		mergedCtx += fmt.Sprintf("[Audio Delivery Observations — Turn %d]\n%s", candTurn.Seq, notes)
+		sess.PromptContext = mergedCtx
+		_ = s.repo.UpdatePracticePromptContext(sess.ID, mergedCtx)
+	}
+
+	totalDur := sess.DurationSeconds + durationSec
+	metrics := practice.ComputeTranscriptMetrics(sess.Turns)
+	nextStatus := "active"
+	if parsed.Completed {
+		nextStatus = "completed"
+	}
+	_ = s.repo.UpdatePracticeSessionTurns(sess.ID, nextStatus, totalDur, sess.Turns, metrics)
+
+	updated, err := s.repo.GetPracticeSession(sess.ID)
+	if err != nil {
+		updated = sess
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"session":        updated,
+		"candidate_turn": candTurn,
+		"reply_turns":    replyTurns,
+		"delivery_notes": parsed.DeliveryNotes,
+		"ask_questions":  parsed.AskQuestions,
+		"questions":      parsed.Questions,
+		"completed":      parsed.Completed,
+	})
+}
+
+type practiceQAVoiceRequest struct {
+	Questions []string `json:"questions"`
+}
+
+func (s *Server) handlePracticeQAVoice(w http.ResponseWriter, r *http.Request, id string) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	sess, err := s.repo.GetPracticeSession(id)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	mod, ok := practice.LookupModule(sess.ModuleID)
+	if !ok {
+		http.Error(w, "unknown module", http.StatusBadRequest)
+		return
+	}
+	act := practice.LookupActivity(mod, sess.ActivityType)
+
+	var req practiceQAVoiceRequest
+	if r.Body != nil {
+		_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 128*1024)).Decode(&req)
+	}
+
+	av := s.interviewMgr.CheckAvailability(r.Context(), false)
+	if !av.PTYSupported {
+		http.Error(w, av.Error, http.StatusNotImplemented)
+		return
+	}
+	if !av.Available {
+		http.Error(w, av.Error, http.StatusServiceUnavailable)
+		return
+	}
+
+	var speechParts []string
+	for _, t := range sess.Turns {
+		if t.Speaker == "candidate" && strings.TrimSpace(t.Text) != "" {
+			speechParts = append(speechParts, strings.TrimSpace(t.Text))
+		}
+	}
+	speechTranscript := strings.Join(speechParts, "\n")
+
+	ctxBundle := s.buildPracticeContextBundle(sess.PlacementID)
+	qaPrompt := practice.BuildPublicSpeakingQAVoicePrompt(mod, act, sess, speechTranscript, req.Questions, ctxBundle)
+
+	practiceID := sess.ID
+	moduleID := mod.ID
+	briefCopy := sess.Brief
+	onEnd := func(ivSess *interview.Session) {
+		s.finalizeVoicePractice(practiceID, moduleID, briefCopy, ivSess)
+	}
+
+	voiceSess, err := s.interviewMgr.Start(r.Context(), interview.SetupContext{
+		Company:              mod.Title,
+		Role:                 act.Title + " Q&A",
+		InterviewFocus:       sess.Topic,
+		SystemPromptOverride: qaPrompt,
+	}, nil, onEnd)
+	if err != nil {
+		switch {
+		case errors.Is(err, interview.ErrSessionActive):
+			http.Error(w, err.Error(), http.StatusConflict)
+		case errors.Is(err, interview.ErrPTYUnsupported):
+			http.Error(w, err.Error(), http.StatusNotImplemented)
+		default:
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+		}
+		return
+	}
+
+	_ = s.repo.UpdatePracticeVoiceSessionID(sess.ID, voiceSess.ID())
+	updated, err := s.repo.GetPracticeSession(sess.ID)
+	if err != nil {
+		updated = sess
+		updated.VoiceSessionID = voiceSess.ID()
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"session":          updated,
+		"voice_session_id": voiceSess.ID(),
+	})
+}
+
+func (s *Server) handlePracticeAudioFile(w http.ResponseWriter, r *http.Request, id, rawFilename string) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	cleanName := filepath.Base(strings.TrimSpace(rawFilename))
+	if cleanName == "" || cleanName == "." || cleanName == ".." || strings.ContainsAny(cleanName, `/\`) {
+		http.NotFound(w, r)
+		return
+	}
+	baseDir := filepath.Join(filepath.Dir(s.profilePath), "data", "uploads", "practice_audio", filepath.Base(id))
+	fullPath := filepath.Join(baseDir, cleanName)
+	info, err := os.Stat(fullPath)
+	if err != nil || info.IsDir() {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", mimeForAudioExt(filepath.Ext(cleanName)))
+	http.ServeFile(w, r, fullPath)
 }
 
 func (s *Server) handlePracticeEvaluate(w http.ResponseWriter, r *http.Request, id string) {

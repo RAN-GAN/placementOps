@@ -18,13 +18,18 @@ import (
 	"placement-tracker/internal/updater"
 )
 
-// DefaultEndpoint is the Cloudflare Worker ingestion URL.
-// It can be set at build time via:
+// DefaultTelemetryEndpoint is the production Cloudflare Worker ingestion URL.
+// The worker accepts events at POST /v1/event.
+const DefaultTelemetryEndpoint = "https://placementops-telemetry.pradeepmojo1708.workers.dev/v1/event"
+
+// DefaultEndpoint is the Cloudflare Worker ingestion URL used when neither
+// config.json (telemetry_endpoint) nor PLACEMENT_TELEMETRY_URL provides one.
+// It can be overridden at build time via:
 //
 //	-ldflags "-X placement-tracker/internal/telemetry.DefaultEndpoint=https://.../v1/event"
 //
 // or overridden at runtime via PLACEMENT_TELEMETRY_URL.
-var DefaultEndpoint = ""
+var DefaultEndpoint = DefaultTelemetryEndpoint
 
 const defaultHTTPTimeout = 1500 * time.Millisecond
 
@@ -116,13 +121,28 @@ func newWithVersion(dataDir, version string, httpClient *http.Client) *Client {
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: defaultHTTPTimeout}
 	}
+	debug := isTruthyEnv("PLACEMENT_TELEMETRY_DEBUG")
+
+	cfg, cfgErr := config.Load(dataDir)
+	if cfgErr == nil && strings.TrimSpace(cfg.TelemetryEndpoint) == "" {
+		if def := strings.TrimSpace(DefaultEndpoint); def != "" {
+			cfg.TelemetryEndpoint = def
+			// Migrate existing installations on first run after an update.
+			if _, statErr := os.Stat(config.ConfigPath(dataDir)); statErr == nil {
+				if err := config.Save(dataDir, cfg); err != nil && debug {
+					fmt.Fprintf(os.Stderr, "[telemetry] save endpoint failed: %v\n", err)
+				}
+			}
+		}
+	}
 	endpoint := strings.TrimSpace(os.Getenv("PLACEMENT_TELEMETRY_URL"))
+	if endpoint == "" {
+		endpoint = strings.TrimSpace(cfg.TelemetryEndpoint)
+	}
 	if endpoint == "" {
 		endpoint = strings.TrimSpace(DefaultEndpoint)
 	}
-	debug := isTruthyEnv("PLACEMENT_TELEMETRY_DEBUG")
 
-	cfg, _ := config.Load(dataDir)
 	cfgEnabled := true
 	if cfg.TelemetryEnabled != nil {
 		cfgEnabled = *cfg.TelemetryEnabled
@@ -144,6 +164,28 @@ func newWithVersion(dataDir, version string, httpClient *http.Client) *Client {
 		c.ensureInstallIDLocked(&cfg)
 	}
 	return c
+}
+
+// EnsureEndpoint persists the default ingestion endpoint into config.json when
+// telemetry_endpoint is missing. Existing custom endpoints and opt-outs are
+// preserved untouched.
+func EnsureEndpoint(dataDir string) (endpoint string, changed bool, err error) {
+	cfg, err := config.Load(dataDir)
+	if err != nil {
+		return "", false, err
+	}
+	if existing := strings.TrimSpace(cfg.TelemetryEndpoint); existing != "" {
+		return existing, false, nil
+	}
+	def := strings.TrimSpace(DefaultEndpoint)
+	if def == "" {
+		return "", false, nil
+	}
+	cfg.TelemetryEndpoint = def
+	if err := config.Save(dataDir, cfg); err != nil {
+		return "", false, err
+	}
+	return def, true, nil
 }
 
 func (c *Client) recomputeLocked() {

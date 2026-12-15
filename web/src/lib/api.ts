@@ -12,6 +12,7 @@ import {
   PracticeModuleID,
   PracticeModulesResponse,
   PracticeSession,
+  PracticeTurn,
   ResumeBundle,
   ResumeMeta,
   ResumeRecord,
@@ -47,6 +48,15 @@ export async function uploadFiles(files: File[] | FileList): Promise<UploadedFil
   const res = await fetch('/api/upload', { method: 'POST', body: form });
   if (!res.ok) throw await errorFromResponse(res);
   return (await res.json()) as UploadedFile[];
+}
+
+export async function quitServer(pause = true): Promise<void> {
+  const res = await fetch('/api/quit', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ pause }),
+  });
+  if (!res.ok) throw await errorFromResponse(res);
 }
 
 export async function fetchAgentStatus(): Promise<AgentStatus> {
@@ -530,7 +540,7 @@ export async function createPracticeSession(payload: {
 
 export async function streamPracticeTurn(
   sessionId: string,
-  payload: { message?: string; start?: boolean },
+  payload: { message?: string; start?: boolean; retry?: boolean },
   handlers: AgentStreamHandlers,
 ): Promise<void> {
   const res = await fetch(`/api/practice/sessions/${encodeURIComponent(sessionId)}/turn`, {
@@ -568,4 +578,48 @@ export async function deletePracticeSession(id: string): Promise<void> {
     method: 'DELETE',
   });
   if (!res.ok) throw await errorFromResponse(res);
+}
+
+export interface PracticeAudioTurnResponse {
+  session: PracticeSession;
+  candidate_turn: PracticeTurn;
+  reply_turns: PracticeTurn[];
+  delivery_notes?: string;
+  ask_questions?: boolean;
+  questions?: string[];
+  completed?: boolean;
+}
+
+export async function submitPracticeAudioTurn(
+  sessionId: string,
+  audioBlob: Blob,
+  filename: string,
+  durationSeconds: number,
+  prepNotes?: string,
+): Promise<PracticeAudioTurnResponse> {
+  const form = new FormData();
+  form.append('audio', audioBlob, filename);
+  form.append('duration_seconds', String(Math.max(0, Math.round(durationSeconds))));
+  if (prepNotes && prepNotes.trim()) {
+    form.append('prep_notes', prepNotes.trim());
+  }
+  const res = await fetch(`/api/practice/sessions/${encodeURIComponent(sessionId)}/audio-turn`, {
+    method: 'POST',
+    body: form,
+  });
+  if (!res.ok) throw await errorFromResponse(res);
+  return (await res.json()) as PracticeAudioTurnResponse;
+}
+
+export async function startPracticeQAVoice(
+  sessionId: string,
+  questions: string[],
+): Promise<{ session: PracticeSession; voice_session_id: string }> {
+  const res = await fetch(`/api/practice/sessions/${encodeURIComponent(sessionId)}/qa-voice`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ questions }),
+  });
+  if (!res.ok) throw await errorFromResponse(res);
+  return (await res.json()) as { session: PracticeSession; voice_session_id: string };
 }

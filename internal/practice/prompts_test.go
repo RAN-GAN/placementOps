@@ -132,3 +132,57 @@ func TestBriefGeneratorParsingAndWarmPrompt(t *testing.T) {
 		t.Fatalf("expected calibrated evidence requirement & dossier in evaluator prompt:\n%s", eval)
 	}
 }
+
+func TestCatalogPublicSpeakingTimings(t *testing.T) {
+	mod, ok := LookupModule(models.ModulePublicSpeaking)
+	if !ok {
+		t.Fatalf("missing public_speaking module")
+	}
+	imp := LookupActivity(mod, "impromptu_speech")
+	if imp.PrepSeconds != 60 || imp.SpeakSeconds != 120 {
+		t.Fatalf("expected impromptu_speech 60s prep / 120s speak, got %ds / %ds", imp.PrepSeconds, imp.SpeakSeconds)
+	}
+	pres := LookupActivity(mod, "structured_presentation")
+	if pres.PrepSeconds != 60 || pres.SpeakSeconds != 180 {
+		t.Fatalf("expected structured_presentation 60s prep / 180s speak, got %ds / %ds", pres.PrepSeconds, pres.SpeakSeconds)
+	}
+}
+
+func TestAudioTurnPromptAndParser(t *testing.T) {
+	mod, _ := LookupModule(models.ModulePublicSpeaking)
+	act := LookupActivity(mod, "impromptu_speech")
+	sess := &models.PracticeSession{
+		ID:           "pr-ps-1",
+		ModuleID:     mod.ID,
+		ActivityType: act.ID,
+		Topic:        "Why clear writing beats raw coding speed",
+		Difficulty:   "Standard",
+	}
+
+	sys := BuildAudioTurnSystemPreamble(mod, act, sess, ContextBundle{})
+	if !strings.Contains(sys, "[ASK_QUESTIONS]") || !strings.Contains(sys, "read_file") {
+		t.Fatalf("expected [ASK_QUESTIONS] and read_file rules in audio preamble:\n%s", sys)
+	}
+
+	prompt := BuildAudioTurnPrompt(mod, sess, 120, "Hook -> 3 points -> close", false)
+	if !strings.Contains(prompt, "120 seconds") || !strings.Contains(prompt, "Hook -> 3 points -> close") {
+		t.Fatalf("expected duration & prep notes in audio turn prompt:\n%s", prompt)
+	}
+
+	rawAsk := "```json\n{\"transcript\": \"Um clear writing scales teams faster than raw speed.\", \"delivery_notes\": \"Calm pace, slight hesitation at start.\", \"reply\": \"Great opening hook. [ASK_QUESTIONS] How do you prevent docs from going stale?\", \"ask_questions\": true, \"questions\": [\"How do you prevent docs from going stale?\"], \"completed\": false}\n```"
+	parsedAsk := ParseAudioTurnResponse(rawAsk)
+	if !parsedAsk.AskQuestions || parsedAsk.Completed || len(parsedAsk.Questions) != 1 || strings.Contains(parsedAsk.Reply, "[ASK_QUESTIONS]") {
+		t.Fatalf("unexpected parsed ask_questions result: %+v", parsedAsk)
+	}
+
+	rawDone := "```json\n{\"transcript\": \"Writing clarifies trade-offs before coding starts.\", \"delivery_notes\": \"Crisp and confident.\", \"reply\": \"Well-rounded talk!\", \"ask_questions\": false, \"questions\": [], \"completed\": true}\n```"
+	parsedDone := ParseAudioTurnResponse(rawDone)
+	if parsedDone.AskQuestions || !parsedDone.Completed || parsedDone.Transcript == "" {
+		t.Fatalf("unexpected parsed completed result: %+v", parsedDone)
+	}
+
+	qaPrompt := BuildPublicSpeakingQAVoicePrompt(mod, act, sess, parsedAsk.Transcript, parsedAsk.Questions, ContextBundle{})
+	if !strings.Contains(qaPrompt, "How do you prevent docs from going stale?") || !strings.Contains(qaPrompt, "[END_INTERVIEW]") || !strings.Contains(qaPrompt, "ALREADY delivered") {
+		t.Fatalf("unexpected QA voice prompt:\n%s", qaPrompt)
+	}
+}

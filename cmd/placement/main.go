@@ -21,6 +21,7 @@ import (
 	"placement-tracker/internal/config"
 	"placement-tracker/internal/db"
 	"placement-tracker/internal/defaults"
+	"placement-tracker/internal/lifecycle"
 	"placement-tracker/internal/models"
 	"placement-tracker/internal/server"
 	"placement-tracker/internal/telemetry"
@@ -128,6 +129,10 @@ Usage:
 
 Commands:
   web                  Launch embedded React web dashboard server + system tray
+  quit                 Gracefully stop the running dashboard/server (alias: stop)
+  start                Start the dashboard/server
+  pause                Stop PlacementOps and disable auto-start (exam mode)
+  resume               Re-enable auto-start and start PlacementOps
   url                  Print saved placement.localhost URL from config.json
   record               Record or update a placement notice (JSON from flag, file, or stdin)
   update               Update an existing placement by ID (JSON from flag, file, or stdin)
@@ -141,7 +146,7 @@ Commands:
   export               Export data bundle (profile+db+data+reports+uploads) as zip
   import               Import data bundle zip into data dir
   self-update          Check for and install the latest release from GitHub
-  telemetry            View or toggle anonymous usage telemetry (status|on|off)
+  telemetry            View, configure, or toggle anonymous usage telemetry (status|on|off|configure)
   version              Show current placementOps binary version
   help                 Show help information
 
@@ -149,6 +154,9 @@ Flags for 'web':
   --port <port>        Port to serve on (env: PLACEMENT_PORT, 0 = auto: config, 80, 8080, 1708)
   --host <host>        Host to bind on (env: PLACEMENT_HOST, default: 127.0.0.1)
   --no-tray            Disable system tray icon (env: PLACEMENT_NO_TRAY=1)
+
+Flags for 'quit':
+  --pause              Also disable auto-start (same as 'pause')
 
 Flags for 'record' / 'update':
   --id <id>            Placement ID (for 'update', or passed as first positional arg)
@@ -170,6 +178,7 @@ Environment:
   PLACEMENT_UPDATE_INTERVAL Auto-update check interval (e.g. 6h, default: 6h)
   PLACEMENT_UPDATE_REPO    Override GitHub owner/repo for updates (default: RAN-GAN/placementOps)
   PLACEMENT_TELEMETRY      Set to 0/false/off to disable anonymous usage telemetry (also respects DO_NOT_TRACK=1)
+  PLACEMENT_TELEMETRY_URL  Override the telemetry ingestion endpoint (default is built in)
   AGY_BIN / AGY_PATH       Override path to agy CLI`)
 }
 
@@ -216,9 +225,16 @@ func main() {
 	case "help":
 		printUsage()
 		return
+	case "quit", "stop", "start", "pause", "resume":
+		tel.Track(telemetry.Event{Event: telemetry.EventCLICommand, Command: command})
+		if err := runLifecycleCommand(command, rootDir, cmdArgs); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			os.Exit(1)
+		}
+		return
 	case "telemetry":
 		_ = ensureDataLayout(rootDir)
-		runTelemetryCommand(tel, cmdArgs)
+		runTelemetryCommand(tel, rootDir, cmdArgs)
 		return
 	case "version", "--version", "-v":
 		tel.Track(telemetry.Event{Event: telemetry.EventCLICommand, Command: "version"})
@@ -306,7 +322,13 @@ func main() {
 			fmt.Fprintf(os.Stderr, "Failed to bind web port: %v\n", err)
 			os.Exit(1)
 		}
+		if _, _, endpointErr := telemetry.EnsureEndpoint(rootDir); endpointErr != nil {
+			fmt.Fprintf(os.Stderr, "[telemetry] warning: could not persist default endpoint: %v\n", endpointErr)
+		}
 		config.SyncExistingShortcuts(cfg.URL)
+		if err := lifecycle.WritePID(rootDir); err != nil {
+			fmt.Fprintf(os.Stderr, "[warn] could not write PID file: %v\n", err)
+		}
 
 		srv := server.NewServer(repo, profilePath, cfg.Host, cfg.Port)
 		if m, mErr := repo.GetMetrics(); mErr == nil && m != nil {
@@ -350,8 +372,16 @@ func main() {
 				srv.Close()
 				tel.Flush(500 * time.Millisecond)
 				_ = database.Close()
+				lifecycle.RemovePID(rootDir)
 			})
 		}
+
+		srv.SetQuitHook(func(pause bool) {
+			if err := lifecycle.PrepareDashboardQuit(rootDir, pause); err != nil {
+				fmt.Fprintf(os.Stderr, "[quit] warning: could not prepare shutdown: %v\n", err)
+			}
+			shutdown()
+		})
 
 		if !*noTray {
 			webURL := cfg.URL
@@ -388,6 +418,7 @@ func main() {
 			}
 			fmt.Fprintf(os.Stderr, "Server error: %v\n", err)
 			srv.Close()
+			lifecycle.RemovePID(rootDir)
 			os.Exit(1)
 		}
 		cancelUpdate()
@@ -397,6 +428,7 @@ func main() {
 		if updateReady.Load() {
 			srv.Close()
 			_ = database.Close()
+			lifecycle.RemovePID(rootDir)
 			if err := updater.Relaunch(updater.RestartOptions{}); err != nil {
 				fmt.Fprintf(os.Stderr, "Failed to relaunch after update: %v\n", err)
 				os.Exit(1)
@@ -721,7 +753,7 @@ func validateStatus(s models.PlacementStatus) error {
 	return fmt.Errorf("invalid status %q (use: Discovered, Applied, OA Scheduled, Interview, Offer, Rejected)", s)
 }
 
-func runTelemetryCommand(tel *telemetry.Client, args []string) {
+func runTelemetryCommand(tel *telemetry.Client, rootDir string, args []string) {
 	sub := "status"
 	if len(args) > 0 {
 		sub = strings.ToLower(strings.TrimSpace(args[0]))
@@ -731,12 +763,26 @@ func runTelemetryCommand(tel *telemetry.Client, args []string) {
 		st := tel.Status()
 		fmt.Printf("Telemetry enabled : %v (%s)\n", st.Enabled, st.Reason)
 		fmt.Printf("Config preference : %v\n", st.ConfigEnabled)
+		fmt.Printf("Endpoint configured: %v\n", st.Configured)
 		if st.InstallID != "" {
 			fmt.Printf("Install ID        : %s\n", st.InstallID)
 		} else {
 			fmt.Printf("Install ID        : (not generated)\n")
 		}
 		fmt.Println("Opt out anytime   : placement telemetry off | PLACEMENT_TELEMETRY=0 | DO_NOT_TRACK=1")
+	case "configure", "ensure", "migrate":
+		endpoint, changed, err := telemetry.EnsureEndpoint(rootDir)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Failed to configure telemetry endpoint: %v\n", err)
+			os.Exit(1)
+		}
+		if changed {
+			fmt.Printf("✓ Telemetry endpoint configured: %s\n", endpoint)
+		} else if endpoint != "" {
+			fmt.Printf("✓ Existing telemetry endpoint preserved: %s\n", endpoint)
+		} else {
+			fmt.Println("Telemetry endpoint is not configured; existing settings were left unchanged.")
+		}
 	case "on", "enable":
 		t := true
 		st, err := tel.SetPreferences(&t, &t)
@@ -755,8 +801,55 @@ func runTelemetryCommand(tel *telemetry.Client, args []string) {
 		}
 		fmt.Println("✓ Anonymous telemetry disabled")
 	default:
-		fmt.Fprintf(os.Stderr, "Usage: placement telemetry [status|on|off]\n")
+		fmt.Fprintf(os.Stderr, "Usage: placement telemetry [status|on|off|configure]\n")
 		os.Exit(1)
+	}
+}
+
+func runLifecycleCommand(command, rootDir string, args []string) error {
+	_ = os.MkdirAll(rootDir, 0755)
+	switch command {
+	case "quit", "stop":
+		fs := flag.NewFlagSet(command, flag.ContinueOnError)
+		pause := fs.Bool("pause", false, "Also disable auto-start")
+		if err := fs.Parse(args); err != nil {
+			return err
+		}
+		if *pause {
+			if err := lifecycle.Pause(rootDir); err != nil {
+				return err
+			}
+			fmt.Println("✓ PlacementOps stopped and auto-start paused (exam mode).")
+			fmt.Println("  Resume anytime with: placement resume")
+			return nil
+		}
+		if err := lifecycle.Quit(rootDir); err != nil {
+			return err
+		}
+		fmt.Println("✓ PlacementOps stopped. It is now safe to open your exam browser.")
+		fmt.Println("  Start again with: placement start")
+		return nil
+	case "start":
+		if err := lifecycle.Start(rootDir); err != nil {
+			return err
+		}
+		fmt.Printf("✓ PlacementOps started at %s\n", lifecycle.URL(rootDir))
+		return nil
+	case "pause":
+		if err := lifecycle.Pause(rootDir); err != nil {
+			return err
+		}
+		fmt.Println("✓ PlacementOps stopped and auto-start paused (exam mode).")
+		fmt.Println("  Resume anytime with: placement resume")
+		return nil
+	case "resume":
+		if err := lifecycle.Resume(rootDir); err != nil {
+			return err
+		}
+		fmt.Printf("✓ PlacementOps resumed at %s (auto-start re-enabled).\n", lifecycle.URL(rootDir))
+		return nil
+	default:
+		return fmt.Errorf("unknown lifecycle command %q", command)
 	}
 }
 
@@ -804,6 +897,15 @@ func runDoctor(tel *telemetry.Client, rootDir, dbPath, profilePath string) {
 		check("agy", true, path)
 	} else {
 		check("agy", false, "not found in PATH (optional; set AGY_BIN/AGY_PATH)")
+	}
+
+	// service lifecycle check
+	if lifecycle.IsRunning(rootDir) {
+		check("service", true, fmt.Sprintf("running via %s", lifecycle.ServiceManager()))
+	} else if lifecycle.IsPaused(rootDir) {
+		check("service", true, "stopped (exam mode paused; auto-start disabled)")
+	} else {
+		check("service", true, fmt.Sprintf("stopped (auto-start enabled=%v)", lifecycle.AutostartEnabled(rootDir)))
 	}
 
 	st := tel.Status()

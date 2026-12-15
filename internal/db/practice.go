@@ -166,6 +166,20 @@ func (r *Repository) UpdatePracticeConversationID(id, conversationID string) err
 	return nil
 }
 
+// UpdatePracticeVoiceSessionID stores the live voice PTY session ID (e.g. for Public Speaking Q&A).
+func (r *Repository) UpdatePracticeVoiceSessionID(id, voiceSessionID string) error {
+	_, err := r.db.Exec(`
+		UPDATE practice_sessions
+		SET voice_session_id = ?, updated_at = CURRENT_TIMESTAMP
+		WHERE id = ?`,
+		strings.TrimSpace(voiceSessionID), id,
+	)
+	if err != nil {
+		return fmt.Errorf("failed to update practice voice_session_id: %w", err)
+	}
+	return nil
+}
+
 // UpdatePracticePromptContext updates prompt_context (e.g. appending self-audit checklist notes).
 func (r *Repository) UpdatePracticePromptContext(id, promptContext string) error {
 	_, err := r.db.Exec(`

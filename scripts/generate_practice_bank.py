@@ -490,7 +490,7 @@ def gen_impromptu_speech() -> list[dict[str, Any]]:
             "tags": ["impromptu", "speaking", "structure"],
             "brief": {
                 "title": title,
-                "setting": f"You have 30 seconds to structure your thoughts, then 2 minutes to speak to the {aud} ({aud_roles[aud]}), followed by 2 rapid audience Q&A questions.",
+                "setting": f"You have 1 minute to read and prepare, then 2 minutes to speak to the {aud} ({aud_roles[aud]}), followed by speech-driven audience Q&A if warranted.",
                 "persona_name": aud,
                 "persona_role": aud_roles[aud],
                 "candidate_role": "Lightning Speaker",

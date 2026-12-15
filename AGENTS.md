@@ -30,6 +30,8 @@ When the user runs `agy` in this directory and types `/placement <message>`:
 (Prefix with `./placement` if running directly from a source checkout without `placement` on `PATH`.)
 - Launch Web Dashboard + agent server: `placement web` (auto-selects `80 -> 8080 -> 1708` and saves to `config.json`)
 - Print saved dashboard URL: `placement url`
+- Quit / restart server: `placement quit` (`stop`) / `placement start`
+- Exam mode (quit + disable auto-start): `placement pause` / `placement resume`
 - Check setup: `placement doctor`
 - List Placements: `placement list`
 - View a Placement: `placement get <id>`

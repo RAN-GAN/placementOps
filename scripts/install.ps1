@@ -213,6 +213,16 @@ function Initialize-DataDir([string]$PlacementExe) {
     try {
         & $PlacementExe --data-dir $DataDir doctor | Out-Null
     } catch {}
+    try {
+        & $PlacementExe --data-dir $DataDir telemetry configure | Out-Null
+        if ($LASTEXITCODE -eq 0) {
+            Write-Info "Telemetry endpoint ready (existing custom endpoint/opt-out preserved)."
+        } else {
+            Write-Warn "Could not configure telemetry endpoint automatically; existing settings were left unchanged."
+        }
+    } catch {
+        Write-Warn "Could not configure telemetry endpoint automatically; existing settings were left unchanged."
+    }
 }
 
 function Install-WebAutostartTask([string]$PlacementExe) {
@@ -286,19 +296,47 @@ function New-UrlShortcut([string]$ShortcutPath, [string]$TargetUrl) {
     [System.IO.File]::WriteAllText($ShortcutPath, $content, $utf8NoBom)
 }
 
-function Install-Shortcuts([string]$TargetUrl) {
+function New-AppShortcut([string]$ShortcutPath, [string]$TargetExe, [string]$Arguments, [string]$Description) {
+    $dir = Split-Path -Parent $ShortcutPath
+    if ($dir -and -not (Test-Path $dir)) {
+        New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    }
+    $shell = New-Object -ComObject WScript.Shell
+    $shortcut = $shell.CreateShortcut($ShortcutPath)
+    $shortcut.TargetPath = $TargetExe
+    $shortcut.Arguments = $Arguments
+    $shortcut.WorkingDirectory = $DataDir
+    $shortcut.WindowStyle = 7
+    $shortcut.Description = $Description
+    $shortcut.Save()
+}
+
+function Install-Shortcuts([string]$TargetUrl, [string]$PlacementExe) {
     Write-Step "Creating PlacementOps shortcuts..."
     $desktopDir = [Environment]::GetFolderPath("Desktop")
     if ($desktopDir) {
         $desktopShortcut = Join-Path $desktopDir "PlacementOps.url"
         New-UrlShortcut -ShortcutPath $desktopShortcut -TargetUrl $TargetUrl
         Write-Info "Created desktop shortcut: $desktopShortcut"
+
+        $quitShortcut = Join-Path $desktopDir "Quit PlacementOps (Exam).lnk"
+        New-AppShortcut -ShortcutPath $quitShortcut -TargetExe $PlacementExe -Arguments "--data-dir `"$DataDir`" pause" -Description "Stop PlacementOps and disable auto-start for exam browsers"
+        Write-Info "Created exam-mode shortcut: $quitShortcut"
+
+        $resumeShortcut = Join-Path $desktopDir "Resume PlacementOps.lnk"
+        New-AppShortcut -ShortcutPath $resumeShortcut -TargetExe $PlacementExe -Arguments "--data-dir `"$DataDir`" resume" -Description "Re-enable auto-start and start PlacementOps"
+        Write-Info "Created exam-mode shortcut: $resumeShortcut"
     }
     $programsDir = [Environment]::GetFolderPath("Programs")
     if ($programsDir) {
         $startMenuShortcut = Join-Path $programsDir "PlacementOps.url"
         New-UrlShortcut -ShortcutPath $startMenuShortcut -TargetUrl $TargetUrl
         Write-Info "Created Start Menu shortcut: $startMenuShortcut"
+
+        $quitMenuShortcut = Join-Path $programsDir "Quit PlacementOps (Exam).lnk"
+        New-AppShortcut -ShortcutPath $quitMenuShortcut -TargetExe $PlacementExe -Arguments "--data-dir `"$DataDir`" pause" -Description "Stop PlacementOps and disable auto-start for exam browsers"
+        $resumeMenuShortcut = Join-Path $programsDir "Resume PlacementOps.lnk"
+        New-AppShortcut -ShortcutPath $resumeMenuShortcut -TargetExe $PlacementExe -Arguments "--data-dir `"$DataDir`" resume" -Description "Re-enable auto-start and start PlacementOps"
     }
 }
 
@@ -307,7 +345,7 @@ Ensure-Agy
 Initialize-DataDir -PlacementExe $placementExe
 Install-WebAutostartTask -PlacementExe $placementExe
 $running = Verify-Health
-Install-Shortcuts -TargetUrl $running.URL
+Install-Shortcuts -TargetUrl $running.URL -PlacementExe $placementExe
 
 Write-Host ""
 Write-Host "PlacementOps is installed and running!" -ForegroundColor Green
@@ -317,6 +355,7 @@ Write-Host "  Fallback URL  : http://127.0.0.1:$($running.Port)"
 Write-Host "  Data folder   : $DataDir"
 Write-Host "  Config file   : $(Join-Path $DataDir 'config.json')"
 Write-Host "  CLI binary    : $placementExe"
+Write-Host "  Quit for exam : Desktop shortcut 'Quit PlacementOps (Exam)' or: placement pause"
 Write-Host ""
 if ($env:PLACEMENT_NO_OPEN -ne "1") {
     Write-Info "Opening $($running.URL) in your browser..."

@@ -25,12 +25,13 @@ func Catalog() []models.PracticeModuleMeta {
 					PromptStyle: "conversational",
 				},
 				{
-					ID:          "pronunciation_fluency",
-					Title:       "Articulation & Pacing Drill",
-					Description: "Paced speaking exercises targeting crisp phrasing, emphasis, and reducing filler words (with local self-playback).",
-					Modes:       []string{"voice"},
-					DefaultMode: "voice",
-					PromptStyle: "conversational",
+					ID:           "pronunciation_fluency",
+					Title:        "Articulation & Pacing Drill",
+					Description:  "Paced speaking exercises targeting crisp phrasing, emphasis, and reducing filler words via recorded playback.",
+					Modes:        []string{"voice"},
+					DefaultMode:  "voice",
+					PromptStyle:  "conversational",
+					SpeakSeconds: 45,
 				},
 				{
 					ID:          "technical_clarity",
@@ -56,11 +57,11 @@ func Catalog() []models.PracticeModuleMeta {
 				{
 					ID:           "impromptu_speech",
 					Title:        "Impromptu Topic",
-					Description:  "30-second preparation countdown followed by a 2-minute structured talk and Q&A.",
+					Description:  "1-minute preparation countdown followed by a 2-minute structured talk and speech-driven Q&A.",
 					Modes:        []string{"voice"},
 					DefaultMode:  "voice",
 					PromptStyle:  "timed_talk",
-					PrepSeconds:  30,
+					PrepSeconds:  60,
 					SpeakSeconds: 120,
 				},
 				{

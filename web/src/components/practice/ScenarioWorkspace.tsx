@@ -46,6 +46,7 @@ export const ScenarioWorkspace: React.FC<Props> = ({
   const [evaluating, setEvaluating] = useState(false);
   const [input, setInput] = useState('');
   const [error, setError] = useState('');
+  const [failedTurnOpts, setFailedTurnOpts] = useState<{ message?: string; start?: boolean; retry?: boolean } | null>(null);
   const [completed, setCompleted] = useState(false);
 
   useEffect(() => {
@@ -84,13 +85,15 @@ export const ScenarioWorkspace: React.FC<Props> = ({
     return { you, ananya, rohan };
   }, [mod.id, turns]);
 
-  const runTurn = async (sessionId: string, opts: { message?: string; start?: boolean }) => {
+  const runTurn = async (sessionId: string, opts: { message?: string; start?: boolean; retry?: boolean }) => {
     setStreaming(true);
     setStreamingText('');
     setError('');
+    setFailedTurnOpts(null);
     const ac = new AbortController();
     abortRef.current = ac;
 
+    let hadStreamError = false;
     try {
       await streamPracticeTurn(sessionId, opts, {
         signal: ac.signal,
@@ -101,7 +104,9 @@ export const ScenarioWorkspace: React.FC<Props> = ({
             setTurns((prev) => [...prev, ...(data.turns as PracticeTurn[])]);
             setStreamingText('');
           } else if (event === 'error' && data?.message) {
+            hadStreamError = true;
             setError(String(data.message));
+            setFailedTurnOpts(opts);
           } else if (event === 'done') {
             if (data?.session) {
               setSession(data.session as PracticeSession);
@@ -114,12 +119,17 @@ export const ScenarioWorkspace: React.FC<Props> = ({
       });
     } catch (err: unknown) {
       if ((err as Error)?.name !== 'AbortError') {
+        hadStreamError = true;
         setError(err instanceof Error ? err.message : 'Failed to run simulation turn.');
+        setFailedTurnOpts(opts);
       }
     } finally {
       abortRef.current = null;
       setStreaming(false);
       setStreamingText('');
+      if (!hadStreamError) {
+        setFailedTurnOpts(null);
+      }
     }
   };
 
@@ -210,7 +220,30 @@ export const ScenarioWorkspace: React.FC<Props> = ({
     <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_340px] gap-5 items-start">
       {/* Left Primary Simulation Stage */}
       <div className="min-w-0 space-y-3">
-        {error && <Banner tone="error">{error}</Banner>}
+        {error && (
+          <Banner
+            tone="error"
+            action={
+              session && failedTurnOpts ? (
+                <Button
+                  variant="secondary"
+                  size="xs"
+                  loading={streaming}
+                  onClick={() =>
+                    void runTurn(
+                      session.id,
+                      failedTurnOpts.start ? { start: true } : { retry: true },
+                    )
+                  }
+                >
+                  Retry response
+                </Button>
+              ) : undefined
+            }
+          >
+            {error}
+          </Banner>
+        )}
 
         {!session ? (
           <section className="rounded-card border border-hair bg-panel p-5 space-y-4">

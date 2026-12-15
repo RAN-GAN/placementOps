@@ -18,11 +18,13 @@ const (
 
 // PracticeTurn represents a single dialogue turn in a voice or text scenario session.
 type PracticeTurn struct {
-	Seq       int    `json:"seq,omitempty"`
-	Speaker   string `json:"speaker"` // candidate, coach, moderator, peer_1, peer_2, stakeholder, system
-	Label     string `json:"label,omitempty"`
-	Text      string `json:"text"`
-	Timestamp int64  `json:"timestamp"`
+	Seq              int    `json:"seq,omitempty"`
+	Speaker          string `json:"speaker"` // candidate, coach, moderator, peer_1, peer_2, stakeholder, system
+	Label            string `json:"label,omitempty"`
+	Text             string `json:"text"`
+	Timestamp        int64  `json:"timestamp"`
+	AudioURL         string `json:"audio_url,omitempty"`
+	AudioDurationSec int    `json:"audio_duration_seconds,omitempty"`
 }
 
 // PracticeSubscore represents one scored rubric dimension for a session.

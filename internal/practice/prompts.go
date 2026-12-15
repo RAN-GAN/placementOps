@@ -135,6 +135,227 @@ func BuildVoicePrompt(mod models.PracticeModuleMeta, act models.PracticeActivity
 	return b.String()
 }
 
+// AudioTurnResult holds the structured result returned after analyzing a recorded candidate audio clip.
+type AudioTurnResult struct {
+	Transcript    string   `json:"transcript"`
+	DeliveryNotes string   `json:"delivery_notes"`
+	Reply         string   `json:"reply"`
+	AskQuestions  bool     `json:"ask_questions"`
+	Questions     []string `json:"questions"`
+	Completed     bool     `json:"completed"`
+}
+
+// BuildAudioTurnSystemPreamble builds the system preamble for recorded-audio practice turns.
+func BuildAudioTurnSystemPreamble(mod models.PracticeModuleMeta, act models.PracticeActivity, sess *models.PracticeSession, ctx ContextBundle) string {
+	var b strings.Builder
+
+	fmt.Fprintf(&b, "You are facilitating a spoken placement readiness practice session via recorded audio turns.\nModule: %s\nActivity: %s\nDifficulty: %s\nTopic: %s\n\n",
+		mod.Title, act.Title, nonEmpty(sess.Difficulty, "standard"), nonEmpty(sess.Topic, act.Title))
+	b.WriteString("STRICT AUDIO & FILE-ACCESS RULES (NON-NEGOTIABLE):\n")
+	b.WriteString("1. ONLY use `read_file` to listen to the exact attached audio file path(s) listed under `Attached files`.\n")
+	b.WriteString("2. NEVER search, list, glob, grep, browse, or inspect any other files or directories on disk, and NEVER invoke shell/web tools.\n\n")
+
+	switch mod.ID {
+	case models.ModulePublicSpeaking:
+		b.WriteString(`PUBLIC SPEAKING AUDIO COACH POLICY:
+1. Listen carefully to the candidate's recorded speech/presentation (both words and vocal delivery: pacing, pauses, vocal confidence, clarity, signposting, closing impact).
+2. Decide from the actual speech delivered whether audience Q&A is warranted:
+   - If the speech is substantive and raises claims, trade-offs, examples, or gaps worth probing: set "ask_questions": true, provide 1-2 crisp speech-specific questions in "questions", set "completed": false, and in "reply" briefly highlight 1 specific structural choice followed by "[ASK_QUESTIONS]" and the questions.
+   - If the speech is completely self-contained (or silent/too minimal for Q&A): set "ask_questions": false, "questions": [], and "completed": true with a brief encouraging wrap-up in "reply".`)
+
+	case models.ModuleGroupDiscussion:
+		b.WriteString(`AI GROUP DISCUSSION (GD) AUDIO SIMULATION POLICY:
+1. Simulate the GD room with [Moderator], [Ananya] (analytical peer), and [Rohan] (contrarian peer).
+2. In "reply", prefix every speaker line with "[Moderator] ", "[Ananya] ", or "[Rohan] " on separate lines (2-3 crisp sentences per speaker) and react directly to the candidate's spoken argument.
+3. After 4-6 candidate turns (or if the candidate asks to wrap up), have [Moderator] deliver a 2-sentence summary and set "completed": true.`)
+
+	case models.ModuleInterviewEtiquette:
+		b.WriteString(`HR & INTERVIEW ETIQUETTE AUDIO COACH POLICY:
+1. Act as a courteous HR & Hiring Manager evaluating composure, STAR specificity, ownership, and vocal tone.
+2. Acknowledge briefly and ask ONE focused follow-up question in "reply" (2-3 sentences).
+3. After 4-5 turns (or if the candidate asks to stop), thank the candidate professionally and set "completed": true.`)
+
+	case models.ModuleCommunication:
+		if act.ID == "pronunciation_fluency" {
+			b.WriteString(`ARTICULATION & PACING AUDIO COACH POLICY:
+1. Evaluate crispness, filler words, sentence tightness, and vocal emphasis from the audio.
+2. Give 1 specific micro-coaching tip in "reply" and ask the candidate to tighten/retry or advance to the next drill (3-4 exchanges total).
+3. After 3-4 turns (or if the candidate asks to finish), wrap up briefly and set "completed": true.`)
+		} else {
+			b.WriteString(`COMMUNICATION AUDIO COACH POLICY:
+1. Respond naturally in character (2-4 concise sentences) while coaching clarity, structure, and filler control.
+2. Ask one clear follow-up at a time across 4-5 turns, then conclude cleanly with "completed": true.`)
+		}
+
+	default:
+		b.WriteString(`INTERACTIVE SCENARIO ROLEPLAY POLICY (AUDIO):
+1. Stay strictly in character as the named Persona in the Scenario Dossier below.
+2. Respond in 2-4 concise sentences with realistic pushback, constraints, or consequences reacting directly to the candidate's spoken proposal.
+3. After 4-6 exchanges once alignment/resolution is reached (or if the candidate asks to finish), conclude in character and set "completed": true.`)
+		if guide := moduleDomainGuidance(mod.ID, act.ID); guide != "" {
+			b.WriteString("\n\n")
+			b.WriteString(guide)
+		}
+	}
+
+	appendBriefSection(&b, sess.Brief)
+	if extra := strings.TrimSpace(sess.PromptContext); extra != "" {
+		fmt.Fprintf(&b, "\n\n[Additional Context]\n%s\n", extra)
+	}
+	appendContextSection(&b, filterContextForModule(mod.ID, act.ID, ctx))
+	return b.String()
+}
+
+// BuildAudioTurnPrompt builds the per-turn prompt instructing agy to transcribe and respond to an attached audio clip.
+func BuildAudioTurnPrompt(mod models.PracticeModuleMeta, sess *models.PracticeSession, durationSec int, prepNotes string, warmResume bool) string {
+	var b strings.Builder
+
+	if !warmResume && len(sess.Turns) > 0 {
+		b.WriteString("Conversation so far:\n")
+		for _, t := range sess.Turns {
+			if t.Speaker == "system" {
+				continue
+			}
+			who := nonEmpty(t.Label, t.Speaker)
+			fmt.Fprintf(&b, "%s: %s\n\n", who, t.Text)
+		}
+	}
+
+	if strings.TrimSpace(prepNotes) != "" {
+		fmt.Fprintf(&b, "Candidate's private prep outline notes (for context only—score only what is actually spoken in the audio):\n%s\n\n", strings.TrimSpace(prepNotes))
+	}
+
+	if durationSec > 0 {
+		fmt.Fprintf(&b, "Recorded audio clip duration: %d seconds.\n", durationSec)
+	}
+	b.WriteString("Listen to the attached audio file using `read_file`.\n")
+	b.WriteString("INSTRUCTIONS:\n")
+	b.WriteString("1. Transcribe the candidate's spoken words VERBATIM into `transcript` (preserve filler words like um, uh, like, basically, you know; if the audio is completely silent or unintelligible, return `\"\"` for `transcript`).\n")
+	b.WriteString("2. Write 1-2 concrete sentences in `delivery_notes` describing pacing, pauses, vocal clarity, fillers, and confidence you hear in the audio.\n")
+	if mod.ID == models.ModulePublicSpeaking {
+		b.WriteString("3. For Public Speaking: decide based on the delivered speech whether audience Q&A is warranted. If yes, set `ask_questions: true`, list 1-2 speech-specific questions in `questions`, set `completed: false`, and write a brief reaction + `[ASK_QUESTIONS]` + the questions in `reply`. If no Q&A is needed (or audio is empty/too short), set `ask_questions: false`, `questions: []`, and `completed: true`.\n")
+	} else {
+		b.WriteString("3. Write your in-character `reply` (set `ask_questions: false`, `questions: []`, and `completed: true` only when the session should conclude).\n")
+	}
+	b.WriteString("4. Return ONLY valid JSON matching this exact schema (no prose outside the JSON):\n")
+	b.WriteString("```json\n{\"transcript\": \"...\", \"delivery_notes\": \"...\", \"reply\": \"...\", \"ask_questions\": false, \"questions\": [], \"completed\": false}\n```\n")
+	return b.String()
+}
+
+// ParseAudioTurnResponse extracts the structured AudioTurnResult from agy's response.
+func ParseAudioTurnResponse(raw string) AudioTurnResult {
+	cleaned := strings.TrimSpace(raw)
+	if cleaned == "" {
+		return AudioTurnResult{}
+	}
+
+	jsonCandidate := cleaned
+	if m := jsonFenceRe.FindStringSubmatch(cleaned); len(m) == 2 {
+		jsonCandidate = strings.TrimSpace(m[1])
+	} else if start := strings.Index(cleaned, "{"); start >= 0 {
+		if block := extractBalancedJSONObject(cleaned[start:]); block != "" {
+			jsonCandidate = block
+		}
+	}
+
+	var res AudioTurnResult
+	if err := json.Unmarshal([]byte(jsonCandidate), &res); err == nil && (res.Reply != "" || res.Transcript != "" || res.DeliveryNotes != "" || res.AskQuestions || res.Completed) {
+		res.Transcript = strings.TrimSpace(res.Transcript)
+		res.DeliveryNotes = strings.TrimSpace(res.DeliveryNotes)
+		if strings.Contains(res.Reply, "[ASK_QUESTIONS]") {
+			res.AskQuestions = true
+			res.Reply = strings.ReplaceAll(res.Reply, "[ASK_QUESTIONS]", "")
+		}
+		if strings.Contains(res.Reply, "[SESSION_COMPLETE]") {
+			res.Completed = true
+			res.Reply = strings.ReplaceAll(res.Reply, "[SESSION_COMPLETE]", "")
+		}
+		res.Reply = strings.TrimSpace(res.Reply)
+		res.Questions = cleanQuestionSlice(res.Questions)
+		if res.AskQuestions && len(res.Questions) == 0 {
+			res.Questions = extractQuestionsFromText(res.Reply)
+		}
+		if res.AskQuestions {
+			res.Completed = false
+		}
+		return res
+	}
+
+	// Plain-text fallback
+	askQ := strings.Contains(cleaned, "[ASK_QUESTIONS]")
+	completed := strings.Contains(cleaned, "[SESSION_COMPLETE]")
+	reply := strings.ReplaceAll(cleaned, "[ASK_QUESTIONS]", "")
+	reply = strings.ReplaceAll(reply, "[SESSION_COMPLETE]", "")
+	reply = strings.TrimSpace(reply)
+	var questions []string
+	if askQ {
+		questions = extractQuestionsFromText(reply)
+		completed = false
+	}
+	return AudioTurnResult{
+		Reply:        reply,
+		AskQuestions: askQ,
+		Questions:    questions,
+		Completed:    completed,
+	}
+}
+
+func cleanQuestionSlice(in []string) []string {
+	var out []string
+	for _, q := range in {
+		if t := strings.TrimSpace(q); t != "" {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+func extractQuestionsFromText(text string) []string {
+	var out []string
+	for _, line := range strings.Split(text, "\n") {
+		l := strings.TrimSpace(line)
+		l = strings.TrimLeft(l, "-*•0123456789.) ")
+		l = strings.TrimSpace(l)
+		if strings.Contains(l, "?") && len(l) > 8 {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+// BuildPublicSpeakingQAVoicePrompt creates the GEMINI.md system prompt for the conditional
+// live-voice Q&A phase after a Public Speaking recorded talk triggers [ASK_QUESTIONS].
+func BuildPublicSpeakingQAVoicePrompt(mod models.PracticeModuleMeta, act models.PracticeActivity, sess *models.PracticeSession, speechTranscript string, questions []string, ctx ContextBundle) string {
+	var b strings.Builder
+
+	fmt.Fprintf(&b, "You are running the LIVE VOICE AUDIENCE Q&A portion of a PlacementOps %s (%s) session.\nTopic: %s\nDifficulty: %s\n\n",
+		mod.Title, act.Title, nonEmpty(sess.Topic, act.Title), nonEmpty(sess.Difficulty, "Standard"))
+	b.WriteString(strictIsolationPolicy)
+	b.WriteString("\n\nPUBLIC SPEAKING LIVE Q&A POLICY:\n")
+	b.WriteString("1. The candidate ALREADY delivered and submitted their recorded speech (verbatim transcript below). NEVER ask them to give their speech again.\n")
+	b.WriteString("2. On receiving the opening greeting, briefly praise 1 concrete detail from their speech in 1 sentence and IMMEDIATELY ask Question 1 below.\n")
+	b.WriteString("3. Ask ONE question at a time (2-3 crisp sentences max per turn). React naturally to their spoken answer.\n")
+	b.WriteString("4. Once all listed Q&A questions (and at most 1 brief follow-up) are answered—or if the candidate asks to wrap up—conclude warmly in 1-2 sentences and output [END_INTERVIEW] on its own line.\n\n")
+
+	if len(questions) > 0 {
+		b.WriteString("[Q&A Questions To Ask]\n")
+		for i, q := range questions {
+			fmt.Fprintf(&b, "%d. %s\n", i+1, q)
+		}
+		b.WriteString("\n")
+	}
+
+	if strings.TrimSpace(speechTranscript) != "" {
+		b.WriteString("[Candidate's Already-Delivered Speech Transcript]\n")
+		b.WriteString(strings.TrimSpace(speechTranscript))
+		b.WriteString("\n")
+	}
+
+	appendBriefSection(&b, sess.Brief)
+	appendContextSection(&b, filterContextForModule(mod.ID, act.ID, ctx))
+	return b.String()
+}
+
 // BuildScenarioSystemPreamble builds the system preamble for text-mode multi-turn scenarios and text GD.
 func BuildScenarioSystemPreamble(mod models.PracticeModuleMeta, act models.PracticeActivity, sess *models.PracticeSession, ctx ContextBundle) string {
 	var b strings.Builder

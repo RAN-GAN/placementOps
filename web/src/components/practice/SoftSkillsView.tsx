@@ -19,7 +19,7 @@ import {
 } from '../../lib/api';
 import { relativeTime } from '../../lib/format';
 import {
-  Banner, Button, ConfirmDialog, EmptyState, rowMotionClass, Select, SkeletonBar, useAnimatedRows, useToast,
+  Banner, Button, ConfirmDialog, EmptyState, rowMotionClass, Select, SkeletonBar, useAnimatedRows, useAsyncAction, useToast,
 } from '../../ui';
 import { VoicePracticeWorkspace } from './VoicePracticeWorkspace';
 import { ScenarioWorkspace } from './ScenarioWorkspace';
@@ -83,6 +83,7 @@ export const SoftSkillsView: React.FC<Props> = ({
   const [modules, setModules] = useState<PracticeModuleMeta[]>([]);
   const [stats, setStats] = useState<Partial<Record<PracticeModuleID, ModuleProgressSummary>>>({});
   const [voiceStatus, setVoiceStatus] = useState<InterviewStatus | null>(null);
+  const [agentAvailable, setAgentAvailable] = useState<boolean>(true);
   const [loadingCatalog, setLoadingCatalog] = useState(true);
   const [catalogError, setCatalogError] = useState('');
 
@@ -107,7 +108,6 @@ export const SoftSkillsView: React.FC<Props> = ({
   const [selectedHistoryId, setSelectedHistoryId] = useState<string | null>(null);
   const [activeHistorySession, setActiveHistorySession] = useState<PracticeSession | null>(null);
   const [loadingSessionDetail, setLoadingSessionDetail] = useState(false);
-  const [reEvaluating, setReEvaluating] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<PracticeSession | null>(null);
 
   const loadCatalog = useCallback(async () => {
@@ -116,6 +116,7 @@ export const SoftSkillsView: React.FC<Props> = ({
       setModules(data.modules || []);
       setStats(data.stats || {});
       setVoiceStatus(data.voice_status || null);
+      setAgentAvailable(data.agent_available ?? true);
       setCatalogError('');
     } catch (e: unknown) {
       setCatalogError(e instanceof Error ? e.message : 'Failed to load practice modules');
@@ -205,20 +206,14 @@ export const SoftSkillsView: React.FC<Props> = ({
   useEffect(() => {
     if (!selectedModule) return;
     const firstAct = selectedModule.activities[0];
-    setSelectedActivityId((prev) =>
-      selectedModule.activities.some((a) => a.id === prev) ? prev : firstAct?.id || '',
-    );
-    const act =
-      selectedModule.activities.find((a) => a.id === selectedActivityId) ?? firstAct;
-    if (act) {
-      setSelectedMode(act.default_mode || selectedModule.default_mode);
-    } else {
-      setSelectedMode(selectedModule.default_mode);
-    }
+    setSelectedActivityId(firstAct?.id || '');
+    setSelectedMode(firstAct?.default_mode || selectedModule.default_mode);
     setTopic('');
     setCustomContext('');
     setShowBrief(false);
     setSessionActive(false);
+    setBriefs([]);
+    setSelectedBriefIdx(0);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedModule?.id]);
 
@@ -255,27 +250,19 @@ export const SoftSkillsView: React.FC<Props> = ({
     }
   }, [loadCatalog, loadHistory, historyFilter, tab]);
 
-  const handleRetryEvaluate = async () => {
+  const retryEvaluate = useAsyncAction(async () => {
     if (!activeHistorySession) return;
-    setReEvaluating(true);
-    try {
-      const updated = await evaluatePracticeSession(activeHistorySession.id, {
-        submission_text: activeHistorySession.submission_text || undefined,
-        tone: activeHistorySession.tone || undefined,
-        duration_seconds: activeHistorySession.duration_seconds || undefined,
-      });
-      setActiveHistorySession(updated);
-      setHistorySessions((prev) =>
-        prev.map((item) => (item.id === updated.id ? { ...item, ...updated } : item)),
-      );
-      void loadCatalog();
-      push('Evaluation updated', 'success');
-    } catch (e: unknown) {
-      push(e instanceof Error ? e.message : 'Evaluation failed', 'error');
-    } finally {
-      setReEvaluating(false);
-    }
-  };
+    const updated = await evaluatePracticeSession(activeHistorySession.id, {
+      submission_text: activeHistorySession.submission_text || undefined,
+      tone: activeHistorySession.tone || undefined,
+      duration_seconds: activeHistorySession.duration_seconds || undefined,
+    });
+    setActiveHistorySession(updated);
+    setHistorySessions((prev) =>
+      prev.map((item) => (item.id === updated.id ? { ...item, ...updated } : item)),
+    );
+    void loadCatalog();
+  });
 
   const confirmDeleteSession = async () => {
     if (!pendingDelete) return;
@@ -386,6 +373,8 @@ export const SoftSkillsView: React.FC<Props> = ({
       if (!selectedModule || !selectedActivity) return;
       setLoadingBriefs(true);
       setBriefError('');
+      setBriefs([]);
+      setSelectedBriefIdx(0);
       try {
         const list = await generatePracticeBriefs(
           {
@@ -509,16 +498,22 @@ export const SoftSkillsView: React.FC<Props> = ({
         )}
 
         <div className="ml-auto flex items-center gap-2">
-          {voiceStatus && (
+          {(voiceStatus || agentAvailable) && (
             <span
               className={`inline-flex items-center gap-1.5 rounded-control border px-2.5 py-1 text-[11px] ${
-                voiceReady
+                agentAvailable
                   ? 'border-ok-line bg-ok-bg text-ok'
                   : 'border-hair-strong bg-card text-ink-3'
               }`}
             >
               <CheckCircle2 className="h-3 w-3 shrink-0" />
-              <span>{voiceReady ? 'Voice & Text Ready' : 'Scenario & Writing Ready'}</span>
+              <span>
+                {agentAvailable
+                  ? voiceReady
+                    ? 'Voice & Live Q&A Ready'
+                    : 'Recorded Voice & Text Ready'
+                  : 'Scenario & Writing Ready'}
+              </span>
             </span>
           )}
         </div>
@@ -888,6 +883,7 @@ export const SoftSkillsView: React.FC<Props> = ({
                   placementId={placementId}
                   customContext={customContext.trim() || undefined}
                   voiceStatus={voiceStatus}
+                  agentAvailable={agentAvailable}
                   onSessionCompleted={handleSessionCompleted}
                   onSessionActiveChange={setSessionActive}
                 />
@@ -1038,8 +1034,10 @@ export const SoftSkillsView: React.FC<Props> = ({
                 ) : activeHistorySession ? (
                   <PracticeResultView
                     session={activeHistorySession}
-                    reEvaluating={reEvaluating}
-                    onRetryEvaluate={() => void handleRetryEvaluate()}
+                    reEvaluating={retryEvaluate.pending}
+                    reEvaluateSucceeded={retryEvaluate.succeeded}
+                    reEvaluateError={retryEvaluate.error}
+                    onRetryEvaluate={() => void retryEvaluate.run()}
                     onNewPractice={() => openModule(activeHistorySession.module_id)}
                   />
                 ) : (

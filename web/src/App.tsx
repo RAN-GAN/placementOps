@@ -18,11 +18,11 @@ import {
   Banner, BottomSheet, Button, ConfirmDialog, InlineActionError, Kbd, Modal, ShortcutsModal, STAGE_LABELS, ToastProvider, useToast, VERDICT_META,
 } from './ui';
 import { useHashRoute, applyFilters, ViewId } from './lib/useFilters';
-import { fetchOnboardingStatus, fetchVersionStatus, sendTelemetryPing, updateTelemetryPreferences } from './lib/api';
+import { fetchOnboardingStatus, fetchVersionStatus, quitServer, sendTelemetryPing, updateTelemetryPreferences } from './lib/api';
 import {
   Kanban, Table2, BarChart3, Plus, RefreshCw, Sparkles,
   Target, Search, X, Pencil, Compass, FileCode2, Mic, GraduationCap,
-  Inbox, MoreHorizontal, Keyboard, ArrowRight,
+  Inbox, MoreHorizontal, Keyboard, ArrowRight, Power,
 } from 'lucide-react';
 
 interface NavItem {
@@ -79,6 +79,12 @@ function AppInner() {
   const [profileOpen, setProfileOpen] = useState(false);
   const [telemetrySavingChoice, setTelemetrySavingChoice] = useState<boolean | null>(null);
   const [telemetryError, setTelemetryError] = useState('');
+  const [quitOpen, setQuitOpen] = useState(false);
+  const [quitPaused, setQuitPaused] = useState(true);
+  const [quitting, setQuitting] = useState(false);
+  const [quitError, setQuitError] = useState('');
+  const [quitDone, setQuitDone] = useState(false);
+  const [quitStoppedPaused, setQuitStoppedPaused] = useState(true);
   const didAutoRouteRef = useRef(false);
   const paletteListRef = useRef<HTMLDivElement | null>(null);
   const paletteInputRef = useRef<HTMLInputElement | null>(null);
@@ -332,6 +338,21 @@ function AppInner() {
     if (!res.ok) throw new Error((await res.text()).trim() || 'Could not save notes.');
     setPlacements((prev) => prev.map((p) => (p.id === id ? { ...p, notes } : p)));
     void fetchData(true);
+  };
+
+  const handleQuitPlacementOps = async () => {
+    setQuitting(true);
+    setQuitError('');
+    try {
+      await quitServer(quitPaused);
+      setQuitOpen(false);
+      setQuitStoppedPaused(quitPaused);
+      setQuitDone(true);
+    } catch (err) {
+      setQuitError(err instanceof Error ? err.message : 'Could not quit PlacementOps.');
+    } finally {
+      setQuitting(false);
+    }
   };
 
   const handleDelete = async (id: number) => {
@@ -727,6 +748,17 @@ function AppInner() {
             <Button
               variant="ghost"
               size="md"
+              onClick={() => { setQuitError(''); setQuitOpen(true); }}
+              title="Quit PlacementOps for exams"
+              aria-label="Quit PlacementOps"
+            >
+              <Power className="w-3.5 h-3.5" />
+              <span className="hidden md:inline">Quit</span>
+            </Button>
+
+            <Button
+              variant="ghost"
+              size="md"
               iconOnly
               onClick={() => { fetchData(true); push('Refreshing…', 'info'); }}
               title="Refresh data"
@@ -1072,6 +1104,74 @@ function AppInner() {
       </Modal>
 
       <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+
+      <Modal
+        open={quitOpen}
+        onClose={() => { if (!quitting) setQuitOpen(false); }}
+        ariaLabel="Quit PlacementOps"
+        zClass="z-modal"
+        panelClassName="w-full max-w-[440px] rounded-sheet border border-hair-strong bg-panel p-5 shadow-2xl"
+      >
+        <div className="flex items-start gap-3">
+          <div className="grid h-9 w-9 shrink-0 place-items-center rounded-control border border-hair bg-card text-ink">
+            <Power className="w-4 h-4" />
+          </div>
+          <div>
+            <h3 className="text-[15px] font-semibold text-ink tracking-[-0.015em]">Quit PlacementOps for exams?</h3>
+            <p className="mt-2 text-[12.5px] leading-relaxed text-ink-2">
+              This stops the local server and any background AI workers so you can open your exam browser. Your data stays saved on this computer.
+            </p>
+          </div>
+        </div>
+        <label className="mt-4 flex items-start gap-2.5 rounded-control border border-hair bg-card px-3 py-2.5 text-[12px] text-ink-2 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={quitPaused}
+            onChange={(e) => setQuitPaused(e.target.checked)}
+            className="mt-0.5 accent-ink"
+          />
+          <span>
+            <span className="font-medium text-ink">Keep it off after reboot</span>
+            <br />
+            <span className="text-ink-3">Disable auto-start until you resume PlacementOps.</span>
+          </span>
+        </label>
+        {quitError && (
+          <div className="mt-3">
+            <InlineActionError error={quitError} />
+          </div>
+        )}
+        <div className="mt-5 flex items-center justify-end gap-2">
+          <Button type="button" variant="secondary" size="md" disabled={quitting} onClick={() => setQuitOpen(false)}>
+            Cancel
+          </Button>
+          <Button type="button" variant="danger" size="md" loading={quitting} onClick={() => void handleQuitPlacementOps()}>
+            Quit PlacementOps
+          </Button>
+        </div>
+      </Modal>
+
+      {quitDone && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-canvas/95 backdrop-blur-sm p-6">
+          <div className="w-full max-w-[460px] rounded-sheet border border-hair-strong bg-panel p-6 text-center shadow-2xl">
+            <div className="mx-auto grid h-11 w-11 place-items-center rounded-full border border-hair bg-card text-ink">
+              <Power className="w-5 h-5" />
+            </div>
+            <h2 className="mt-4 text-[17px] font-semibold text-ink tracking-[-0.015em]">PlacementOps is stopped</h2>
+            <p className="mt-2 text-[12.5px] leading-relaxed text-ink-2">
+              You can close this tab and open your exam browser now.
+            </p>
+            <div className="mt-4 rounded-control border border-hair bg-card px-3 py-2.5 text-left font-mono text-[11.5px] text-ink-2">
+              {quitStoppedPaused ? 'placement resume' : 'placement start'}
+            </div>
+            <p className="mt-2 text-[11.5px] leading-relaxed text-ink-3">
+              {quitStoppedPaused
+                ? 'Auto-start is paused. Run that command (or use the Resume PlacementOps desktop shortcut) to start it again.'
+                : 'Run that command to start PlacementOps again.'}
+            </p>
+          </div>
+        </div>
+      )}
 
       <ConfirmDialog
         open={!!confirm}

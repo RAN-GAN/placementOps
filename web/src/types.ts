@@ -434,6 +434,8 @@ export interface PracticeTurn {
   label?: string;
   text: string;
   timestamp: number;
+  audio_url?: string;
+  audio_duration_seconds?: number;
 }
 
 export interface PracticeSubscore {
@@ -482,4 +484,5 @@ export interface PracticeModulesResponse {
   modules: PracticeModuleMeta[];
   stats: Partial<Record<PracticeModuleID, ModuleProgressSummary>>;
   voice_status: InterviewStatus;
+  agent_available?: boolean;
 }

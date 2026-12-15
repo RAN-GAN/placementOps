@@ -4,6 +4,8 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/json"
+	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -194,5 +196,134 @@ EOF
 	}
 	if updated.ConversationID != "conv-practice-warm-42" {
 		t.Fatalf("expected persisted ConversationID conv-practice-warm-42, got %q", updated.ConversationID)
+	}
+}
+
+func TestPracticeAudioTurnUploadServeAndDelete(t *testing.T) {
+	srv, dir := newTestServer(t)
+	fakeAgy := filepath.Join(dir, "fake-agy")
+	script := `#!/bin/sh
+if echo "$*" | grep -q -- "--help"; then
+  printf "Usage: agy --output-format stream-json\n"
+  exit 0
+fi
+cat <<'EOF'
+{"event":"init","conversation_id":"conv-audio-1"}
+{"event":"result","result":{"conversation_id":"conv-audio-1","status":"SUCCESS","response":"` + "\x60\x60\x60" + `json\n{\"transcript\":\"Um clear writing scales engineering velocity.\",\"delivery_notes\":\"Calm pace with one filler.\",\"reply\":\"Strong opening! [ASK_QUESTIONS] How do you keep docs from drifting?\",\"ask_questions\":true,\"questions\":[\"How do you keep docs from drifting?\"],\"completed\":false}\n` + "\x60\x60\x60" + `"}}
+EOF
+`
+	if err := os.WriteFile(fakeAgy, []byte(script), 0o755); err != nil {
+		t.Fatalf("write fake agy: %v", err)
+	}
+	t.Setenv("AGY_BIN", fakeAgy)
+	t.Setenv("PLACEMENT_AGENT_MODE", "cold")
+
+	httpSrv := httptest.NewServer(srv.Handler())
+	defer httpSrv.Close()
+
+	// 1. Voice communication session seeds opening_line without PTY
+	commResp, err := http.Post(httpSrv.URL+"/api/practice/sessions", "application/json", bytes.NewBufferString(`{
+		"module_id":"communication",
+		"activity_type":"voice_conversation",
+		"mode":"voice"
+	}`))
+	if err != nil {
+		t.Fatalf("POST communication voice session: %v", err)
+	}
+	defer commResp.Body.Close()
+	if commResp.StatusCode != http.StatusCreated {
+		t.Fatalf("expected 201 for communication voice session, got %d", commResp.StatusCode)
+	}
+	var commCreated struct {
+		Session models.PracticeSession `json:"session"`
+	}
+	if err := json.NewDecoder(commResp.Body).Decode(&commCreated); err != nil {
+		t.Fatalf("decode comm session: %v", err)
+	}
+	if len(commCreated.Session.Turns) == 0 || commCreated.Session.VoiceSessionID != "" {
+		t.Fatalf("expected seeded opening turn and no PTY voice_session_id, got %+v", commCreated.Session)
+	}
+
+	// 2. Public speaking voice session creates cleanly without PTY and without chat-seeded turns
+	psResp, err := http.Post(httpSrv.URL+"/api/practice/sessions", "application/json", bytes.NewBufferString(`{
+		"module_id":"public_speaking",
+		"activity_type":"impromptu_speech",
+		"mode":"voice"
+	}`))
+	if err != nil {
+		t.Fatalf("POST public_speaking session: %v", err)
+	}
+	defer psResp.Body.Close()
+	var psCreated struct {
+		Session models.PracticeSession `json:"session"`
+	}
+	if err := json.NewDecoder(psResp.Body).Decode(&psCreated); err != nil {
+		t.Fatalf("decode ps session: %v", err)
+	}
+	if len(psCreated.Session.Turns) != 0 {
+		t.Fatalf("expected empty initial turns for public_speaking, got %+v", psCreated.Session.Turns)
+	}
+
+	// 3. Upload recorded WAV audio turn
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	fw, err := mw.CreateFormFile("audio", "speech.wav")
+	if err != nil {
+		t.Fatalf("CreateFormFile: %v", err)
+	}
+	wavStub := []byte("RIFF\x24\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x80\x3e\x00\x00\x00\x7d\x00\x00\x02\x00\x10\x00data\x00\x00\x00\x00")
+	_, _ = fw.Write(wavStub)
+	_ = mw.WriteField("duration_seconds", "120")
+	_ = mw.WriteField("prep_notes", "Hook -> 3 points")
+	_ = mw.Close()
+
+	audioReq, _ := http.NewRequest(http.MethodPost, httpSrv.URL+"/api/practice/sessions/"+psCreated.Session.ID+"/audio-turn", &body)
+	audioReq.Header.Set("Content-Type", mw.FormDataContentType())
+	audioResp, err := http.DefaultClient.Do(audioReq)
+	if err != nil {
+		t.Fatalf("POST audio-turn: %v", err)
+	}
+	defer audioResp.Body.Close()
+	if audioResp.StatusCode != http.StatusOK {
+		rawErr, _ := io.ReadAll(audioResp.Body)
+		t.Fatalf("expected 200 from audio-turn, got %d: %s", audioResp.StatusCode, string(rawErr))
+	}
+	var turnData struct {
+		Session       models.PracticeSession `json:"session"`
+		CandidateTurn models.PracticeTurn    `json:"candidate_turn"`
+		AskQuestions  bool                   `json:"ask_questions"`
+		Questions     []string               `json:"questions"`
+	}
+	if err := json.NewDecoder(audioResp.Body).Decode(&turnData); err != nil {
+		t.Fatalf("decode audio-turn response: %v", err)
+	}
+	if !turnData.AskQuestions || len(turnData.Questions) != 1 {
+		t.Fatalf("expected ask_questions=true with 1 question, got %+v", turnData)
+	}
+	if turnData.CandidateTurn.AudioURL == "" || turnData.Session.Metrics == nil || turnData.Session.Metrics.FillerCount < 1 {
+		t.Fatalf("expected audio_url and filler metrics, got turn=%+v metrics=%+v", turnData.CandidateTurn, turnData.Session.Metrics)
+	}
+
+	// 4. Verify audio file is served over HTTP
+	getAudio, err := http.Get(httpSrv.URL + turnData.CandidateTurn.AudioURL)
+	if err != nil {
+		t.Fatalf("GET audio file: %v", err)
+	}
+	servedBytes, _ := io.ReadAll(getAudio.Body)
+	getAudio.Body.Close()
+	if getAudio.StatusCode != http.StatusOK || !bytes.Equal(servedBytes, wavStub) {
+		t.Fatalf("unexpected audio GET response: status=%d len=%d", getAudio.StatusCode, len(servedBytes))
+	}
+
+	// 5. Deleting session removes its audio directory
+	delReq, _ := http.NewRequest(http.MethodDelete, httpSrv.URL+"/api/practice/sessions/"+psCreated.Session.ID, nil)
+	delResp, err := http.DefaultClient.Do(delReq)
+	if err != nil {
+		t.Fatalf("DELETE session: %v", err)
+	}
+	delResp.Body.Close()
+	audioDir := filepath.Join(dir, "data", "uploads", "practice_audio", psCreated.Session.ID)
+	if _, statErr := os.Stat(audioDir); !os.IsNotExist(statErr) {
+		t.Fatalf("expected audio directory %s to be deleted, statErr=%v", audioDir, statErr)
 	}
 }

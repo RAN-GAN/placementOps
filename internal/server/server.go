@@ -13,6 +13,7 @@ import (
 	"mime/multipart"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -52,11 +53,21 @@ type Server struct {
 	versionCache      *VersionStatus
 	versionCheckedAt  time.Time
 	versionCheckerCfg *updater.CheckerConfig
+	quitHook          func(pause bool)
 }
 
 // SetTelemetry attaches an optional anonymous telemetry client to the server.
 func (s *Server) SetTelemetry(t *telemetry.Client) {
 	s.telemetry = t
+}
+
+// SetQuitHook installs the callback invoked when a local client requests a
+// graceful quit via POST /api/quit. The bool reports whether auto-start should
+// also be paused for exam mode.
+func (s *Server) SetQuitHook(fn func(pause bool)) {
+	s.mu.Lock()
+	s.quitHook = fn
+	s.mu.Unlock()
 }
 
 func buildAgentExtraEnv(rootDir string, port int) []string {
@@ -107,10 +118,12 @@ func NewServer(repo *db.Repository, profilePath string, host string, port int) *
 		port = 8080
 	}
 	rootDir := filepath.Dir(profilePath)
+	uploadsDir := filepath.Join(rootDir, "data", "uploads")
+	_ = os.MkdirAll(uploadsDir, 0o755)
 	extraEnv := buildAgentExtraEnv(rootDir, port)
 	pool := agent.NewPool(agent.PoolConfig{
 		Cwd:        rootDir,
-		UploadsDir: filepath.Join(rootDir, "data", "uploads"),
+		UploadsDir: uploadsDir,
 		MaxWorkers: 3,
 		IdleTTL:    10 * time.Minute,
 		ExtraEnv:   extraEnv,
@@ -159,6 +172,7 @@ func (s *Server) Handler() http.Handler {
 
 	// API Routes
 	mux.HandleFunc("/api/health", s.handleHealth)
+	mux.HandleFunc("/api/quit", s.handleQuit)
 	mux.HandleFunc("/api/version", s.handleVersion)
 	mux.HandleFunc("/api/sync", s.handleSync)
 	mux.HandleFunc("/api/placements", s.handlePlacements)
@@ -582,6 +596,74 @@ func (s *Server) handlePlacementByID(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+// isLocalRequest guards mutating control endpoints. Only loopback clients are
+// allowed, and browser requests with an Origin header must come from a local
+// PlacementOps page so another website cannot shut down the server.
+func isLocalRequest(r *http.Request) bool {
+	host, _, err := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr))
+	if err != nil {
+		host = strings.TrimSpace(r.RemoteAddr)
+	}
+	ip := net.ParseIP(strings.Trim(host, "[]"))
+	if ip == nil || !ip.IsLoopback() {
+		return false
+	}
+	origin := strings.TrimSpace(r.Header.Get("Origin"))
+	if origin == "" {
+		return true
+	}
+	u, err := url.Parse(origin)
+	if err != nil {
+		return false
+	}
+	originHost := strings.ToLower(strings.TrimSpace(u.Hostname()))
+	if originHost == "localhost" || strings.HasSuffix(originHost, ".localhost") {
+		return true
+	}
+	originIP := net.ParseIP(originHost)
+	return originIP != nil && originIP.IsLoopback()
+}
+
+func (s *Server) handleQuit(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !isLocalRequest(r) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	var payload struct {
+		Pause bool `json:"pause"`
+	}
+	if r.Body != nil {
+		r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil && err != io.EOF {
+			http.Error(w, "invalid JSON payload", http.StatusBadRequest)
+			return
+		}
+	}
+	s.mu.Lock()
+	hook := s.quitHook
+	s.mu.Unlock()
+	if hook == nil {
+		http.Error(w, "shutdown is not available in this mode", http.StatusServiceUnavailable)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"ok":      true,
+		"pause":   payload.Pause,
+		"message": "PlacementOps is shutting down",
+	})
+	if flusher, ok := w.(http.Flusher); ok {
+		flusher.Flush()
+	}
+	go func() {
+		time.Sleep(120 * time.Millisecond)
+		hook(payload.Pause)
+	}()
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {

@@ -64,12 +64,17 @@
   button { cursor: pointer; }
 
   :focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
+    outline: 2px solid var(--accent) !important;
+    outline-offset: 2px !important;
   }
 
   :focus:not(:focus-visible) {
-    outline: none;
+    outline: none !important;
+  }
+
+  [role="dialog"]:focus,
+  [tabindex="-1"]:focus-visible {
+    outline: none !important;
   }
 
   ::selection {
@@ -101,17 +106,27 @@
       animation-name: fadeOut !important;
     }
 
-    .btn-interactive {
+    .animate-spin,
+    .animate-bounce {
+      animation: none !important;
+    }
+
+    .btn-interactive,
+    button:not(:disabled):not(.btn-interactive) {
       transition-property: background-color, border-color, color, opacity !important;
+      transition-duration: 120ms !important;
     }
 
     .btn-interactive:active:not(:disabled) {
       transform: none !important;
     }
 
+    button:not(:disabled):not(.btn-interactive):active {
+      scale: none !important;
+    }
+
     .transition-transform {
       transition-property: opacity !important;
-      transform: none !important;
     }
   }
 }
@@ -129,6 +144,23 @@
   .btn-interactive:active:not(:disabled) {
     transform: scale(0.98);
   }
+}
+
+/* Unified button press/hover feedback for native buttons that do not opt into
+   .btn-interactive (unlayered so per-button transition utilities don't drop
+   the transform transition). Individual `scale` composes with existing
+   translate/rotate transform utilities without overriding them. */
+button:not(:disabled):not(.btn-interactive) {
+  transition:
+    background-color 120ms cubic-bezier(0.2, 0, 0, 1),
+    border-color 120ms cubic-bezier(0.2, 0, 0, 1),
+    color 120ms cubic-bezier(0.2, 0, 0, 1),
+    opacity 120ms cubic-bezier(0.2, 0, 0, 1),
+    scale 80ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+button:not(:disabled):not(.btn-interactive):active {
+  scale: 0.98;
 }
 
 @layer utilities {

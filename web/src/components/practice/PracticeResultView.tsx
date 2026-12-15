@@ -2,7 +2,7 @@ import React from 'react';
 import { PracticeSession } from '../../types';
 import { Markdown } from '../../lib/markdown';
 import { relativeTime } from '../../lib/format';
-import { Button } from '../../ui';
+import { Button, InlineActionError } from '../../ui';
 import {
   CheckCircle2, Clock, Copy, Check, Loader2, MessageSquare, Plus, RefreshCw, Sparkles, User, Mic,
 } from 'lucide-react';
@@ -11,6 +11,8 @@ interface Props {
   session: PracticeSession;
   audioUrl?: string | null;
   reEvaluating?: boolean;
+  reEvaluateSucceeded?: boolean;
+  reEvaluateError?: string | null;
   onRetryEvaluate?: () => void;
   onNewPractice?: () => void;
 }
@@ -50,6 +52,8 @@ export const PracticeResultView: React.FC<Props> = ({
   session,
   audioUrl,
   reEvaluating = false,
+  reEvaluateSucceeded = false,
+  reEvaluateError,
   onRetryEvaluate,
   onNewPractice,
 }) => {
@@ -58,6 +62,7 @@ export const PracticeResultView: React.FC<Props> = ({
 
   const evaluating = session.feedback_status === 'pending' || session.feedback_status === 'generating';
   const visibleTurns = (session.turns || []).filter((t) => t.speaker !== 'system');
+  const effectiveAudioUrl = audioUrl || visibleTurns.find((t) => t.audio_url)?.audio_url || null;
 
   const copyImprovedDraft = () => {
     if (!session.improved_draft) return;
@@ -73,7 +78,7 @@ export const PracticeResultView: React.FC<Props> = ({
         <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div className="min-w-0 space-y-1">
             <div className="flex flex-wrap items-center gap-2 text-[11px] font-medium uppercase tracking-[0.07em] text-ink-3">
-              <span>{session.module_id.replace('_', ' ')}</span>
+              <span>{session.module_id.replace(/_/g, ' ')}</span>
               <span>·</span>
               <span className="normal-case tracking-normal text-ink-3">{session.mode}</span>
               {session.created_at && (
@@ -132,10 +137,19 @@ export const PracticeResultView: React.FC<Props> = ({
                   </span>
                 )}
                 {onRetryEvaluate && (
-                  <Button variant="secondary" size="md" loading={reEvaluating} onClick={onRetryEvaluate}>
-                    <RefreshCw className="h-3.5 w-3.5" />
-                    <span>Re-evaluate</span>
-                  </Button>
+                  <>
+                    <InlineActionError error={reEvaluateError} />
+                    <Button
+                      variant="secondary"
+                      size="md"
+                      loading={reEvaluating}
+                      succeeded={reEvaluateSucceeded}
+                      onClick={onRetryEvaluate}
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" />
+                      <span>Re-evaluate</span>
+                    </Button>
+                  </>
                 )}
               </>
             )}
@@ -150,17 +164,17 @@ export const PracticeResultView: React.FC<Props> = ({
         </div>
       </section>
 
-      {/* Optional Local Audio Self-Playback */}
-      {audioUrl && (
+      {/* Saved Audio Playback */}
+      {effectiveAudioUrl && (
         <section className="rounded-card border border-hair bg-panel p-4 space-y-2">
           <div className="flex items-center justify-between">
             <span className="inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-ink">
               <Mic className="h-3.5 w-3.5 text-ok" />
-              Your Local Recording (Browser-Only Playback)
+              Your Recorded Audio
             </span>
             <span className="text-[11px] text-ink-3">Listen back to audit pronunciation, tone &amp; pacing</span>
           </div>
-          <audio controls src={audioUrl} className="w-full h-9" />
+          <audio controls preload="none" src={effectiveAudioUrl} className="w-full h-9" />
         </section>
       )}
 
@@ -250,10 +264,19 @@ export const PracticeResultView: React.FC<Props> = ({
           <div className="rounded-control border border-bad-line bg-bad-bg p-3.5 flex flex-wrap items-center justify-between gap-3 text-[12px] text-bad">
             <span>{session.feedback_markdown ? 'Evaluation failed — retry below.' : 'Automated evaluation failed.'}</span>
             {onRetryEvaluate && (
-              <Button variant="secondary" size="sm" loading={reEvaluating} onClick={onRetryEvaluate}>
-                <RefreshCw className="h-3.5 w-3.5" />
-                <span>Retry Evaluation</span>
-              </Button>
+              <div className="flex items-center gap-2">
+                <InlineActionError error={reEvaluateError} />
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  loading={reEvaluating}
+                  succeeded={reEvaluateSucceeded}
+                  onClick={onRetryEvaluate}
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  <span>Retry Evaluation</span>
+                </Button>
+              </div>
             )}
           </div>
         ) : session.feedback_markdown ? (
@@ -303,6 +326,9 @@ export const PracticeResultView: React.FC<Props> = ({
                         <div className="whitespace-pre-wrap text-[12.5px] leading-relaxed text-ink-2">
                           {displayBody}
                         </div>
+                        {isCand && t.audio_url && (
+                          <audio controls preload="none" src={t.audio_url} className="w-full h-8 mt-2" />
+                        )}
                       </div>
                     </div>
                   );

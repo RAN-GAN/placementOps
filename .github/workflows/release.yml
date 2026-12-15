@@ -34,7 +34,7 @@ jobs:
         run: go test -count=1 ./...
 
       - name: Build release binaries and checksums
-        run: make release VERSION="${GITHUB_REF_NAME}"
+        run: make release VERSION="${GITHUB_REF_NAME}" TELEMETRY_URL="https://placementops-telemetry.pradeepmojo1708.workers.dev/v1/event"
 
       - name: Publish GitHub Release
         env:

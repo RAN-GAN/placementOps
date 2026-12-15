@@ -109,7 +109,16 @@ Click **Ask Pops** in the header to ask questions across your tracker, attach fi
 | `g p` / `g b` / `g i` / `g r` | Pipeline / Table / Insights / Resume Editor |
 | `Esc` | Close modal or palette |
 
-### 6. Backup and Sync
+### 6. Quitting for Exams
+
+Exam browsers often require every background app to be closed. PlacementOps provides several ways to stop cleanly (which also shuts down any warm `agy` workers):
+
+- Click the **Quit** button in the dashboard header and confirm **Quit PlacementOps**. Keep **"Keep it off after reboot"** checked to disable auto-start until you resume.
+- Run `placement pause` (or `placement quit --pause`) to stop it and disable auto-start. Use `placement resume` to re-enable auto-start and start it again.
+- Run `placement quit` (alias `placement stop`) to stop it now while leaving auto-start enabled, and `placement start` to start it again.
+- Installed builds add desktop shortcuts: **Quit PlacementOps (Exam)** pauses it and **Resume PlacementOps** brings it back. On Linux/Windows the tray menu also has **Quit PlacementOps**.
+
+### 7. Backup and Sync
 
 Canonical files (`data/applications.md`, `data/status-log.tsv`, `reports/`) stay in sync with `placements.db`.
 
@@ -126,6 +135,7 @@ Pass `--data-dir <dir>` before any subcommand to target a specific data director
 
 ```text
 placement web [--host 127.0.0.1] [--port 0]
+placement quit [--pause] | stop | start | pause | resume
 placement url
 placement list [--status <status>] [--search <query>]
 placement get <id>
@@ -134,6 +144,7 @@ placement update <id> --json '<json>' | --json-file <path>
 placement status <id> <status> [note]
 placement notes <id> <text>
 placement sync [--check]
+placement telemetry [status|on|off|configure]
 placement profile | doctor | self-update | export --out <zip> | import --in <zip>
 ```
 
@@ -142,6 +153,8 @@ Key environment variables:
 - `PLACEMENT_DATA_DIR`, `PLACEMENT_HOST`, `PLACEMENT_PORT` — data path and server bind address (`PLACEMENT_PORT=0` auto-selects `config.json` -> `80` -> `8080` -> `1708`)
 - `PLACEMENT_API_URL` — route CLI commands through a running server's HTTP API (automatically passed to `agy` by `placement web`)
 - `PLACEMENT_AGENT_MODE` — set to `cold` to disable warm `agy` workers
+- `PLACEMENT_TELEMETRY` / `DO_NOT_TRACK` — opt out of anonymous usage telemetry (`placement telemetry off` also disables it in `config.json`)
+- `PLACEMENT_TELEMETRY_URL` — override the built-in telemetry ingestion endpoint (installer/config migration stores the default in `config.json` without overwriting custom endpoints or opt-outs)
 - `AGY_BIN` / `AGY_PATH` — path to `agy` binary if outside `PATH`
 
 ## Development
@@ -152,4 +165,4 @@ make test       # go test ./...
 make release    # cross-compile linux/darwin/windows binaries to dist/
 ```
 
-Layout: `cmd/placement/` (CLI), `internal/agent/` (`agy` runner & warm pool), `internal/config/` (port & URL config), `internal/db/` (SQLite + markdown sync), `internal/defaults/` (embedded workspace defaults), `internal/resume/` (Typst templates), `internal/server/` (HTTP/SSE API + embedded SPA), `internal/updater/` (SHA256 self-updater), `web/` (React + Vite + Typst WASM), `scripts/` (installers).
+Layout: `cmd/placement/` (CLI), `internal/agent/` (`agy` runner & warm pool), `internal/config/` (port & URL config), `internal/db/` (SQLite + markdown sync), `internal/defaults/` (embedded workspace defaults), `internal/lifecycle/` (quit/start & exam-mode pause/resume), `internal/resume/` (Typst templates), `internal/server/` (HTTP/SSE API + embedded SPA), `internal/updater/` (SHA256 self-updater), `web/` (React + Vite + Typst WASM), `scripts/` (installers).

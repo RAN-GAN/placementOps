@@ -345,6 +345,20 @@ func main() {
 		defer cancelUpdate()
 		go tel.StartActiveTimeLoop(updateCtx, 5*time.Minute)
 
+		triggerUpdateRestart := func(res *updater.CheckResult) {
+			if !updateReady.CompareAndSwap(false, true) {
+				return
+			}
+			latest := ""
+			if res != nil {
+				latest = res.LatestVersion
+			}
+			fmt.Printf("🔄 Update %s installed; restarting web server...\n", latest)
+			srv.Close()
+		}
+
+		srv.SetUpdateInstalledHook(triggerUpdateRestart)
+
 		autoUpdater := updater.NewAutoUpdater(updater.AutoUpdateConfig{
 			CurrentVersion:  updater.Version,
 			RequireChecksum: true,
@@ -353,11 +367,7 @@ func main() {
 			OnLog: func(format string, args ...any) {
 				fmt.Printf("[updater] "+format+"\n", args...)
 			},
-			OnUpdateInstalled: func(res *updater.CheckResult) {
-				fmt.Printf("🔄 Update %s installed; restarting web server...\n", res.LatestVersion)
-				updateReady.Store(true)
-				srv.Close()
-			},
+			OnUpdateInstalled: triggerUpdateRestart,
 		})
 		go autoUpdater.RunLoop(updateCtx)
 
@@ -427,6 +437,7 @@ func main() {
 		}
 		if updateReady.Load() {
 			srv.Close()
+			tel.Flush(500 * time.Millisecond)
 			_ = database.Close()
 			lifecycle.RemovePID(rootDir)
 			if err := updater.Relaunch(updater.RestartOptions{}); err != nil {

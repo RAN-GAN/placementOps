@@ -3,11 +3,13 @@ import {
   AgentMessage,
   AgentStatus,
   AppVersionStatus,
+  AppVersionUpdateResult,
   InterviewSessionResponse,
   InterviewSetupRequest,
   InterviewStatus,
   MockInterviewRecord,
   OnboardingStatus,
+  Placement,
   PracticeBrief,
   PracticeModuleID,
   PracticeModulesResponse,
@@ -448,10 +450,26 @@ export function getInterviewWSURL(sessionId: string): string {
   return `${proto}//${window.location.host}/api/interview/sessions/${encodeURIComponent(sessionId)}/ws`;
 }
 
+export async function setPlacementArchived(id: number, archived: boolean): Promise<Placement> {
+  const res = await fetch(`/api/placements/${id}/archive`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ archived }),
+  });
+  if (!res.ok) throw await errorFromResponse(res);
+  return (await res.json()) as Placement;
+}
+
 export async function fetchVersionStatus(refresh = false): Promise<AppVersionStatus> {
   const res = await fetch(`/api/version${refresh ? '?refresh=1' : ''}`);
   if (!res.ok) throw await errorFromResponse(res);
   return (await res.json()) as AppVersionStatus;
+}
+
+export async function applyVersionUpdate(): Promise<AppVersionUpdateResult> {
+  const res = await fetch('/api/version/update', { method: 'POST' });
+  if (!res.ok) throw await errorFromResponse(res);
+  return (await res.json()) as AppVersionUpdateResult;
 }
 
 export async function fetchPracticeModules(): Promise<PracticeModulesResponse> {

@@ -305,3 +305,53 @@ func TestRenderApplicationsMarkdown_NormalizesPaths(t *testing.T) {
 		}
 	}
 }
+
+func TestRepository_SetArchivedAndMetrics(t *testing.T) {
+	tempDir := t.TempDir()
+	database, err := db.Open(filepath.Join(tempDir, "test.db"))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer database.Close()
+
+	repo := db.NewRepository(database, tempDir)
+	saved, err := repo.AddPlacement(&models.Placement{
+		CompanyName: "ClosedCorp",
+		Role:        "SWE",
+		Status:      models.StatusRejected,
+	}, "test")
+	if err != nil {
+		t.Fatalf("AddPlacement: %v", err)
+	}
+	if saved.Archived {
+		t.Fatal("expected new placement to default to Archived=false")
+	}
+
+	archived, err := repo.SetArchived(saved.ID, true)
+	if err != nil {
+		t.Fatalf("SetArchived(true): %v", err)
+	}
+	if !archived.Archived {
+		t.Fatal("expected Archived=true after SetArchived(true)")
+	}
+
+	metrics, err := repo.GetMetrics()
+	if err != nil {
+		t.Fatalf("GetMetrics: %v", err)
+	}
+	if metrics.TotalDrives != 1 || metrics.RejectedCount != 1 {
+		t.Fatalf("expected archived closed drive to remain in metrics, got %+v", metrics)
+	}
+
+	// Reopening an archived drive clears Archived.
+	if err := repo.UpdateStatus(saved.ID, models.StatusInterview, "reopened", "user"); err != nil {
+		t.Fatalf("UpdateStatus: %v", err)
+	}
+	reopened, err := repo.GetPlacement(saved.ID)
+	if err != nil {
+		t.Fatalf("GetPlacement: %v", err)
+	}
+	if reopened.Archived || reopened.Status != models.StatusInterview {
+		t.Fatalf("expected reopened drive to unarchive, got %+v", reopened)
+	}
+}

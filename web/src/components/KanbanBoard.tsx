@@ -3,7 +3,7 @@ import { Placement, PlacementStatus, EligibilityVerdict } from '../types';
 import { Filters, formatRelativeDeadline } from '../lib/useFilters';
 import { ADVANCE_LABEL } from '../lib/format';
 import { PipelineSkeleton, rowMotionClass, Select, useAnimatedRows, VerdictBadge, VERDICT_META } from '../ui';
-import { ExternalLink, ArrowRight, ArrowUpDown, Search, X } from 'lucide-react';
+import { Archive, ExternalLink, ArrowRight, ArrowUpDown, Search, X } from 'lucide-react';
 
 interface Props {
   placements: Placement[];
@@ -13,6 +13,7 @@ interface Props {
   onFiltersChange: (patch: Partial<Filters>) => void;
   onSelect: (p: Placement) => void;
   onStatusChange: (id: number, status: PlacementStatus) => void;
+  onArchive?: (id: number, archived: boolean) => void;
 }
 
 const COLUMNS: { status: PlacementStatus; title: string }[] = [
@@ -56,6 +57,7 @@ export const KanbanBoard: React.FC<Props> = ({
   onFiltersChange,
   onSelect,
   onStatusChange,
+  onArchive,
 }) => {
   const [draggedId, setDraggedId] = useState<number | null>(null);
   const [dragOverCol, setDragOverCol] = useState<PlacementStatus | null>(null);
@@ -286,6 +288,7 @@ export const KanbanBoard: React.FC<Props> = ({
               onDragEndCard={() => { setDraggedId(null); setDragOverCol(null); }}
               onSelect={onSelect}
               onStatusChange={onStatusChange}
+              onArchive={onArchive}
               getNextStatus={getNextStatus}
               getPrevStatus={getPrevStatus}
             />
@@ -311,6 +314,7 @@ interface KanbanColumnProps {
   onDragEndCard: () => void;
   onSelect: (p: Placement) => void;
   onStatusChange: (id: number, status: PlacementStatus) => void;
+  onArchive?: (id: number, archived: boolean) => void;
   getNextStatus: (s: PlacementStatus) => PlacementStatus | null;
   getPrevStatus: (s: PlacementStatus) => PlacementStatus | null;
 }
@@ -330,6 +334,7 @@ const KanbanColumn: React.FC<KanbanColumnProps> = ({
   onDragEndCard,
   onSelect,
   onStatusChange,
+  onArchive,
   getNextStatus,
   getPrevStatus,
 }) => {
@@ -390,7 +395,8 @@ const KanbanColumn: React.FC<KanbanColumnProps> = ({
                   ? 'text-info'
                   : 'text-ink-3';
           const type = [p.tier, p.job_type].filter(Boolean).join(' · ');
-          const hasFooter = showDeadline || Boolean(p.apply_url) || Boolean(next);
+          const canArchive = Boolean(onArchive) && p.status === 'Rejected' && !p.archived;
+          const hasFooter = showDeadline || Boolean(p.apply_url) || Boolean(next) || canArchive;
 
           return (
             <div
@@ -499,6 +505,21 @@ const KanbanColumn: React.FC<KanbanColumnProps> = ({
                       >
                         {ADVANCE_LABEL[p.status] || 'Advance'}
                         <ArrowRight className="h-3 w-3" />
+                      </button>
+                    )}
+                    {canArchive && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onArchive!(p.id, true);
+                        }}
+                        title={`Archive ${p.company_name}`}
+                        aria-label={`Archive ${p.company_name}`}
+                        className="btn-interactive inline-flex h-6 items-center gap-1 rounded-control px-1.5 text-[11px] font-medium text-ink-3 hover:bg-elevated hover:text-ink"
+                      >
+                        <Archive className="h-3 w-3" />
+                        <span>Archive</span>
                       </button>
                     )}
                   </div>

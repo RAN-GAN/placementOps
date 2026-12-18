@@ -70,6 +70,7 @@ type Placement struct {
 	RejectionReason      string             `json:"rejection_reason"`
 	RoundNotes           string             `json:"round_notes"`
 	NeedsReverify        bool               `json:"needs_reverify"`
+	Archived             bool               `json:"archived"`
 	ReportPath           string             `json:"report_path"`
 	UploadedFilesPath    string             `json:"uploaded_files_path"`
 	CreatedAt            time.Time          `json:"created_at"`

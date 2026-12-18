@@ -18,11 +18,11 @@ import {
   Banner, BottomSheet, Button, ConfirmDialog, InlineActionError, Kbd, Modal, ShortcutsModal, STAGE_LABELS, ToastProvider, useToast, VERDICT_META,
 } from './ui';
 import { useHashRoute, applyFilters, ViewId } from './lib/useFilters';
-import { fetchOnboardingStatus, fetchVersionStatus, quitServer, sendTelemetryPing, updateTelemetryPreferences } from './lib/api';
+import { applyVersionUpdate, fetchOnboardingStatus, fetchVersionStatus, quitServer, sendTelemetryPing, setPlacementArchived, updateTelemetryPreferences } from './lib/api';
 import {
   Kanban, Table2, BarChart3, Plus, RefreshCw, Sparkles,
   Target, Search, X, Pencil, Compass, FileCode2, Mic, GraduationCap,
-  Inbox, MoreHorizontal, Keyboard, ArrowRight, Power,
+  Inbox, MoreHorizontal, Keyboard, ArrowRight, Power, Download, Loader2,
 } from 'lucide-react';
 
 interface NavItem {
@@ -70,6 +70,7 @@ function AppInner() {
   const [health, setHealth] = useState<{ ok: boolean; message: string }>({ ok: true, message: 'checking…' });
   const [versionInfo, setVersionInfo] = useState<AppVersionStatus | null>(null);
   const [versionChecking, setVersionChecking] = useState(false);
+  const [versionUpdating, setVersionUpdating] = useState(false);
   const [confirm, setConfirm] = useState<{ title: string; body: string; onConfirm: () => void } | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteQ, setPaletteQ] = useState('');
@@ -90,6 +91,8 @@ function AppInner() {
   const paletteInputRef = useRef<HTMLInputElement | null>(null);
 
   const filtered = useMemo(() => applyFilters(placements, route.filters), [placements, route.filters]);
+  const activePlacements = useMemo(() => placements.filter((p) => !p.archived), [placements]);
+  const activeFiltered = useMemo(() => filtered.filter((p) => !p.archived), [filtered]);
   const selectedPlacement = useMemo(() => {
     if (!route.driveId) return null;
     return placements.find((p) => p.id === route.driveId) || null;
@@ -99,6 +102,7 @@ function AppInner() {
     const now = Date.now();
     const twoDays = 2 * 86_400_000;
     return placements.filter((p) => {
+      if (p.archived) return false;
       if (p.status === 'Offer' || p.status === 'Rejected') return false;
       if (!p.deadline?.trim()) return false;
       const t = Date.parse(p.deadline.trim().replace(' ', 'T'));
@@ -182,6 +186,59 @@ function AppInner() {
   useEffect(() => {
     void checkVersion(false);
   }, [checkVersion]);
+
+  const waitForRestartAndReload = useCallback(async (targetVersion?: string) => {
+    const deadline = Date.now() + 25_000;
+    await new Promise((r) => setTimeout(r, 500));
+    while (Date.now() < deadline) {
+      try {
+        const res = await fetch('/api/health', { cache: 'no-store' });
+        if (res.ok) {
+          push(
+            targetVersion ? `Updated to ${targetVersion}. Reloading…` : 'Update installed. Reloading…',
+            'success',
+          );
+          window.location.reload();
+          return;
+        }
+      } catch {
+        // Server is still restarting.
+      }
+      await new Promise((r) => setTimeout(r, 400));
+    }
+    setVersionUpdating(false);
+    push('Update installed. Reload the page once PlacementOps finishes restarting.', 'info');
+  }, [push]);
+
+  const handleSelfUpdate = useCallback(async () => {
+    if (versionUpdating) return;
+    setVersionUpdating(true);
+    const target = versionInfo?.latest_version;
+    push(target ? `Updating PlacementOps to ${target}…` : 'Updating PlacementOps…', 'info');
+    try {
+      const res = await applyVersionUpdate();
+      if (res.installed) {
+        if (res.restarting) {
+          await waitForRestartAndReload(res.latest_version || target);
+          return;
+        }
+        push(`Updated to ${res.latest_version || target || 'latest version'}.`, 'success');
+        await checkVersion(true);
+        setVersionUpdating(false);
+        return;
+      }
+      if (res.skipped) {
+        push(`Update skipped: ${res.skipped}`, 'info');
+      } else {
+        push(`Already up to date (${res.current_version}).`, 'success');
+      }
+      await checkVersion(true);
+      setVersionUpdating(false);
+    } catch (err) {
+      setVersionUpdating(false);
+      push(err instanceof Error ? err.message : 'Could not update PlacementOps.', 'error');
+    }
+  }, [versionUpdating, versionInfo?.latest_version, push, waitForRestartAndReload, checkVersion]);
 
   // Coarse active-time tracker (sent only to local Go server; respects opt-out)
   const telemetryEnabled = onboardingStatus?.telemetry?.enabled !== false;
@@ -309,8 +366,16 @@ function AppInner() {
   }, [route, paletteOpen]);
 
   const handleStatusChange = async (id: number, newStatus: PlacementStatus) => {
-    const prev = placements.find((p) => p.id === id)?.status;
-    setPlacements((ps) => ps.map((p) => (p.id === id ? { ...p, status: newStatus } : p)));
+    const existing = placements.find((p) => p.id === id);
+    const prev = existing?.status;
+    const prevArchived = existing?.archived;
+    setPlacements((ps) =>
+      ps.map((p) =>
+        p.id === id
+          ? { ...p, status: newStatus, archived: newStatus !== 'Rejected' ? false : p.archived }
+          : p,
+      ),
+    );
     try {
       const res = await fetch(`/api/placements/${id}/status`, {
         method: 'PATCH', headers: { 'Content-Type': 'application/json' },
@@ -325,8 +390,31 @@ function AppInner() {
       fetchData(true);
     } catch (err) {
       console.error(err);
-      setPlacements((ps) => ps.map((p) => (p.id === id && prev ? { ...p, status: prev } : p)));
+      setPlacements((ps) =>
+        ps.map((p) => (p.id === id && prev ? { ...p, status: prev, archived: prevArchived } : p)),
+      );
       push('Could not update status.', 'error');
+    }
+  };
+
+  const handleArchive = async (id: number, archived: boolean) => {
+    const target = placements.find((p) => p.id === id);
+    if (!target) return;
+    const prevArchived = Boolean(target.archived);
+    setPlacements((ps) => ps.map((p) => (p.id === id ? { ...p, archived } : p)));
+    try {
+      const updated = await setPlacementArchived(id, archived);
+      setPlacements((ps) => ps.map((p) => (p.id === id ? updated : p)));
+      push(
+        archived ? `Archived ${target.company_name}.` : `Restored ${target.company_name} from archive.`,
+        'success',
+        { label: 'Undo', onClick: () => { void handleArchive(id, prevArchived); } },
+      );
+      void fetchData(true);
+    } catch (err) {
+      console.error(err);
+      setPlacements((ps) => ps.map((p) => (p.id === id ? { ...p, archived: prevArchived } : p)));
+      push(archived ? 'Could not archive drive.' : 'Could not restore drive.', 'error');
     }
   };
 
@@ -520,7 +608,7 @@ function AppInner() {
       id: `d-${p.id}`,
       group: 'Drives',
       label: `${p.company_name} — ${p.role}`,
-      meta: `#${String(p.report_number).padStart(3, '0')} · ${STAGE_LABELS[p.status] || p.status}`,
+      meta: `#${String(p.report_number).padStart(3, '0')} · ${STAGE_LABELS[p.status] || p.status}${p.archived ? ' · Archived' : ''}`,
       dot: VERDICT_META[p.eligibility_verdict]?.dot,
       run: () => route.openDrive(p.id),
     }));
@@ -542,7 +630,7 @@ function AppInner() {
   const activeLabel = NAV.find((n) => n.id === route.view)?.label || 'Pipeline';
   const needsSetup = Boolean(onboardingStatus && (!onboardingStatus.profile_exists || !onboardingStatus.profile_complete));
   const activePipelineCount = useMemo(
-    () => placements.filter((p) => !['Offer', 'Rejected'].includes(p.status)).length,
+    () => placements.filter((p) => !p.archived && !['Offer', 'Rejected'].includes(p.status)).length,
     [placements],
   );
 
@@ -672,30 +760,49 @@ function AppInner() {
               <span className="truncate font-mono">{health.message}</span>
             </div>
             {versionInfo && (
-              <div className="flex items-center gap-1 shrink-0">
+              <div className="flex items-center gap-1.5 shrink-0">
                 {versionInfo.update_available && versionInfo.latest_version ? (
-                  <a
-                    href={versionInfo.release_url || 'https://github.com/RAN-GAN/placementOps/releases'}
-                    target="_blank"
-                    rel="noreferrer"
-                    title={`New release ${versionInfo.latest_version} available`}
-                    className="rounded border border-warn-line bg-warn-bg px-1.5 py-px font-mono text-[10px] text-warn hover:border-warn"
-                  >
-                    {versionInfo.latest_version}
-                  </a>
+                  <>
+                    <a
+                      href={versionInfo.release_url || 'https://github.com/RAN-GAN/placementOps/releases'}
+                      target="_blank"
+                      rel="noreferrer"
+                      title={`View release ${versionInfo.latest_version} notes`}
+                      className="font-mono text-[10px] text-ink-3 hover:text-ink hover:underline underline-offset-2"
+                    >
+                      {versionInfo.latest_version}
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => void handleSelfUpdate()}
+                      disabled={versionUpdating}
+                      title={`Update ${versionInfo.current_version} → ${versionInfo.latest_version}`}
+                      aria-label={`Update to ${versionInfo.latest_version}`}
+                      className="inline-flex h-5 items-center gap-1 rounded border border-warn-line bg-warn-bg px-1.5 font-mono text-[10px] font-medium text-warn hover:border-warn disabled:opacity-50"
+                    >
+                      {versionUpdating ? (
+                        <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                      ) : (
+                        <Download className="h-2.5 w-2.5" />
+                      )}
+                      <span>{versionUpdating ? 'Updating…' : 'Update'}</span>
+                    </button>
+                  </>
                 ) : (
-                  <span className="font-mono text-ink-4">{versionInfo.current_version || 'dev'}</span>
+                  <>
+                    <span className="font-mono text-ink-4">{versionInfo.current_version || 'dev'}</span>
+                    <button
+                      type="button"
+                      onClick={() => void checkVersion(true)}
+                      disabled={versionChecking}
+                      title="Check for updates"
+                      aria-label="Check for updates"
+                      className="grid h-5 w-5 place-items-center rounded text-ink-4 hover:text-ink disabled:opacity-50"
+                    >
+                      <RefreshCw className={`h-2.5 w-2.5 ${versionChecking ? 'animate-spin' : ''}`} />
+                    </button>
+                  </>
                 )}
-                <button
-                  type="button"
-                  onClick={() => void checkVersion(true)}
-                  disabled={versionChecking}
-                  title="Check for updates"
-                  aria-label="Check for updates"
-                  className="grid h-5 w-5 place-items-center rounded text-ink-4 hover:text-ink disabled:opacity-50"
-                >
-                  <RefreshCw className={`h-2.5 w-2.5 ${versionChecking ? 'animate-spin' : ''}`} />
-                </button>
               </div>
             )}
           </div>
@@ -718,15 +825,21 @@ function AppInner() {
           </h1>
 
           {versionInfo?.update_available && versionInfo.latest_version && (
-            <a
-              href={versionInfo.release_url || 'https://github.com/RAN-GAN/placementOps/releases'}
-              target="_blank"
-              rel="noreferrer"
+            <button
+              type="button"
+              onClick={() => void handleSelfUpdate()}
+              disabled={versionUpdating}
               title={`Update available (${versionInfo.current_version} → ${versionInfo.latest_version})`}
-              className="lg:hidden inline-flex items-center rounded-control border border-warn-line bg-warn-bg px-2 py-0.5 font-mono text-[10.5px] text-warn shrink-0"
+              aria-label={`Update to ${versionInfo.latest_version}`}
+              className="lg:hidden inline-flex items-center gap-1 rounded-control border border-warn-line bg-warn-bg px-2 py-0.5 font-mono text-[10.5px] text-warn hover:border-warn disabled:opacity-50 shrink-0"
             >
-              Update {versionInfo.latest_version}
-            </a>
+              {versionUpdating ? (
+                <Loader2 className="h-3 w-3 animate-spin" />
+              ) : (
+                <Download className="h-3 w-3" />
+              )}
+              <span>{versionUpdating ? 'Updating…' : `Update ${versionInfo.latest_version}`}</span>
+            </button>
           )}
 
           <div className="ml-auto flex items-center gap-1.5 sm:gap-2">
@@ -853,7 +966,7 @@ function AppInner() {
         <main className="flex-1 min-h-0 flex flex-col overflow-hidden">
           {route.view === 'today' && (
             <TodayView
-              placements={placements}
+              placements={activePlacements}
               profile={profile}
               isLoading={isLoading}
               onOpen={(id) => route.openDrive(id)}
@@ -866,13 +979,14 @@ function AppInner() {
           )}
           {route.view === 'pipeline' && (
             <KanbanBoard
-              placements={filtered}
-              allPlacements={placements}
+              placements={activeFiltered}
+              allPlacements={activePlacements}
               isLoading={isLoading}
               filters={route.filters}
               onFiltersChange={route.setFilters}
               onSelect={(p) => route.openDrive(p.id)}
               onStatusChange={handleStatusChange}
+              onArchive={handleArchive}
             />
           )}
           {route.view === 'table' && (
@@ -884,6 +998,7 @@ function AppInner() {
               onFiltersChange={route.setFilters}
               onSelect={(p) => route.openDrive(p.id)}
               onStatusChange={handleStatusChange}
+              onArchive={handleArchive}
               onDelete={handleDelete}
             />
           )}
@@ -1188,6 +1303,7 @@ function AppInner() {
         open={Boolean(selectedPlacement && route.view !== 'mock-interview')}
         onClose={route.closeDrive}
         onStatusChange={handleStatusChange}
+        onArchive={handleArchive}
         onNotesUpdate={handleNotesUpdate}
         onUpdateDetails={handleUpdatePlacement}
         onAskAgy={handleAskAgyForDrive}

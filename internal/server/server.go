@@ -53,6 +53,9 @@ type Server struct {
 	versionCache      *VersionStatus
 	versionCheckedAt  time.Time
 	versionCheckerCfg *updater.CheckerConfig
+	updatingVersion   bool
+	updateRunner      func(ctx context.Context) (*updater.ApplyResult, error)
+	updateRestartHook func(res *updater.CheckResult)
 	quitHook          func(pause bool)
 }
 
@@ -67,6 +70,14 @@ func (s *Server) SetTelemetry(t *telemetry.Client) {
 func (s *Server) SetQuitHook(fn func(pause bool)) {
 	s.mu.Lock()
 	s.quitHook = fn
+	s.mu.Unlock()
+}
+
+// SetUpdateInstalledHook installs the callback invoked after a dashboard-triggered
+// self-update installs a new executable so the running server can relaunch.
+func (s *Server) SetUpdateInstalledHook(fn func(res *updater.CheckResult)) {
+	s.mu.Lock()
+	s.updateRestartHook = fn
 	s.mu.Unlock()
 }
 
@@ -174,6 +185,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/health", s.handleHealth)
 	mux.HandleFunc("/api/quit", s.handleQuit)
 	mux.HandleFunc("/api/version", s.handleVersion)
+	mux.HandleFunc("/api/version/update", s.handleVersionUpdate)
 	mux.HandleFunc("/api/sync", s.handleSync)
 	mux.HandleFunc("/api/placements", s.handlePlacements)
 	mux.HandleFunc("/api/placements/record", s.handlePlacementRecord)
@@ -577,6 +589,30 @@ func (s *Server) handlePlacementByID(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]string{"status": "updated"})
+
+	case "archive":
+		if r.Method != http.MethodPatch && r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		var payload struct {
+			Archived bool `json:"archived"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&payload); err != nil {
+			http.Error(w, "invalid request body", http.StatusBadRequest)
+			return
+		}
+		updated, err := s.repo.SetArchived(id, payload.Archived)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		s.telemetry.Track(telemetry.Event{
+			Event:   telemetry.EventDriveUpdated,
+			Source:  "web",
+			Verdict: string(updated.EligibilityVerdict),
+		})
+		writeJSON(w, http.StatusOK, updated)
 
 	case "history":
 		if r.Method != http.MethodGet {

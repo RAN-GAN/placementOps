@@ -3,7 +3,7 @@ import { Placement, PlacementStatus } from '../types';
 import { Filters, formatRelativeDeadline } from '../lib/useFilters';
 import { Button, EmptyState, rowMotionClass, Select, STAGE_LABELS, TableSkeleton, useAnimatedRows, VerdictBadge } from '../ui';
 import {
-  ExternalLink, Eye, ArrowUpDown, ArrowUp, ArrowDown, X, Trash2, Search, Download,
+  Archive, ArchiveRestore, ExternalLink, Eye, ArrowUpDown, ArrowUp, ArrowDown, X, Trash2, Search, Download,
 } from 'lucide-react';
 
 interface Props {
@@ -14,6 +14,7 @@ interface Props {
   onFiltersChange: (patch: Partial<Filters>) => void;
   onSelect: (p: Placement) => void;
   onStatusChange: (id: number, status: PlacementStatus) => void;
+  onArchive?: (id: number, archived: boolean) => void;
   onDelete: (id: number) => void;
 }
 
@@ -43,15 +44,22 @@ export const TableView: React.FC<Props> = ({
   onFiltersChange,
   onSelect,
   onStatusChange,
+  onArchive,
   onDelete,
 }) => {
   const [sortBy, setSortBy] = useState<SortField>('report_number');
   const [sortAsc, setSortAsc] = useState(false);
   const [compact, setCompact] = useState(false);
+  const [showArchived, setShowArchived] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
 
+  const archivedCount = useMemo(
+    () => placements.filter((p) => Boolean(p.archived)).length,
+    [placements],
+  );
+
   const rows = useMemo(() => {
-    const list = [...placements];
+    const list = placements.filter((p) => Boolean(p.archived) === showArchived);
     list.sort((a, b) => {
       const dir = sortAsc ? 1 : -1;
       if (sortBy === 'company_name') return dir * a.company_name.localeCompare(b.company_name);
@@ -70,7 +78,7 @@ export const TableView: React.FC<Props> = ({
       return dir * (va - vb);
     });
     return list;
-  }, [placements, sortBy, sortAsc]);
+  }, [placements, showArchived, sortBy, sortAsc]);
 
   if (isLoading && allCount === 0) {
     return <TableSkeleton />;
@@ -128,7 +136,7 @@ export const TableView: React.FC<Props> = ({
   const selectedRows = rows.filter((r) => selectedIds.has(r.id));
   const hasActiveFilters = filters.verdict !== 'ALL' || filters.status !== 'ALL' || Boolean(filters.q);
   const rowH = compact ? 'h-10' : 'h-[52px]';
-  const resetKey = `${filters.verdict}|${filters.status}|${filters.q}|${sortBy}|${sortAsc}`;
+  const resetKey = `${filters.verdict}|${filters.status}|${filters.q}|${showArchived}|${sortBy}|${sortAsc}`;
   const animatedRows = useAnimatedRows(rows, (p) => p._uiKey ?? p.id, {
     isLoading,
     resetKey,
@@ -185,6 +193,27 @@ export const TableView: React.FC<Props> = ({
             <option key={s.value} value={s.value} className="bg-panel text-ink">{s.label}</option>
           ))}
         </Select>
+
+        <button
+          type="button"
+          onClick={() => {
+            setShowArchived((v) => !v);
+            setSelectedIds(new Set());
+          }}
+          aria-pressed={showArchived}
+          title={showArchived ? 'Show active drives' : 'Show archived drives'}
+          className={`h-8 shrink-0 inline-flex items-center gap-1.5 px-2.5 rounded-control border text-[12px] transition-colors ${
+            showArchived
+              ? 'bg-elevated border-hair-strong text-ink font-medium'
+              : 'border-hair bg-panel text-ink-3 hover:bg-card-hover hover:text-ink'
+          }`}
+        >
+          <Archive className="w-3.5 h-3.5" />
+          <span>Archived</span>
+          <span className={`font-mono text-[10.5px] ${showArchived ? 'text-ink-2' : 'text-ink-4'}`}>
+            {archivedCount}
+          </span>
+        </button>
 
         {hasActiveFilters && (
           <button
@@ -248,6 +277,34 @@ export const TableView: React.FC<Props> = ({
           <Button variant="secondary" size="sm" onClick={() => exportCsv(selectedRows)}>
             Export selected
           </Button>
+          {onArchive && showArchived && (
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                selectedRows.forEach((r) => onArchive(r.id, false));
+                setSelectedIds(new Set());
+              }}
+            >
+              <ArchiveRestore className="w-3.5 h-3.5" />
+              Unarchive
+            </Button>
+          )}
+          {onArchive && !showArchived && selectedRows.some((r) => r.status === 'Rejected') && (
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                selectedRows
+                  .filter((r) => r.status === 'Rejected')
+                  .forEach((r) => onArchive(r.id, true));
+                setSelectedIds(new Set());
+              }}
+            >
+              <Archive className="w-3.5 h-3.5" />
+              Archive closed
+            </Button>
+          )}
           <button
             type="button"
             onClick={() => setSelectedIds(new Set())}
@@ -261,17 +318,29 @@ export const TableView: React.FC<Props> = ({
       {/* Desktop Table */}
       <div className="hidden md:block flex-1 min-h-0 overflow-auto">
         {rows.length === 0 ? (
-          <EmptyState
-            title="No drives match your filters"
-            description="Adjust the search query, verdict, or stage filter to view matching placement drives."
-            actions={
-              hasActiveFilters ? (
-                <Button variant="secondary" size="sm" onClick={() => onFiltersChange({ verdict: 'ALL', status: 'ALL', q: '' })}>
-                  Reset filters
+          showArchived && !hasActiveFilters ? (
+            <EmptyState
+              title="No archived drives"
+              description="Closed placement cards you archive from the Pipeline or table appear here."
+              actions={
+                <Button variant="secondary" size="sm" onClick={() => setShowArchived(false)}>
+                  View active drives
                 </Button>
-              ) : undefined
-            }
-          />
+              }
+            />
+          ) : (
+            <EmptyState
+              title="No drives match your filters"
+              description="Adjust the search query, verdict, or stage filter to view matching placement drives."
+              actions={
+                hasActiveFilters ? (
+                  <Button variant="secondary" size="sm" onClick={() => onFiltersChange({ verdict: 'ALL', status: 'ALL', q: '' })}>
+                    Reset filters
+                  </Button>
+                ) : undefined
+              }
+            />
+          )
         ) : (
           <table className="w-full min-w-[960px] text-[12px] border-collapse">
             <thead className="sticky top-0 z-sticky bg-panel">
@@ -425,7 +494,9 @@ export const TableView: React.FC<Props> = ({
                       {p.updated_at?.slice(0, 10) || '—'}
                     </td>
                     <td className={`${rowH} pr-3 pl-1`} onClick={(e) => e.stopPropagation()}>
-                      <div className="flex items-center justify-end gap-0.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity">
+                      <div className={`flex items-center justify-end gap-0.5 transition-opacity ${
+                        showArchived ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'
+                      }`}>
                         {p.apply_url && (
                           <a
                             href={p.apply_url}
@@ -436,6 +507,21 @@ export const TableView: React.FC<Props> = ({
                           >
                             <ExternalLink className="w-3.5 h-3.5" />
                           </a>
+                        )}
+                        {onArchive && (p.archived || p.status === 'Rejected') && (
+                          <button
+                            type="button"
+                            onClick={() => onArchive(p.id, !p.archived)}
+                            title={p.archived ? `Unarchive ${p.company_name}` : `Archive ${p.company_name}`}
+                            aria-label={p.archived ? `Unarchive ${p.company_name}` : `Archive ${p.company_name}`}
+                            className="btn-interactive grid place-items-center h-7 w-7 rounded-control text-ink-3 hover:text-ink hover:bg-card-hover"
+                          >
+                            {p.archived ? (
+                              <ArchiveRestore className="w-3.5 h-3.5" />
+                            ) : (
+                              <Archive className="w-3.5 h-3.5" />
+                            )}
+                          </button>
                         )}
                         <button
                           type="button"
@@ -507,7 +593,28 @@ export const TableView: React.FC<Props> = ({
                       </span>
                     )}
                   </div>
-                  <div onClick={(e) => e.stopPropagation()}>
+                  <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+                    {onArchive && (p.archived || p.status === 'Rejected') && (
+                      <button
+                        type="button"
+                        onClick={() => onArchive(p.id, !p.archived)}
+                        title={p.archived ? `Unarchive ${p.company_name}` : `Archive ${p.company_name}`}
+                        aria-label={p.archived ? `Unarchive ${p.company_name}` : `Archive ${p.company_name}`}
+                        className="btn-interactive inline-flex items-center gap-1 h-7 px-2 rounded-control border border-hair bg-panel text-[11px] text-ink-3 hover:text-ink hover:border-hair-strong"
+                      >
+                        {p.archived ? (
+                          <>
+                            <ArchiveRestore className="w-3 h-3" />
+                            <span>Restore</span>
+                          </>
+                        ) : (
+                          <>
+                            <Archive className="w-3 h-3" />
+                            <span>Archive</span>
+                          </>
+                        )}
+                      </button>
+                    )}
                     <Select
                       size="sm"
                       value={p.status}

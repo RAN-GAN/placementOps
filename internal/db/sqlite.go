@@ -83,6 +83,7 @@ func (d *DB) migrate() error {
 		rejection_reason TEXT DEFAULT '',
 		round_notes TEXT DEFAULT '',
 		needs_reverify INTEGER DEFAULT 0,
+		archived INTEGER DEFAULT 0,
 		report_path TEXT DEFAULT '',
 		uploaded_files_path TEXT DEFAULT '',
 		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
@@ -259,6 +260,7 @@ func (d *DB) migrate() error {
 		"max_active_backlogs INTEGER DEFAULT -1",
 		"allowed_degrees TEXT DEFAULT '[]'",
 		"needs_reverify INTEGER DEFAULT 0",
+		"archived INTEGER DEFAULT 0",
 	} {
 		if _, err := d.Exec("ALTER TABLE placements ADD COLUMN " + col); err != nil &&
 			!strings.Contains(strings.ToLower(err.Error()), "duplicate column name") {

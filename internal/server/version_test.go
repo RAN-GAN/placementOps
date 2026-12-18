@@ -1,11 +1,14 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"placement-tracker/internal/updater"
 )
@@ -82,5 +85,128 @@ func TestHandleVersionStatusAndCache(t *testing.T) {
 	_ = json.Unmarshal(recDev.Body.Bytes(), &vDev)
 	if !vDev.IsDev || vDev.UpdateAvailable || vDev.LatestVersion != "v1.2.0" {
 		t.Fatalf("unexpected dev version response: %+v", vDev)
+	}
+}
+
+func TestHandleVersionUpdateSecurityAndSuccess(t *testing.T) {
+	srv, _ := newTestServer(t)
+
+	// GET is rejected.
+	req := httptest.NewRequest(http.MethodGet, "/api/version/update", nil)
+	req.RemoteAddr = "127.0.0.1:4321"
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("GET /api/version/update = %d, want 405", rec.Code)
+	}
+
+	// Non-loopback is rejected.
+	req = httptest.NewRequest(http.MethodPost, "/api/version/update", nil)
+	req.RemoteAddr = "192.0.2.10:4321"
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("non-loopback POST /api/version/update = %d, want 403", rec.Code)
+	}
+
+	// Foreign origin is rejected.
+	req = httptest.NewRequest(http.MethodPost, "/api/version/update", nil)
+	req.RemoteAddr = "127.0.0.1:4321"
+	req.Header.Set("Origin", "https://evil.example")
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("foreign-origin POST /api/version/update = %d, want 403", rec.Code)
+	}
+
+	// Non-writable executable returns 403.
+	srv.updateRunner = func(ctx context.Context) (*updater.ApplyResult, error) {
+		return nil, fmt.Errorf("%w: read-only", updater.ErrNotWritable)
+	}
+	req = httptest.NewRequest(http.MethodPost, "/api/version/update", nil)
+	req.RemoteAddr = "127.0.0.1:4321"
+	req.Header.Set("Origin", "http://placement.localhost")
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("non-writable POST /api/version/update = %d, want 403", rec.Code)
+	}
+
+	// Successful update invalidates cache and invokes restart hook.
+	srv.versionCache = &VersionStatus{CurrentVersion: "v1.0.0", LatestVersion: "v1.2.0", UpdateAvailable: true}
+	srv.versionCheckedAt = time.Now()
+	hookCalled := make(chan string, 1)
+	srv.SetUpdateInstalledHook(func(res *updater.CheckResult) {
+		hookCalled <- res.LatestVersion
+	})
+	srv.updateRunner = func(ctx context.Context) (*updater.ApplyResult, error) {
+		return &updater.ApplyResult{
+			Installed: true,
+			Check: &updater.CheckResult{
+				CurrentVersion:  "v1.0.0",
+				LatestVersion:   "v1.2.0",
+				UpdateAvailable: true,
+			},
+		}, nil
+	}
+	req = httptest.NewRequest(http.MethodPost, "/api/version/update", nil)
+	req.RemoteAddr = "127.0.0.1:4321"
+	req.Header.Set("Origin", "http://placement.localhost")
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST /api/version/update = %d, body=%s", rec.Code, rec.Body.String())
+	}
+	var res VersionUpdateResult
+	if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+		t.Fatalf("decode update result: %v", err)
+	}
+	if !res.OK || !res.Installed || !res.Restarting || res.LatestVersion != "v1.2.0" {
+		t.Fatalf("unexpected update result: %+v", res)
+	}
+	if srv.versionCache != nil {
+		t.Fatal("expected versionCache to be cleared after update")
+	}
+	select {
+	case latest := <-hookCalled:
+		if latest != "v1.2.0" {
+			t.Fatalf("hook got latest=%q, want v1.2.0", latest)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("update restart hook was not called")
+	}
+}
+
+func TestHandleVersionUpdateRejectsConcurrentRun(t *testing.T) {
+	srv, _ := newTestServer(t)
+	started := make(chan struct{})
+	release := make(chan struct{})
+	srv.updateRunner = func(ctx context.Context) (*updater.ApplyResult, error) {
+		close(started)
+		<-release
+		return &updater.ApplyResult{Installed: false, Check: &updater.CheckResult{CurrentVersion: "v1.0.0"}}, nil
+	}
+
+	done1 := make(chan int, 1)
+	go func() {
+		req := httptest.NewRequest(http.MethodPost, "/api/version/update", nil)
+		req.RemoteAddr = "127.0.0.1:4321"
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, req)
+		done1 <- rec.Code
+	}()
+
+	<-started
+	req2 := httptest.NewRequest(http.MethodPost, "/api/version/update", nil)
+	req2.RemoteAddr = "127.0.0.1:4321"
+	rec2 := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec2, req2)
+	if rec2.Code != http.StatusConflict {
+		t.Fatalf("concurrent POST /api/version/update = %d, want 409", rec2.Code)
+	}
+
+	close(release)
+	if code := <-done1; code != http.StatusOK {
+		t.Fatalf("first POST /api/version/update = %d, want 200", code)
 	}
 }

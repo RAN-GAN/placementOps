@@ -9,7 +9,7 @@ import {
 import { compileToPDF } from '../lib/typstCompiler';
 import { Banner, Button, Drawer, InlineActionError, Kbd, useAsyncAction, VERDICT_META } from '../ui';
 import {
-  X, ExternalLink, Clock, CheckCircle2, AlertTriangle, XCircle, FileText,
+  Archive, ArchiveRestore, X, ExternalLink, Clock, CheckCircle2, AlertTriangle, XCircle, FileText,
   Save, Trash2, Copy, Check, History, Loader2, Download, Pencil, Sparkles, FileCode2, Mic,
 } from 'lucide-react';
 
@@ -18,6 +18,7 @@ interface Props {
   open?: boolean;
   onClose: () => void;
   onStatusChange: (id: number, status: PlacementStatus) => void;
+  onArchive?: (id: number, archived: boolean) => void;
   onNotesUpdate: (id: number, notes: string) => Promise<void> | void;
   onUpdateDetails: (id: number, patch: Partial<Placement>) => Promise<void>;
   onAskAgy: (placement: Placement, mode?: 'assist' | 'reverify') => void;
@@ -187,6 +188,7 @@ const PlacementDetailContent: React.FC<ContentProps> = ({
   setEditing,
   onClose,
   onStatusChange,
+  onArchive,
   onNotesUpdate,
   onUpdateDetails,
   onAskAgy,
@@ -601,6 +603,27 @@ const PlacementDetailContent: React.FC<ContentProps> = ({
             >
               Closed
             </button>
+            {isClosed && onArchive && (
+              <button
+                type="button"
+                onClick={() => onArchive(placement.id, !placement.archived)}
+                title={placement.archived ? 'Restore from archive' : 'Archive closed drive'}
+                aria-label={placement.archived ? 'Restore from archive' : 'Archive closed drive'}
+                className="inline-flex items-center gap-1 h-8 px-2.5 rounded-control border border-hair bg-panel text-[11px] font-medium text-ink-3 hover:border-hair-strong hover:text-ink shrink-0 transition-colors"
+              >
+                {placement.archived ? (
+                  <>
+                    <ArchiveRestore className="w-3.5 h-3.5" />
+                    <span>Unarchive</span>
+                  </>
+                ) : (
+                  <>
+                    <Archive className="w-3.5 h-3.5" />
+                    <span>Archive</span>
+                  </>
+                )}
+              </button>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">

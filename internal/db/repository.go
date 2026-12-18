@@ -97,6 +97,10 @@ func (r *Repository) insertPlacement(p *models.Placement, source string) (*model
 	if p.MaxActiveBacklogs != nil {
 		maxBacklogs = *p.MaxActiveBacklogs
 	}
+	archivedInt := 0
+	if p.Archived {
+		archivedInt = 1
+	}
 
 	// 2. Insert into SQLite placements table
 	query := `
@@ -108,8 +112,8 @@ func (r *Repository) insertPlacement(p *models.Placement, source string) (*model
 		matching_skills, missing_skills, prep_insights, selection_rounds,
 		deadline, oa_date, interview_date, apply_url, raw_message,
 		status, notes, source, contact_person, contact_email, follow_up_date, rejection_reason, round_notes,
-		needs_reverify, report_path, uploaded_files_path, created_at, updated_at
-	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		needs_reverify, archived, report_path, uploaded_files_path, created_at, updated_at
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`
 	res, err := r.db.Exec(query,
 		p.ReportNumber, p.CompanyName, p.Role, p.JobType, p.Tier, p.Location,
@@ -120,7 +124,7 @@ func (r *Repository) insertPlacement(p *models.Placement, source string) (*model
 		StringSliceToJSON(p.PrepInsights), StringSliceToJSON(p.SelectionRounds),
 		p.Deadline, p.OADate, p.InterviewDate, p.ApplyURL, p.RawMessage,
 		string(p.Status), p.Notes, p.Source, p.ContactPerson, p.ContactEmail, p.FollowUpDate, p.RejectionReason, p.RoundNotes,
-		0, p.ReportPath, p.UploadedFilesPath, p.CreatedAt, p.UpdatedAt,
+		0, archivedInt, p.ReportPath, p.UploadedFilesPath, p.CreatedAt, p.UpdatedAt,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("failed to insert placement in database: %w", err)
@@ -168,13 +172,13 @@ const placementSelectCols = `id, report_number, company_name, role, job_type, ti
 		matching_skills, missing_skills, prep_insights, selection_rounds,
 		deadline, oa_date, interview_date, apply_url, raw_message,
 		status, notes, source, contact_person, contact_email, follow_up_date, rejection_reason, round_notes,
-		needs_reverify, report_path, uploaded_files_path, created_at, updated_at`
+		needs_reverify, archived, report_path, uploaded_files_path, created_at, updated_at`
 
 func scanPlacement(s placementRowScanner) (*models.Placement, error) {
 	var p models.Placement
 	var eligReasons, allowedDegrees, allowedBranches, matchingSkills, missingSkills, prepInsights, selectionRounds string
 	var verdict, status string
-	var maxBacklogs, needsReverify int
+	var maxBacklogs, needsReverify, archivedInt int
 
 	err := s.Scan(
 		&p.ID, &p.ReportNumber, &p.CompanyName, &p.Role, &p.JobType, &p.Tier, &p.Location,
@@ -184,7 +188,7 @@ func scanPlacement(s placementRowScanner) (*models.Placement, error) {
 		&matchingSkills, &missingSkills, &prepInsights, &selectionRounds,
 		&p.Deadline, &p.OADate, &p.InterviewDate, &p.ApplyURL, &p.RawMessage,
 		&status, &p.Notes, &p.Source, &p.ContactPerson, &p.ContactEmail, &p.FollowUpDate, &p.RejectionReason, &p.RoundNotes,
-		&needsReverify, &p.ReportPath, &p.UploadedFilesPath, &p.CreatedAt, &p.UpdatedAt,
+		&needsReverify, &archivedInt, &p.ReportPath, &p.UploadedFilesPath, &p.CreatedAt, &p.UpdatedAt,
 	)
 	if err != nil {
 		return nil, err
@@ -204,6 +208,7 @@ func scanPlacement(s placementRowScanner) (*models.Placement, error) {
 		p.MaxActiveBacklogs = &v
 	}
 	p.NeedsReverify = needsReverify != 0
+	p.Archived = archivedInt != 0
 
 	return &p, nil
 }
@@ -265,7 +270,15 @@ func (r *Repository) UpdateStatus(id int64, newStatus models.PlacementStatus, no
 	}
 
 	now := time.Now()
-	_, err = r.db.Exec("UPDATE placements SET status = ?, updated_at = ? WHERE id = ?", string(newStatus), now, id)
+	archived := p.Archived
+	if newStatus != models.StatusRejected {
+		archived = false
+	}
+	archivedInt := 0
+	if archived {
+		archivedInt = 1
+	}
+	_, err = r.db.Exec("UPDATE placements SET status = ?, archived = ?, updated_at = ? WHERE id = ?", string(newStatus), archivedInt, now, id)
 	if err != nil {
 		return fmt.Errorf("failed to update status: %w", err)
 	}
@@ -747,6 +760,10 @@ func (r *Repository) SaveUpdatedPlacement(id int64, p *models.Placement, oldStat
 	if p.NeedsReverify {
 		needsReverifyInt = 1
 	}
+	archivedInt := 0
+	if p.Archived {
+		archivedInt = 1
+	}
 
 	_, err := r.db.Exec(`UPDATE placements SET
 		company_name=?, role=?, job_type=?, tier=?, location=?,
@@ -756,7 +773,7 @@ func (r *Repository) SaveUpdatedPlacement(id int64, p *models.Placement, oldStat
 		matching_skills=?, missing_skills=?, prep_insights=?, selection_rounds=?,
 		deadline=?, oa_date=?, interview_date=?, apply_url=?, raw_message=?,
 		status=?, notes=?, source=?, contact_person=?, contact_email=?,
-		follow_up_date=?, rejection_reason=?, round_notes=?, needs_reverify=?, report_path=?, uploaded_files_path=?, updated_at=?
+		follow_up_date=?, rejection_reason=?, round_notes=?, needs_reverify=?, archived=?, report_path=?, uploaded_files_path=?, updated_at=?
 		WHERE id=?`,
 		p.CompanyName, p.Role, p.JobType, p.Tier, p.Location,
 		p.CTC, p.CTCNumeric, p.Stipend, string(p.EligibilityVerdict), StringSliceToJSON(p.EligibilityReasons),
@@ -766,7 +783,7 @@ func (r *Repository) SaveUpdatedPlacement(id int64, p *models.Placement, oldStat
 		StringSliceToJSON(p.PrepInsights), StringSliceToJSON(p.SelectionRounds),
 		p.Deadline, p.OADate, p.InterviewDate, p.ApplyURL, p.RawMessage,
 		string(p.Status), p.Notes, p.Source, p.ContactPerson, p.ContactEmail,
-		p.FollowUpDate, p.RejectionReason, p.RoundNotes, needsReverifyInt, p.ReportPath, p.UploadedFilesPath, now, id)
+		p.FollowUpDate, p.RejectionReason, p.RoundNotes, needsReverifyInt, archivedInt, p.ReportPath, p.UploadedFilesPath, now, id)
 	if err != nil {
 		return nil, fmt.Errorf("failed to update placement: %w", err)
 	}
@@ -791,6 +808,22 @@ func (r *Repository) SaveUpdatedPlacement(id int64, p *models.Placement, oldStat
 
 	if err := r.SyncAllToMarkdown(); err != nil {
 		return nil, err
+	}
+	return r.GetPlacement(id)
+}
+
+// SetArchived updates the archived flag of a placement and returns the updated record.
+func (r *Repository) SetArchived(id int64, archived bool) (*models.Placement, error) {
+	if _, err := r.GetPlacement(id); err != nil {
+		return nil, fmt.Errorf("placement not found: %w", err)
+	}
+	archivedInt := 0
+	if archived {
+		archivedInt = 1
+	}
+	now := time.Now()
+	if _, err := r.db.Exec("UPDATE placements SET archived = ?, updated_at = ? WHERE id = ?", archivedInt, now, id); err != nil {
+		return nil, fmt.Errorf("failed to update archive status: %w", err)
 	}
 	return r.GetPlacement(id)
 }

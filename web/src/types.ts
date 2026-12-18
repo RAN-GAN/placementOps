@@ -47,6 +47,7 @@ export interface Placement {
   rejection_reason?: string;
   round_notes?: string;
   needs_reverify?: boolean;
+  archived?: boolean;
   report_path: string;
   uploaded_files_path?: string;
   created_at: string;
@@ -372,6 +373,15 @@ export interface AppVersionStatus {
   published_at?: string;
   checked_at?: string;
   error?: string;
+}
+
+export interface AppVersionUpdateResult {
+  ok: boolean;
+  installed: boolean;
+  restarting: boolean;
+  current_version: string;
+  latest_version?: string;
+  skipped?: string;
 }
 
 export type PracticeModuleID =

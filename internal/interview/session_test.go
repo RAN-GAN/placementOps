@@ -3,10 +3,12 @@ package interview
 import (
 	"context"
 	"encoding/base64"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -590,6 +592,9 @@ func TestTranscriptMultilineCandidateNarrationStripAndFragmentDedup(t *testing.T
 		"and delete expired keys alone. That's it.\r\n" +
 		"To handle high concurrency, I'll analyze how your looping mechanism avoids blocking read and write operations.\r\n" +
 		"To evaluate your concurrency handling, I'll look deeper into your mutex strategy during active expiry.\r\n" +
+		"To assess the potential impact,I'll examine the specific error modes and player-facing consequences.\r\n" +
+		"I'll review the caption pipeline config to identify potential deployment risks.\r\n" +
+		"I see your message and am ready to get started.\r\n" +
 		"Working...\r\n" +
 		"dropping p99 correction for a subset of students without causing a latency spike or serving stale data?\r\n" +
 		"You pre rendered 100 000 student pages in memory to remove PostgreSQL from the hot path, dropping p99 latency from 2 56 seconds to 250 milliseconds. How does your architecture handle a last minute mark correction for a subset of students without causing a latency spike or serving stale data?\r\n"
@@ -622,8 +627,12 @@ func TestTranscriptMultilineCandidateNarrationStripAndFragmentDedup(t *testing.T
 	if len(ints) != 1 {
 		t.Fatalf("expected 1 clean interviewer turn, got %d: %#v", len(ints), ints)
 	}
-	if strings.Contains(ints[0], "I'll analyze") || strings.Contains(ints[0], "I'll look deeper") {
-		t.Fatalf("expected pre-tool narration to be stripped, got %q", ints[0])
+	if strings.Contains(ints[0], "I'll analyze") ||
+		strings.Contains(ints[0], "I'll look deeper") ||
+		strings.Contains(ints[0], "I'll examine") ||
+		strings.Contains(ints[0], "I'll review") ||
+		strings.Contains(ints[0], "I see your message") {
+		t.Fatalf("expected pre-tool narration and assistant filler to be stripped, got %q", ints[0])
 	}
 	if strings.HasPrefix(ints[0], "dropping p99 correction") {
 		t.Fatalf("expected clipped fragment to be pruned in favor of full sentences, got %q", ints[0])
@@ -746,5 +755,178 @@ func TestBuildInterviewPromptFocusPlaybooksAndTurnState(t *testing.T) {
 	}
 	if !sawSpeaking {
 		t.Fatalf("expected turn_state=speaking event, got %+v", evs2)
+	}
+}
+
+func TestReconcileDialogDoesNotReplayHistoryOnScrollbackOrVanishedTurn(t *testing.T) {
+	p := newTranscriptParser()
+	p.setActive(true)
+
+	hey := models.InterviewTurn{Speaker: "interviewer", Text: "Hey Pradeep, glad I caught you before you wrap up for the evening."}
+	add1 := models.InterviewTurn{Speaker: "candidate", Text: "Adding a new feature before tomorrow."}
+	sorry := models.InterviewTurn{Speaker: "interviewer", Text: "Sorry Pradeep, you cut off right after before tomorrow. Can you give me the full picture?"}
+	add2 := models.InterviewTurn{Speaker: "candidate", Text: "Adding a new feature before tomorrow. demo might press the team."}
+	vanish := models.InterviewTurn{Speaker: "interviewer", Text: "To protect the team from pressure,"}
+	nextCand := models.InterviewTurn{Speaker: "candidate", Text: "We can keep a manual workaround tonight and slot the feature next sprint."}
+	hearFull := models.InterviewTurn{Speaker: "interviewer", Text: "I hear you on the workload, Pradeep. Let's propose that workaround to ops."}
+	hearShort := models.InterviewTurn{Speaker: "interviewer", Text: "I hear you on the worklo"}
+
+	// Frame 1: initial conversation.
+	p.reconcileDialog([]models.InterviewTurn{hey, add1, sorry}, false)
+
+	// Frame 2: scrollback + redraw causes [hey, add1, sorry] to appear twice in parsed before new turns.
+	p.reconcileDialog([]models.InterviewTurn{hey, add1, sorry, hey, add1, sorry, add2, vanish}, false)
+
+	// Frame 3: intermediate turn "vanish" disappears when next turns arrive.
+	p.reconcileDialog([]models.InterviewTurn{hey, add1, sorry, add2, nextCand, hearFull}, false)
+
+	// Frame 4: trailing interviewer turn arrives clipped on screen.
+	p.reconcileDialog([]models.InterviewTurn{hey, add1, sorry, add2, nextCand, hearShort}, false)
+
+	turns, _ := p.snapshot()
+	var heyCount int
+	for _, tr := range turns {
+		if strings.HasPrefix(tr.Text, "Hey Pradeep") {
+			heyCount++
+		}
+	}
+	if heyCount != 1 {
+		t.Fatalf("expected Hey Pradeep exactly once without history replay, got %d in %+v", heyCount, turns)
+	}
+	if len(turns) != 7 {
+		t.Fatalf("expected 7 turns (including vanished interim turn), got %d: %+v", len(turns), turns)
+	}
+	if turns[6].Text != hearFull.Text {
+		t.Fatalf("expected full hearFull text preserved instead of clipped %q, got %q", hearShort.Text, turns[6].Text)
+	}
+
+	if !isVoiceNarrationSentence("I see your message and am ready") {
+		t.Fatalf("expected partial assistant meta line to be filtered")
+	}
+}
+
+func TestOutputAnalyzerDetectsVoiceMuteStatus(t *testing.T) {
+	a := newOutputAnalyzer()
+	evs, _, _ := a.feed([]byte("> /voice live\r\n● Live 00:00 · listening · f6 mute · f7 hang up\r\n"))
+	var mutedEvs []bool
+	for _, ev := range evs {
+		if ev.Muted != nil {
+			mutedEvs = append(mutedEvs, *ev.Muted)
+		}
+	}
+	if len(mutedEvs) != 1 || mutedEvs[0] {
+		t.Fatalf("expected initial unmuted event [false], got %+v", mutedEvs)
+	}
+
+	// Conversational turn mentioning "muted" must not trigger a status change.
+	evsConv, _, _ := a.feed([]byte("● You were muted on the call earlier, let's continue.\r\n"))
+	for _, ev := range evsConv {
+		if ev.Muted != nil {
+			t.Fatalf("conversational text falsely changed mute status: %+v", ev)
+		}
+	}
+
+	// Muted status bar toggles to muted=true.
+	evsMute, _, _ := a.feed([]byte("● Live 00:12 · muted · f6 unmute · f7 hang up\r\n"))
+	mutedEvs = nil
+	for _, ev := range evsMute {
+		if ev.Muted != nil {
+			mutedEvs = append(mutedEvs, *ev.Muted)
+		}
+	}
+	if len(mutedEvs) != 1 || !mutedEvs[0] {
+		t.Fatalf("expected muted event [true], got %+v", mutedEvs)
+	}
+
+	// Unmuted status bar toggles back to muted=false.
+	evsUnmute, _, _ := a.feed([]byte("● Live 00:15 · listening · f6 mute · f7 hang up\r\n"))
+	mutedEvs = nil
+	for _, ev := range evsUnmute {
+		if ev.Muted != nil {
+			mutedEvs = append(mutedEvs, *ev.Muted)
+		}
+	}
+	if len(mutedEvs) != 1 || mutedEvs[0] {
+		t.Fatalf("expected unmuted event [false], got %+v", mutedEvs)
+	}
+}
+
+type fakePTYRecorder struct {
+	mu     sync.Mutex
+	writes []string
+}
+
+func (f *fakePTYRecorder) Read([]byte) (int, error)  { return 0, io.EOF }
+func (f *fakePTYRecorder) Write(p []byte) (int, error) {
+	f.mu.Lock()
+	f.writes = append(f.writes, string(p))
+	f.mu.Unlock()
+	return len(p), nil
+}
+func (f *fakePTYRecorder) Resize(uint16, uint16) error { return nil }
+func (f *fakePTYRecorder) Close() error                { return nil }
+func (f *fakePTYRecorder) CloseOutput() error          { return nil }
+func (f *fakePTYRecorder) Wait() error                 { return nil }
+func (f *fakePTYRecorder) TerminateGraceful()          {}
+func (f *fakePTYRecorder) TerminateForce()             {}
+func (f *fakePTYRecorder) IsBenignReadErr(error) bool  { return true }
+func (f *fakePTYRecorder) Writes() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.writes...)
+}
+
+func TestSessionSetMutedAndToggleMute(t *testing.T) {
+	ptyRec := &fakePTYRecorder{}
+	s := &Session{
+		id:       "iv-mute-test",
+		pty:      ptyRec,
+		state:    StateStarting,
+		analyzer: newOutputAnalyzer(),
+		subs:     map[chan Event]struct{}{},
+	}
+
+	if err := s.SetMuted(true); err == nil {
+		t.Fatalf("expected SetMuted to fail before StateVoiceLive")
+	}
+
+	s.mu.Lock()
+	s.state = StateVoiceLive
+	s.mu.Unlock()
+
+	// Idempotent unmute when already unmuted should not write F6.
+	if err := s.SetMuted(false); err != nil {
+		t.Fatalf("idempotent SetMuted(false): %v", err)
+	}
+	if len(ptyRec.Writes()) != 0 {
+		t.Fatalf("expected no PTY writes for idempotent unmute, got %v", ptyRec.Writes())
+	}
+
+	// Mute sends F6 (\x1b[17~) once.
+	if err := s.SetMuted(true); err != nil {
+		t.Fatalf("SetMuted(true): %v", err)
+	}
+	if err := s.SetMuted(true); err != nil {
+		t.Fatalf("idempotent SetMuted(true): %v", err)
+	}
+	writes := ptyRec.Writes()
+	if len(writes) != 1 || writes[0] != "\x1b[17~" {
+		t.Fatalf("expected single F6 escape write, got %q", writes)
+	}
+	if !s.Muted() {
+		t.Fatalf("expected Muted() == true")
+	}
+
+	// ToggleMute unmutes and sends F6 again.
+	next, err := s.ToggleMute()
+	if err != nil {
+		t.Fatalf("ToggleMute: %v", err)
+	}
+	if next || s.Muted() {
+		t.Fatalf("expected unmuted after ToggleMute, got %v", next)
+	}
+	writes = ptyRec.Writes()
+	if len(writes) != 2 || writes[1] != "\x1b[17~" {
+		t.Fatalf("expected second F6 escape write, got %q", writes)
 	}
 }

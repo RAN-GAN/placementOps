@@ -13,7 +13,6 @@ func Catalog() []models.PracticeModuleMeta {
 			Category:       "spoken",
 			SupportedModes: []string{"voice"},
 			DefaultMode:    "voice",
-			HasAudioReplay: true,
 			RubricCriteria: []string{"Articulation & Clarity", "Conciseness & Flow", "Vocabulary Precision", "Filler Control"},
 			Activities: []models.PracticeActivity{
 				{
@@ -27,7 +26,7 @@ func Catalog() []models.PracticeModuleMeta {
 				{
 					ID:           "pronunciation_fluency",
 					Title:        "Articulation & Pacing Drill",
-					Description:  "Paced speaking exercises targeting crisp phrasing, emphasis, and reducing filler words via recorded playback.",
+					Description:  "Paced speaking exercises targeting crisp phrasing, emphasis, and reducing filler words with live coaching.",
 					Modes:        []string{"voice"},
 					DefaultMode:  "voice",
 					PromptStyle:  "conversational",

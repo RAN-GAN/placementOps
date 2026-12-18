@@ -349,10 +349,13 @@ export interface MockInterviewRecord {
   updated_at: string;
 }
 
+export type VoiceInputMode = 'open_mic' | 'push_to_talk';
+
 export interface InterviewWSEvent {
   type: 'output' | 'status' | 'warning' | 'error' | 'transcript';
   state?: InterviewState;
   turn_state?: InterviewTurnState;
+  muted?: boolean;
   code?: string;
   message?: string;
   data_b64?: string;

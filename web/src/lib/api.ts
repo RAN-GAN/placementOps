@@ -433,6 +433,16 @@ export async function stopInterviewSession(sessionId: string): Promise<void> {
   if (!res.ok) throw await errorFromResponse(res);
 }
 
+export async function setInterviewMuted(sessionId: string, muted?: boolean): Promise<{ muted: boolean }> {
+  const res = await fetch(`/api/interview/sessions/${encodeURIComponent(sessionId)}/mute`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(muted === undefined ? {} : { muted }),
+  });
+  if (!res.ok) throw await errorFromResponse(res);
+  return (await res.json()) as { muted: boolean };
+}
+
 export function getInterviewWSURL(sessionId: string): string {
   const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   return `${proto}//${window.location.host}/api/interview/sessions/${encodeURIComponent(sessionId)}/ws`;
@@ -528,6 +538,7 @@ export async function createPracticeSession(payload: {
   prompt_context?: string;
   difficulty?: string;
   tone?: string;
+  prefer_recorded?: boolean;
 }): Promise<{ session: PracticeSession; voice_session_id?: string }> {
   const res = await fetch('/api/practice/sessions', {
     method: 'POST',

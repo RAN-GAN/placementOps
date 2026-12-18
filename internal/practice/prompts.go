@@ -57,24 +57,37 @@ func BuildVoicePrompt(mod models.PracticeModuleMeta, act models.PracticeActivity
 	fmt.Fprintf(&b, "You are running a live spoken practice session for PlacementOps.\nModule: %s\nActivity: %s\nDifficulty: %s\nTopic / Focus: %s\n\n",
 		mod.Title, act.Title, nonEmpty(sess.Difficulty, "standard"), nonEmpty(sess.Topic, act.Title))
 	b.WriteString(strictIsolationPolicy)
-	b.WriteString("\n\n")
+	b.WriteString(`
+
+LIVE SPOKEN VOICE RULES (NON-NEGOTIABLE):
+- Speak ONLY in character / as the coach. NEVER output assistant filler like "I see your message and am ready to get started", and NEVER narrate internal thoughts or plans aloud (e.g., never say "I'll review...", "To assess the potential impact, I'll examine...", or mention files, configs, or notes).
+- Ground every question and reaction ONLY in facts explicitly given in the Scenario Dossier below. Do NOT invent unstated system internals, hidden architecture trivia, or configs the candidate was never told about.
+- Focus on soft-skill communication (clarity, plain language, calm trade-offs, framing risk/next steps)—not quizzing imaginary implementation details.
+- If live speech-to-text sounds slightly garbled or cut off, politely ask for a brief clarification in 1 short sentence or respond to the clear part; NEVER repeat your previous response word-for-word.
+
+`)
 
 	switch mod.ID {
 	case models.ModuleCommunication:
 		if act.ID == "pronunciation_fluency" {
 			b.WriteString(`ARTICULATION & PACING COACH POLICY:
 1. Run a paced articulation & concise-phrasing drill (2-3 crisp sentences per turn).
-2. Ask the candidate to deliver a 20-30 second structured explanation, then coach them on reducing hedge/filler words, tightening run-on clauses, and landing key points crisply on a second attempt.
+2. Ask the candidate to deliver a 20-30 second structured explanation based on the Scenario Dossier, then coach them on reducing hedge/filler words, tightening run-on clauses, and landing key points crisply on a second attempt.
 3. Run 4 to 5 focused drill-and-retry turns.
 4. When the candidate asks to stop or after 4-5 turns, wrap up in 1-2 encouraging sentences and output [END_INTERVIEW] on its own line.
-5. On receiving the opening greeting, greet briefly and launch Drill 1 on the Topic immediately.`)
+5. On receiving the opening greeting, skip any meta-preamble and immediately launch Drill 1 using the Scenario Dossier.`)
 		} else {
 			b.WriteString(`VOICE COMMUNICATION COACH POLICY:
-1. Conduct a natural, engaging spoken conversation (2-4 concise sentences per turn) focused on clarity, articulation, and precision.
-2. Listen closely for vague phrasing, run-on explanations, or over-reliance on jargon; gently probe for clearer, tighter phrasing on the next turn.
-3. Run 5 to 6 back-and-forth exchanges. Ask one clear prompt or follow-up at a time.
-4. When the candidate asks to stop or after 5-6 quality turns, wrap up in 1-2 encouraging sentences and output [END_INTERVIEW] on its own line.
-5. On receiving the opening greeting, greet briefly and immediately start the conversation on the Topic.`)
+1. Step directly into character as the counterpart named in the Scenario Dossier (2-4 concise spoken sentences per turn). Keep the conversation natural, accessible, and focused on clarity, tone, and framing.
+2. Listen closely for vague phrasing, defensive tone, or unexplained jargon; react in character and nudge for clearer, calmer, tighter phrasing on the next turn.
+3. Stay faithful to the Scenario Dossier's context and constraints—do not demand hidden technical details outside the brief.
+4. Run 5 to 6 back-and-forth exchanges. Ask one clear prompt or follow-up at a time.
+5. When the candidate asks to stop or after 5-6 quality turns, wrap up briefly in 1-2 encouraging sentences and output [END_INTERVIEW] on its own line.
+6. On receiving the opening greeting, skip any assistant preamble and step straight into the persona's Opening Line from the Scenario Dossier (or start the Topic directly if no Opening Line is present).`)
+		}
+		if guide := moduleDomainGuidance(mod.ID, act.ID); guide != "" {
+			b.WriteString("\n\n")
+			b.WriteString(guide)
 		}
 
 	case models.ModulePublicSpeaking:

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -92,11 +93,12 @@ type interviewSetupRequest struct {
 }
 
 type interviewWSClientMsg struct {
-	Type string `json:"type"` // note, raw_input, resize, stop, trigger_voice
-	Text string `json:"text,omitempty"`
-	Data string `json:"data,omitempty"`
-	Cols uint16 `json:"cols,omitempty"`
-	Rows uint16 `json:"rows,omitempty"`
+	Type  string `json:"type"` // note, raw_input, resize, stop, trigger_voice, set_mute, toggle_mute
+	Text  string `json:"text,omitempty"`
+	Data  string `json:"data,omitempty"`
+	Muted *bool  `json:"muted,omitempty"`
+	Cols  uint16 `json:"cols,omitempty"`
+	Rows  uint16 `json:"rows,omitempty"`
 }
 
 var interviewWSUpgrader = websocket.Upgrader{
@@ -516,6 +518,33 @@ func (s *Server) handleInterviewSessionRoutes(w http.ResponseWriter, r *http.Req
 		s.cancelInterviewDisconnect(session.ID())
 		_ = session.StopWithReason("user_stopped")
 		writeJSON(w, http.StatusOK, map[string]any{"status": "stopped", "state": session.State()})
+	case "mute":
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		var body struct {
+			Muted *bool `json:"muted"`
+		}
+		if r.Body != nil {
+			if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4*1024)).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+				http.Error(w, "invalid request body: "+err.Error(), http.StatusBadRequest)
+				return
+			}
+		}
+		var muteErr error
+		var muted bool
+		if body.Muted != nil {
+			muteErr = session.SetMuted(*body.Muted)
+			muted = session.Muted()
+		} else {
+			muted, muteErr = session.ToggleMute()
+		}
+		if muteErr != nil {
+			http.Error(w, muteErr.Error(), http.StatusConflict)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"muted": muted})
 	default:
 		http.NotFound(w, r)
 	}
@@ -836,6 +865,12 @@ func (s *Server) handleInterviewWS(w http.ResponseWriter, r *http.Request, sessi
 				_ = session.SendRaw(msg.Data)
 			case "trigger_voice":
 				_ = session.TriggerVoice()
+			case "set_mute":
+				if msg.Muted != nil {
+					_ = session.SetMuted(*msg.Muted)
+				}
+			case "toggle_mute":
+				_, _ = session.ToggleMute()
 			case "resize":
 				_ = session.Resize(msg.Cols, msg.Rows)
 			case "stop":

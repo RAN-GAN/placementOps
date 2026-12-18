@@ -8,6 +8,13 @@ export interface CapturedAudio {
 export interface AudioCaptureSession {
   stop: () => Promise<CapturedAudio>;
   cancel: () => void;
+  setMuted: (muted: boolean) => void;
+  isMuted: () => boolean;
+}
+
+export interface AudioCaptureOptions {
+  onLevel?: (level: number) => void;
+  initialMuted?: boolean;
 }
 
 function pickRecorderMimeType(): string {
@@ -109,7 +116,13 @@ async function convertBlobTo16kMonoWav(rawBlob: Blob): Promise<Blob | null> {
   }
 }
 
-export async function startAudioCapture(onLevel?: (level: number) => void): Promise<AudioCaptureSession> {
+export async function startAudioCapture(
+  onLevelOrOpts?: ((level: number) => void) | AudioCaptureOptions,
+): Promise<AudioCaptureSession> {
+  const opts: AudioCaptureOptions =
+    typeof onLevelOrOpts === 'function' ? { onLevel: onLevelOrOpts } : (onLevelOrOpts ?? {});
+  const onLevel = opts.onLevel;
+
   if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
     throw new Error('Browser microphone recording is unavailable in this environment.');
   }
@@ -120,6 +133,11 @@ export async function startAudioCapture(onLevel?: (level: number) => void): Prom
       noiseSuppression: true,
       autoGainControl: true,
     },
+  });
+
+  let muted = Boolean(opts.initialMuted);
+  stream.getAudioTracks().forEach((t) => {
+    t.enabled = !muted;
   });
 
   const mimeType = pickRecorderMimeType();
@@ -145,6 +163,10 @@ export async function startAudioCapture(onLevel?: (level: number) => void): Prom
         source.connect(analyser);
         const data = new Uint8Array(analyser.fftSize);
         levelTimer = window.setInterval(() => {
+          if (muted) {
+            onLevel(0);
+            return;
+          }
           analyser.getByteTimeDomainData(data);
           let sumSq = 0;
           for (let i = 0; i < data.length; i++) {
@@ -177,6 +199,16 @@ export async function startAudioCapture(onLevel?: (level: number) => void): Prom
 
   let finished = false;
   return {
+    setMuted: (next: boolean) => {
+      muted = next;
+      stream.getAudioTracks().forEach((t) => {
+        t.enabled = !next;
+      });
+      if (next) {
+        onLevel?.(0);
+      }
+    },
+    isMuted: () => muted,
     stop: () =>
       new Promise<CapturedAudio>((resolve, reject) => {
         if (finished) {

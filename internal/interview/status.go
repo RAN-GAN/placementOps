@@ -26,6 +26,7 @@ type Event struct {
 	Type      string                `json:"type"`                 // output, status, warning, error, transcript
 	State     SessionState          `json:"state,omitempty"`      // current session state
 	TurnState string                `json:"turn_state,omitempty"` // listening, thinking, speaking
+	Muted     *bool                 `json:"muted,omitempty"`      // current live microphone mute state
 	Code      string                `json:"code,omitempty"`       // machine-readable reason/hint
 	Message   string                `json:"message,omitempty"`    // human-readable status/error
 	DataB64   string                `json:"data_b64,omitempty"`   // base64 PTY chunk for output events
@@ -65,6 +66,7 @@ type outputAnalyzer struct {
 	voiceEmitted  bool
 	voiceStopped  bool
 	lastTurnState string
+	lastMuted     *bool
 	transcript    *transcriptParser
 }
 
@@ -264,6 +266,23 @@ func (a *outputAnalyzer) feed(raw []byte) (events []Event, needsTrustConfirm boo
 				Timestamp: now,
 			})
 		}
+		if nextMuted, foundMute := detectVoiceMuteStatus(chunkLower); foundMute {
+			if a.lastMuted == nil || *a.lastMuted != nextMuted {
+				mVal := nextMuted
+				a.lastMuted = &mVal
+				code := "mic_unmuted"
+				if nextMuted {
+					code = "mic_muted"
+				}
+				events = append(events, Event{
+					Type:      "status",
+					State:     StateVoiceLive,
+					Muted:     &mVal,
+					Code:      code,
+					Timestamp: now,
+				})
+			}
+		}
 	}
 
 	return events, needsTrustConfirm, endRequested
@@ -282,6 +301,26 @@ func (a *outputAnalyzer) readyToTriggerVoice() bool {
 		return false
 	}
 	return true
+}
+
+func detectVoiceMuteStatus(cleanLower string) (muted bool, found bool) {
+	lines := strings.Split(cleanLower, "\n")
+	for _, raw := range lines {
+		line := strings.TrimSpace(raw)
+		if line == "" {
+			continue
+		}
+		if strings.Contains(line, "f6 unmute") {
+			return true, true
+		}
+		if strings.Contains(line, "● live") && (strings.Contains(line, "· muted") || strings.Contains(line, "muted ·")) {
+			return true, true
+		}
+		if strings.Contains(line, "f6 mute") {
+			return false, true
+		}
+	}
+	return false, false
 }
 
 func containsAny(haystack string, needles ...string) bool {

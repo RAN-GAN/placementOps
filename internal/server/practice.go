@@ -27,15 +27,16 @@ import (
 )
 
 type practiceCreateRequest struct {
-	ModuleID      models.PracticeModuleID `json:"module_id"`
-	ActivityType  string                  `json:"activity_type"`
-	Mode          string                  `json:"mode"`
-	PlacementID   int64                   `json:"placement_id"`
-	Topic         string                  `json:"topic"`
-	Brief         *models.PracticeBrief   `json:"brief,omitempty"`
-	PromptContext string                  `json:"prompt_context"`
-	Difficulty    string                  `json:"difficulty"`
-	Tone          string                  `json:"tone"`
+	ModuleID       models.PracticeModuleID `json:"module_id"`
+	ActivityType   string                  `json:"activity_type"`
+	Mode           string                  `json:"mode"`
+	PlacementID    int64                   `json:"placement_id"`
+	Topic          string                  `json:"topic"`
+	Brief          *models.PracticeBrief   `json:"brief,omitempty"`
+	PromptContext  string                  `json:"prompt_context"`
+	Difficulty     string                  `json:"difficulty"`
+	Tone           string                  `json:"tone"`
+	PreferRecorded bool                    `json:"prefer_recorded"`
 }
 
 type practiceTurnRequest struct {
@@ -323,12 +324,18 @@ func (s *Server) createPracticeSession(w http.ResponseWriter, r *http.Request) {
 		topic = b.Title
 	}
 
+	startLiveVoice := false
+	if mod.ID == models.ModuleCommunication && mode == "voice" && !req.PreferRecorded && s.interviewMgr != nil {
+		av := s.interviewMgr.CheckAvailability(r.Context(), false)
+		startLiveVoice = av.PTYSupported && av.Available
+	}
+
 	initialTurns := []models.PracticeTurn{}
-	if mod.ID != models.ModulePublicSpeaking && (mode == "text" || mode == "voice") && brief != nil && strings.TrimSpace(brief.OpeningLine) != "" {
+	if !startLiveVoice && mod.ID != models.ModulePublicSpeaking && (mode == "text" || mode == "voice") && brief != nil && strings.TrimSpace(brief.OpeningLine) != "" {
 		initialTurns = splitPersonaTurnsWithBrief(mod.ID, brief.OpeningLine, 0, brief)
 	}
 
-	if mode == "voice" && s.agentPool == nil {
+	if mode == "voice" && !startLiveVoice && s.agentPool == nil {
 		http.Error(w, "practice agent runner is unavailable", http.StatusServiceUnavailable)
 		return
 	}
@@ -351,13 +358,49 @@ func (s *Server) createPracticeSession(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := s.repo.CreatePracticeSession(sess); err != nil {
-		if sess.VoiceSessionID != "" {
-			if vs, gErr := s.interviewMgr.Get(sess.VoiceSessionID); gErr == nil {
-				_ = vs.StopWithReason("setup_failed")
-			}
-		}
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
+	}
+
+	if startLiveVoice {
+		voicePrompt := practice.BuildVoicePrompt(mod, act, sess, ctxBundle)
+		practiceID := sess.ID
+		moduleID := mod.ID
+		briefCopy := brief
+
+		onEnd := func(ivSess *interview.Session) {
+			s.finalizeVoicePractice(practiceID, moduleID, briefCopy, ivSess)
+		}
+
+		voiceSess, startErr := s.interviewMgr.Start(r.Context(), interview.SetupContext{
+			Company:              mod.Title,
+			Role:                 act.Title,
+			InterviewFocus:       topic,
+			SystemPromptOverride: voicePrompt,
+		}, nil, onEnd)
+		if startErr != nil {
+			if errors.Is(startErr, interview.ErrPTYUnsupported) && s.agentPool != nil {
+				// Graceful fallback to recorded voice if PTY cannot start at runtime.
+				if brief != nil && strings.TrimSpace(brief.OpeningLine) != "" {
+					fallbackTurns := splitPersonaTurnsWithBrief(mod.ID, brief.OpeningLine, 0, brief)
+					_ = s.repo.UpdatePracticeSessionTurns(sess.ID, "active", 0, fallbackTurns, nil)
+				}
+			} else {
+				_ = s.repo.DeletePracticeSession(sess.ID)
+				switch {
+				case errors.Is(startErr, interview.ErrSessionActive):
+					http.Error(w, startErr.Error(), http.StatusConflict)
+				case errors.Is(startErr, interview.ErrPTYUnsupported):
+					http.Error(w, startErr.Error(), http.StatusNotImplemented)
+				default:
+					http.Error(w, startErr.Error(), http.StatusInternalServerError)
+				}
+				return
+			}
+		} else {
+			sess.VoiceSessionID = voiceSess.ID()
+			_ = s.repo.UpdatePracticeVoiceSessionID(sess.ID, sess.VoiceSessionID)
+		}
 	}
 
 	if s.telemetry != nil {

@@ -17,7 +17,8 @@ var (
 	resumeCmdLineRe  = regexp.MustCompile(`(?i)agy\s+--conversation=[a-z0-9-]+`)
 	thinkingTimerRe  = regexp.MustCompile(`^.+\.\.\.\s+\d+s$`)
 	leadingRuleRe    = regexp.MustCompile(`^[─━═│┃┌┐└┘ ]{3,}([>❯]\s.*)$`)
-	voiceNarrationRe = regexp.MustCompile(`(?i)^to\s+[a-z0-9 ,'"/-]+,\s+(?:i'll|i will)\s+(?:analyze|evaluate|examine|look|review|note|check|explore|verify|investigate|assess|consider|discuss)\b`)
+	voiceNarrationRe     = regexp.MustCompile(`(?i)^(?:to\s+[a-z0-9 ,'"/-]+,\s*(?:i'll|i will)\s+(?:analyze|evaluate|examine|look|review|note|check|explore|verify|investigate|assess|consider|discuss)\b|(?:i'll|i will)\s+(?:analyze|evaluate|examine|look\s+(?:deeper\s+)?(?:into|at)|review|note|check|explore|verify|investigate|assess|consider|discuss)\s+(?:the|your|this|how)\b)`)
+	voiceAssistantMetaRe = regexp.MustCompile(`(?i)^i\s+see\s+your\s+message\b`)
 )
 
 // transcriptParser extracts deduplicated candidate ("You") and interviewer turns
@@ -155,20 +156,24 @@ func (p *transcriptParser) reconcileDialog(parsed []models.InterviewTurn, supers
 	var emitted []models.InterviewTurn
 
 	if len(p.dialog) == 0 {
-		for _, pt := range parsed {
+		for _, pt := range collapseDuplicateParsedPrefix(parsed) {
 			pt.Timestamp = now
 			emitted = append(emitted, p.appendExplicit(pt))
 		}
 		return emitted
 	}
 
+	parsed = collapseDuplicateParsedPrefix(parsed)
+
 	startSearch := 0
 	if len(p.dialog) > 20 {
 		startSearch = len(p.dialog) - 20
 	}
 
+	// Prefer the latest contiguous alignment in p.dialog so repeated phrases
+	// from scrollback/redraws never anchor on an earlier occurrence and re-emit history.
 	alignedAt := -1
-	for dIdx := startSearch; dIdx < len(p.dialog); dIdx++ {
+	for dIdx := len(p.dialog) - 1; dIdx >= startSearch; dIdx-- {
 		if turnsMatchForAlign(p.dialog[dIdx].turn, parsed[0]) {
 			ok := true
 			overlap := len(p.dialog) - dIdx
@@ -205,16 +210,50 @@ func (p *transcriptParser) reconcileDialog(parsed []models.InterviewTurn, supers
 			}
 			return emitted
 		}
-		tail := p.dialog[len(p.dialog)-1].turn
+
+		// Anchor on the latest matching turn in parsed against recent p.dialog
+		// (scanning backward) so a vanished/edited intermediate turn never causes
+		// the entire visible conversation history to be re-appended.
+		anchorPIdx := -1
+		anchorDIdx := -1
 		for pIdx := len(parsed) - 1; pIdx >= 0; pIdx-- {
-			if turnsMatchForAlign(tail, parsed[pIdx]) {
-				for _, pt := range parsed[pIdx+1:] {
-					pt.Timestamp = now
-					emitted = append(emitted, p.appendExplicit(pt))
+			for dIdx := len(p.dialog) - 1; dIdx >= startSearch; dIdx-- {
+				if !turnsMatchForAlign(p.dialog[dIdx].turn, parsed[pIdx]) {
+					continue
 				}
-				return emitted
+				pairMatch := pIdx > 0 && dIdx > 0 && turnsMatchForAlign(p.dialog[dIdx-1].turn, parsed[pIdx-1])
+				strongSingle := len(parsed[pIdx].Text) >= 16 || dIdx == len(p.dialog)-1
+				if pairMatch || strongSingle {
+					anchorPIdx = pIdx
+					anchorDIdx = dIdx
+					break
+				}
+			}
+			if anchorPIdx >= 0 {
+				break
 			}
 		}
+		if anchorPIdx >= 0 {
+			existing := p.dialog[anchorDIdx].turn
+			pt := parsed[anchorPIdx]
+			if !isSameNoteTurn(existing, pt) && pt.Text != existing.Text && pt.Speaker == existing.Speaker {
+				allowReplace := supersededLast && anchorDIdx == len(p.dialog)-1 && existing.Speaker == "interviewer"
+				if allowReplace || len(pt.Text) >= len(existing.Text) {
+					updated := existing
+					updated.Text = pt.Text
+					updated.Timestamp = now
+					p.dialog[anchorDIdx].turn = updated
+					p.committed[p.dialog[anchorDIdx].committedIdx] = updated
+					emitted = append(emitted, updated)
+				}
+			}
+			for _, nextPt := range parsed[anchorPIdx+1:] {
+				nextPt.Timestamp = now
+				emitted = append(emitted, p.appendExplicit(nextPt))
+			}
+			return emitted
+		}
+
 		for _, pt := range parsed {
 			pt.Timestamp = now
 			emitted = append(emitted, p.appendExplicit(pt))
@@ -248,6 +287,24 @@ func (p *transcriptParser) reconcileDialog(parsed []models.InterviewTurn, supers
 	}
 
 	return emitted
+}
+
+func collapseDuplicateParsedPrefix(parsed []models.InterviewTurn) []models.InterviewTurn {
+	if len(parsed) < 4 {
+		return parsed
+	}
+	// If scrollback + full-screen Ink redraw caused the same >=2-turn sequence
+	// to appear twice inside parsed, keep from the latest copy onward.
+	for split := len(parsed) - 2; split >= 2; split-- {
+		for j := 0; j+1 < split; j++ {
+			if turnsMatchForAlign(parsed[j], parsed[split]) &&
+				turnsMatchForAlign(parsed[j+1], parsed[split+1]) &&
+				(len(parsed[split].Text) >= 20 || len(parsed[split+1].Text) >= 20) {
+				return parsed[split:]
+			}
+		}
+	}
+	return parsed
 }
 
 func isSameNoteTurn(existing, parsed models.InterviewTurn) bool {
@@ -772,7 +829,7 @@ func isVoiceNarrationSentence(sent string) bool {
 	if trimmed == "" || strings.Contains(trimmed, "?") {
 		return false
 	}
-	return voiceNarrationRe.MatchString(trimmed)
+	return voiceNarrationRe.MatchString(trimmed) || voiceAssistantMetaRe.MatchString(trimmed)
 }
 
 func pruneCoveredFragments(kept []string, sentWords [][]string) []string {

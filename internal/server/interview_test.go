@@ -258,6 +258,40 @@ done
 		}
 	}
 
+	// Verify WebSocket set_mute / toggle_mute and HTTP POST /mute.
+	if err := conn.WriteJSON(map[string]any{"type": "set_mute", "muted": true}); err != nil {
+		t.Fatalf("WriteJSON set_mute failed: %v", err)
+	}
+	sawMutedEvent := false
+	muteDeadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(muteDeadline) {
+		_ = conn.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
+		var ev interview.Event
+		if err := conn.ReadJSON(&ev); err != nil {
+			break
+		}
+		if ev.Muted != nil && *ev.Muted {
+			sawMutedEvent = true
+			break
+		}
+	}
+	if !sawMutedEvent {
+		t.Fatalf("expected muted=true status event after WS set_mute")
+	}
+
+	muteResp, err := http.Post(httpSrv.URL+"/api/interview/sessions/"+created.SessionID+"/mute", "application/json", bytes.NewBufferString(`{"muted":false}`))
+	if err != nil {
+		t.Fatalf("POST /mute: %v", err)
+	}
+	var muteBody struct {
+		Muted bool `json:"muted"`
+	}
+	_ = json.NewDecoder(muteResp.Body).Decode(&muteBody)
+	muteResp.Body.Close()
+	if muteResp.StatusCode != http.StatusOK || muteBody.Muted {
+		t.Fatalf("expected 200 muted=false from POST /mute, got status=%d body=%+v", muteResp.StatusCode, muteBody)
+	}
+
 	// Closing WebSocket must trigger clean /voice stop + persist transcript + generate feedback.
 	_ = conn.Close()
 

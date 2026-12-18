@@ -359,6 +359,7 @@ type Session struct {
 	trustSent       bool
 	startSignalSent bool
 	agentEndSent    bool
+	muted           bool
 	lastOutputAt    time.Time
 	analyzer        *outputAnalyzer
 	backlog         []Event
@@ -515,6 +516,76 @@ func (s *Session) SendWorkspaceSnapshot(language, content string) error {
 
 	time.Sleep(150 * time.Millisecond)
 	return s.writePTY([]byte("\r"))
+}
+
+// Muted reports whether the live voice microphone is currently muted.
+func (s *Session) Muted() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.muted
+}
+
+// SetMuted sets the agy live voice microphone mute state by sending F6 (\x1b[17~) when needed.
+func (s *Session) SetMuted(muted bool) error {
+	const ptyKeyF6 = "\x1b[17~"
+
+	s.mu.Lock()
+	if s.ended || s.ptyClosed {
+		s.mu.Unlock()
+		return fmt.Errorf("interview session is not running")
+	}
+	if s.state != StateVoiceLive {
+		s.mu.Unlock()
+		return fmt.Errorf("microphone mute is only available while live voice is active")
+	}
+	if s.muted == muted {
+		s.mu.Unlock()
+		return nil
+	}
+	prev := s.muted
+	s.muted = muted
+	if s.analyzer != nil {
+		mCopy := muted
+		s.analyzer.lastMuted = &mCopy
+	}
+	s.mu.Unlock()
+
+	if err := s.writePTY([]byte(ptyKeyF6)); err != nil {
+		s.mu.Lock()
+		s.muted = prev
+		if s.analyzer != nil {
+			pCopy := prev
+			s.analyzer.lastMuted = &pCopy
+		}
+		s.mu.Unlock()
+		return err
+	}
+
+	mEvent := muted
+	code := "mic_unmuted"
+	msg := "Microphone unmuted."
+	if muted {
+		code = "mic_muted"
+		msg = "Microphone muted."
+	}
+	s.recordEvent(Event{
+		Type:      "status",
+		State:     StateVoiceLive,
+		Muted:     &mEvent,
+		Code:      code,
+		Message:   msg,
+		Timestamp: time.Now().UnixMilli(),
+	})
+	return nil
+}
+
+// ToggleMute toggles the live voice microphone mute state and returns the new state.
+func (s *Session) ToggleMute() (bool, error) {
+	target := !s.Muted()
+	if err := s.SetMuted(target); err != nil {
+		return s.Muted(), err
+	}
+	return target, nil
 }
 
 // TriggerVoice sends `/voice live` followed by a brief pause and CR so Ink's
@@ -822,14 +893,17 @@ func (s *Session) readLoop() {
 
 			for _, ev := range derived {
 				triggerStartSignal := false
-				if ev.State != "" {
+				if ev.State != "" || ev.Muted != nil {
 					s.mu.Lock()
-					if s.state != StateStopping && s.state != StateStopped {
+					if ev.State != "" && s.state != StateStopping && s.state != StateStopped {
 						s.state = ev.State
 						if ev.State == StateVoiceLive && s.cfg.EnableAutoStartSignal && !s.startSignalSent {
 							s.startSignalSent = true
 							triggerStartSignal = true
 						}
+					}
+					if ev.Muted != nil {
+						s.muted = *ev.Muted
 					}
 					s.mu.Unlock()
 				}

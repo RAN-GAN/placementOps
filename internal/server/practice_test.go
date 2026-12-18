@@ -221,18 +221,50 @@ EOF
 	httpSrv := httptest.NewServer(srv.Handler())
 	defer httpSrv.Close()
 
-	// 1. Voice communication session seeds opening_line without PTY
-	commResp, err := http.Post(httpSrv.URL+"/api/practice/sessions", "application/json", bytes.NewBufferString(`{
+	// 1a. Communication voice session defaults to live voice when PTY + agy are available
+	liveCommResp, err := http.Post(httpSrv.URL+"/api/practice/sessions", "application/json", bytes.NewBufferString(`{
 		"module_id":"communication",
 		"activity_type":"voice_conversation",
 		"mode":"voice"
 	}`))
 	if err != nil {
-		t.Fatalf("POST communication voice session: %v", err)
+		t.Fatalf("POST live communication voice session: %v", err)
+	}
+	defer liveCommResp.Body.Close()
+	if liveCommResp.StatusCode != http.StatusCreated {
+		rawErr, _ := io.ReadAll(liveCommResp.Body)
+		t.Fatalf("expected 201 for live communication session, got %d: %s", liveCommResp.StatusCode, string(rawErr))
+	}
+	var liveCommCreated struct {
+		Session        models.PracticeSession `json:"session"`
+		VoiceSessionID string                 `json:"voice_session_id"`
+	}
+	if err := json.NewDecoder(liveCommResp.Body).Decode(&liveCommCreated); err != nil {
+		t.Fatalf("decode live comm session: %v", err)
+	}
+	if liveCommCreated.VoiceSessionID == "" || liveCommCreated.Session.VoiceSessionID == "" || len(liveCommCreated.Session.Turns) != 0 {
+		t.Fatalf("expected live voice_session_id and empty initial turns for communication, got %+v (voice_session_id=%q)", liveCommCreated.Session, liveCommCreated.VoiceSessionID)
+	}
+
+	stopResp, err := http.Post(httpSrv.URL+"/api/practice/sessions/"+liveCommCreated.Session.ID+"/stop", "application/json", nil)
+	if err != nil {
+		t.Fatalf("POST stop live communication session: %v", err)
+	}
+	stopResp.Body.Close()
+
+	// 1b. Communication recorded fallback (prefer_recorded) seeds opening_line without PTY
+	commResp, err := http.Post(httpSrv.URL+"/api/practice/sessions", "application/json", bytes.NewBufferString(`{
+		"module_id":"communication",
+		"activity_type":"voice_conversation",
+		"mode":"voice",
+		"prefer_recorded":true
+	}`))
+	if err != nil {
+		t.Fatalf("POST communication recorded fallback session: %v", err)
 	}
 	defer commResp.Body.Close()
 	if commResp.StatusCode != http.StatusCreated {
-		t.Fatalf("expected 201 for communication voice session, got %d", commResp.StatusCode)
+		t.Fatalf("expected 201 for communication recorded fallback session, got %d", commResp.StatusCode)
 	}
 	var commCreated struct {
 		Session models.PracticeSession `json:"session"`

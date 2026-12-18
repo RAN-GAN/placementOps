@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   InterviewState,
   InterviewStatus,
@@ -9,13 +9,16 @@ import {
   PracticeModuleMeta,
   PracticeSession,
   PracticeTurn,
+  VoiceInputMode,
 } from '../../types';
 import {
   createPracticeSession,
+  deletePracticeSession,
   evaluatePracticeSession,
   fetchPracticeSession,
   getInterviewWSURL,
   sendInterviewNote,
+  setInterviewMuted,
   startPracticeQAVoice,
   stopPracticeSession,
   streamPracticeTurn,
@@ -28,7 +31,9 @@ import {
   startAudioCapture,
   stopSpeechAloud,
 } from '../../lib/audioRecorder';
+import { useVoiceControls } from '../../lib/useVoiceControls';
 import { Banner, Button } from '../../ui';
+import { HoldToTalkButton, MicMuteButton, VoiceInputModeToggle } from '../VoiceMicControls';
 import { EtiquetteChecklist, WebcamMirrorPanel } from './MediaCoachTools';
 import { PracticeResultView } from './PracticeResultView';
 import {
@@ -38,6 +43,7 @@ import {
   Clock,
   Loader2,
   Mic,
+  MicOff,
   Play,
   Send,
   Sparkles,
@@ -69,7 +75,7 @@ type WorkspaceStage =
   | 'uploading'
   | 'idle'
   | 'qa_prompt'
-  | 'qa_voice'
+  | 'live_voice'
   | 'evaluating'
   | 'completed';
 
@@ -109,6 +115,10 @@ export const VoicePracticeWorkspace: React.FC<Props> = ({
   onSessionActiveChange,
 }) => {
   const isTimedTalk = Boolean(activity.prompt_style === 'timed_talk' || (activity.prep_seconds && activity.prep_seconds > 0));
+  const isLivePreferred = mod.id === 'communication';
+  const isPublicSpeakingQA = mod.id === 'public_speaking';
+  const liveVoiceReady = Boolean(voiceStatus?.available && voiceStatus?.pty_supported);
+  const usesLiveOnStart = isLivePreferred && liveVoiceReady;
   const prepTarget = activity.prep_seconds || 0;
   const speakTarget = activity.speak_seconds || 0;
 
@@ -123,6 +133,7 @@ export const VoicePracticeWorkspace: React.FC<Props> = ({
   const [prepNotes, setPrepNotes] = useState('');
   const [recElapsed, setRecElapsed] = useState(0);
   const [micLevel, setMicLevel] = useState(0);
+  const [recMuted, setRecMuted] = useState(false);
 
   // Multi-turn & optional TTS state
   const [ttsEnabled, setTtsEnabled] = useState(false);
@@ -136,6 +147,7 @@ export const VoicePracticeWorkspace: React.FC<Props> = ({
   const [voiceSessionId, setVoiceSessionId] = useState<string | null>(null);
   const [qaState, setQaState] = useState<InterviewState>('stopped');
   const [qaTurnState, setQaTurnState] = useState<InterviewTurnState>('');
+  const [qaMuted, setQaMuted] = useState(false);
   const [qaTurns, setQaTurns] = useState<PracticeTurn[]>([]);
   const [qaStopping, setQaStopping] = useState(false);
   const [qaElapsed, setQaElapsed] = useState(0);
@@ -149,6 +161,28 @@ export const VoicePracticeWorkspace: React.FC<Props> = ({
   const voiceSessionIdRef = useRef<string | null>(null);
   const finishingRecordingRef = useRef(false);
   const qaStopFallbackRef = useRef<number | null>(null);
+  const suppressCloseEvalRef = useRef(false);
+  const stageRef = useRef<WorkspaceStage>('setup');
+  const recMutedRef = useRef(false);
+  const qaMutedRef = useRef(false);
+  const appliedLivePttRef = useRef(false);
+  const inputModeRef = useRef<VoiceInputMode>('open_mic');
+  const pttStartingRef = useRef(false);
+  const pttPendingStopRef = useRef(false);
+  const recStartedAtRef = useRef(0);
+  const recFromPttIdleRef = useRef(false);
+
+  useEffect(() => {
+    stageRef.current = stage;
+  }, [stage]);
+
+  useEffect(() => {
+    recMutedRef.current = recMuted;
+  }, [recMuted]);
+
+  useEffect(() => {
+    qaMutedRef.current = qaMuted;
+  }, [qaMuted]);
 
   useEffect(() => {
     practiceIdRef.current = practiceSession?.id || null;
@@ -217,9 +251,9 @@ export const VoicePracticeWorkspace: React.FC<Props> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stage, recElapsed, isTimedTalk, speakTarget]);
 
-  // Live Voice Q&A elapsed timer
+  // Live Voice elapsed timer
   useEffect(() => {
-    if (stage !== 'qa_voice' || qaState !== 'voice_live' || !qaLiveStartedAt) return;
+    if (stage !== 'live_voice' || qaState !== 'voice_live' || !qaLiveStartedAt) return;
     setQaElapsed(Math.floor((Date.now() - qaLiveStartedAt) / 1000));
     const timer = window.setInterval(() => {
       setQaElapsed(Math.floor((Date.now() - qaLiveStartedAt) / 1000));
@@ -227,9 +261,10 @@ export const VoicePracticeWorkspace: React.FC<Props> = ({
     return () => window.clearInterval(timer);
   }, [stage, qaState, qaLiveStartedAt]);
 
-  // Connect WebSocket when Public Speaking Live Voice Q&A triggers
+  // Connect WebSocket for Live Voice sessions (Communication or Public Speaking Q&A)
   useEffect(() => {
     if (!voiceSessionId) return;
+    suppressCloseEvalRef.current = false;
     const ws = new WebSocket(getInterviewWSURL(voiceSessionId));
     wsRef.current = ws;
 
@@ -247,7 +282,14 @@ export const VoicePracticeWorkspace: React.FC<Props> = ({
         const mapped: PracticeTurn = {
           seq: msg.turn.seq,
           speaker: msg.turn.speaker === 'candidate' ? 'candidate' : 'coach',
-          label: msg.turn.speaker === 'candidate' ? (msg.turn.text.startsWith('[Note] ') ? 'You (Note)' : 'You') : 'Audience Q&A',
+          label:
+            msg.turn.speaker === 'candidate'
+              ? msg.turn.text.startsWith('[Note] ')
+                ? 'You (Note)'
+                : 'You'
+              : isPublicSpeakingQA
+                ? 'Audience Q&A'
+                : 'Coach',
           text: msg.turn.text,
           timestamp: msg.turn.timestamp,
         };
@@ -260,6 +302,12 @@ export const VoicePracticeWorkspace: React.FC<Props> = ({
               return copy;
             }
           }
+          if (prev.length > 0) {
+            const last = prev[prev.length - 1];
+            if (last.speaker === mapped.speaker && last.text === mapped.text) {
+              return prev;
+            }
+          }
           return [...prev, mapped];
         });
         return;
@@ -268,12 +316,22 @@ export const VoicePracticeWorkspace: React.FC<Props> = ({
       if (msg.turn_state !== undefined) {
         setQaTurnState(msg.turn_state);
       }
+      if (msg.muted !== undefined) {
+        setQaMuted(Boolean(msg.muted));
+      }
       if (msg.state) {
         setQaState(msg.state);
         if (msg.state === 'voice_live') {
           setQaLiveStartedAt((prev) => prev || Date.now());
           setQaVoiceWarn(false);
           setBanner(null);
+          if (!appliedLivePttRef.current && inputModeRef.current === 'push_to_talk') {
+            appliedLivePttRef.current = true;
+            setQaMuted(true);
+            if (ws.readyState === WebSocket.OPEN) {
+              ws.send(JSON.stringify({ type: 'set_mute', muted: true }));
+            }
+          }
         }
         if (msg.state === 'stopped' || msg.state === 'error') {
           if (qaStopFallbackRef.current !== null) {
@@ -282,17 +340,26 @@ export const VoicePracticeWorkspace: React.FC<Props> = ({
           }
           setQaStopping(false);
           setQaTurnState('');
-          setStage((cur) => (cur === 'qa_voice' ? 'evaluating' : cur));
+          setQaMuted(false);
+          appliedLivePttRef.current = false;
+          if (!suppressCloseEvalRef.current) {
+            setStage((cur) => (cur === 'live_voice' ? 'evaluating' : cur));
+          }
         }
       }
 
       if (msg.type === 'error' || msg.state === 'error') {
-        setBanner({ kind: 'error', text: msg.message || 'Live Q&A voice error.' });
+        setBanner({ kind: 'error', text: msg.message || 'Live voice session error.' });
       } else if (msg.state === 'auth_required' || msg.code === 'auth_required') {
-        setBanner({ kind: 'warn', text: msg.message || 'Sign-in required (`agy login`) for Live Voice Q&A.' });
+        setBanner({ kind: 'warn', text: msg.message || 'Sign-in required (`agy login`) for live voice.' });
       } else if (msg.code === 'voice_unavailable') {
         setQaVoiceWarn(true);
-        setBanner({ kind: 'warn', text: 'Live voice channel did not activate cleanly. Click Reconnect Voice or finish with recorded Q&A.' });
+        setBanner({
+          kind: 'warn',
+          text: isPublicSpeakingQA
+            ? 'Live voice channel did not activate cleanly. Click Reconnect Voice or finish with recorded Q&A.'
+            : 'Live voice channel did not activate cleanly. Click Reconnect Voice or switch to recorded voice.',
+        });
       } else if (msg.type === 'warning') {
         setBanner({ kind: 'warn', text: msg.message || 'Voice quota warning.' });
       }
@@ -306,7 +373,9 @@ export const VoicePracticeWorkspace: React.FC<Props> = ({
       }
       setQaStopping(false);
       setQaState((prev) => (prev === 'error' || prev === 'auth_required' ? prev : 'stopped'));
-      setStage((cur) => (cur === 'qa_voice' ? 'evaluating' : cur));
+      if (!suppressCloseEvalRef.current) {
+        setStage((cur) => (cur === 'live_voice' ? 'evaluating' : cur));
+      }
     };
 
     return () => {
@@ -319,16 +388,16 @@ export const VoicePracticeWorkspace: React.FC<Props> = ({
       }
       if (wsRef.current === ws) wsRef.current = null;
     };
-  }, [voiceSessionId]);
+  }, [voiceSessionId, isPublicSpeakingQA]);
 
   const qaActive = Boolean(
     voiceSessionId &&
       ['starting', 'connecting_voice', 'voice_live', 'auth_required', 'stopping'].includes(qaState),
   );
 
-  // Poll persisted PracticeSession once Live Voice Q&A ends (finalizeVoicePractice runs evaluation asynchronously)
+  // Poll persisted PracticeSession once Live Voice ends (finalizeVoicePractice runs evaluation asynchronously)
   useEffect(() => {
-    if ((stage !== 'qa_voice' && stage !== 'evaluating') || !practiceSession || !voiceSessionId || qaActive) return;
+    if ((stage !== 'live_voice' && stage !== 'evaluating') || !practiceSession || !voiceSessionId || qaActive) return;
     let cancelled = false;
     let timer: number | undefined;
     const poll = async () => {
@@ -377,8 +446,7 @@ export const VoicePracticeWorkspace: React.FC<Props> = ({
     if (combined) speakTextAloud(combined);
   };
 
-  const ensureSessionCreated = async (): Promise<PracticeSession> => {
-    if (practiceSession) return practiceSession;
+  const createSession = async (preferRecorded = false): Promise<{ session: PracticeSession; liveVoiceId?: string }> => {
     const res = await createPracticeSession({
       module_id: mod.id,
       activity_type: activity.id,
@@ -388,29 +456,80 @@ export const VoicePracticeWorkspace: React.FC<Props> = ({
       brief: !topic.trim() ? selectedBrief || undefined : undefined,
       prompt_context: [customContext, checklistNotes].filter(Boolean).join('\n') || undefined,
       difficulty,
+      prefer_recorded: preferRecorded || undefined,
     });
     const created = res.session;
+    const liveVoiceId = res.voice_session_id || created.voice_session_id || undefined;
     setPracticeSession(created);
     if (created.turns && created.turns.length > 0) {
       setTurns(created.turns);
-      speakNewReplyIfEnabled(created.turns);
+      if (!liveVoiceId) {
+        speakNewReplyIfEnabled(created.turns);
+      }
     }
-    return created;
+    return { session: created, liveVoiceId };
   };
 
-  const beginRecording = async (sessionOverride?: PracticeSession) => {
+  const ensureSessionCreated = async (): Promise<PracticeSession> => {
+    if (practiceSession) return practiceSession;
+    const { session } = await createSession(false);
+    return session;
+  };
+
+  const sendLiveMute = useCallback((nextMuted: boolean) => {
+    const id = voiceSessionIdRef.current;
+    if (!id) return;
+    setQaMuted(nextMuted);
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({ type: 'set_mute', muted: nextMuted }));
+    } else {
+      void setInterviewMuted(id, nextMuted).catch(() => {});
+    }
+  }, []);
+
+  const setRecordedMuted = useCallback((nextMuted: boolean) => {
+    setRecMuted(nextMuted);
+    captureRef.current?.setMuted(nextMuted);
+    if (nextMuted) setMicLevel(0);
+  }, []);
+
+  const beginRecording = async (sessionOverride?: PracticeSession, opts?: { pttHold?: boolean }) => {
     setBanner(null);
     stopSpeechAloud();
     finishingRecordingRef.current = false;
+    const pttHold = Boolean(opts?.pttHold);
+    const startMuted = !pttHold && isTimedTalk && inputModeRef.current === 'push_to_talk';
+    recFromPttIdleRef.current = pttHold;
     try {
       if (!sessionOverride && !practiceSession) {
         await ensureSessionCreated();
       }
-      const capture = await startAudioCapture(setMicLevel);
+      const capture = await startAudioCapture({
+        onLevel: setMicLevel,
+        initialMuted: startMuted,
+      });
+      if (pttHold && pttPendingStopRef.current) {
+        capture.cancel();
+        pttStartingRef.current = false;
+        pttPendingStopRef.current = false;
+        recFromPttIdleRef.current = false;
+        setBanner({
+          kind: 'info',
+          text: 'Hold Spacebar (or Hold to Talk) while speaking, then release to send.',
+        });
+        return;
+      }
+      pttStartingRef.current = false;
+      pttPendingStopRef.current = false;
       captureRef.current = capture;
+      recStartedAtRef.current = Date.now();
+      setRecMuted(startMuted);
       setRecElapsed(0);
       setStage('recording');
     } catch (err: unknown) {
+      pttStartingRef.current = false;
+      pttPendingStopRef.current = false;
+      recFromPttIdleRef.current = false;
       setBanner({
         kind: 'error',
         text: err instanceof Error ? err.message : 'Could not access microphone.',
@@ -430,8 +549,16 @@ export const VoicePracticeWorkspace: React.FC<Props> = ({
     setVoiceSessionId(null);
 
     try {
-      const created = await ensureSessionCreated();
-      if (isTimedTalk && withPrep && prepTarget > 0) {
+      const { session: created, liveVoiceId } = await createSession(false);
+      if (liveVoiceId) {
+        setQaState('starting');
+        setQaTurns([]);
+        setQaElapsed(0);
+        setQaLiveStartedAt(null);
+        setQaVoiceWarn(false);
+        setVoiceSessionId(liveVoiceId);
+        setStage('live_voice');
+      } else if (isTimedTalk && withPrep && prepTarget > 0) {
         setPrepRemaining(prepTarget);
         setStage('prep');
       } else if (isTimedTalk) {
@@ -452,6 +579,10 @@ export const VoicePracticeWorkspace: React.FC<Props> = ({
   const cancelRecording = () => {
     captureRef.current?.cancel();
     captureRef.current = null;
+    recFromPttIdleRef.current = false;
+    pttStartingRef.current = false;
+    pttPendingStopRef.current = false;
+    setRecMuted(false);
     setMicLevel(0);
     setRecElapsed(0);
     if (isTimedTalk && turns.length === 0) {
@@ -494,8 +625,9 @@ export const VoicePracticeWorkspace: React.FC<Props> = ({
       setQaTurns([]);
       setQaElapsed(0);
       setQaLiveStartedAt(null);
+      setQaVoiceWarn(false);
       setVoiceSessionId(qaRes.voice_session_id);
-      setStage('qa_voice');
+      setStage('live_voice');
     } catch (err: unknown) {
       setBanner({
         kind: 'warn',
@@ -573,7 +705,7 @@ export const VoicePracticeWorkspace: React.FC<Props> = ({
     const msg = noteInput.trim();
     if (!msg || !practiceSession || sendingNote) return;
 
-    if (stage === 'qa_voice' && voiceSessionId) {
+    if (stage === 'live_voice' && voiceSessionId) {
       setSendingNote(true);
       try {
         if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
@@ -644,7 +776,7 @@ export const VoicePracticeWorkspace: React.FC<Props> = ({
       }
       setQaStopping(false);
       setQaState('stopped');
-      setStage((cur) => (cur === 'qa_voice' ? 'evaluating' : cur));
+      setStage((cur) => (cur === 'live_voice' ? 'evaluating' : cur));
     };
     try {
       if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
@@ -662,6 +794,39 @@ export const VoicePracticeWorkspace: React.FC<Props> = ({
     }
   };
 
+  const handleSwitchToRecordedFallback = async () => {
+    if (qaStopping) return;
+    const oldSessionId = practiceSession?.id;
+    suppressCloseEvalRef.current = true;
+    setBanner(null);
+    setQaVoiceWarn(false);
+    setQaStopping(true);
+    try {
+      if (oldSessionId) {
+        await stopPracticeSession(oldSessionId).catch(() => {});
+        await deletePracticeSession(oldSessionId).catch(() => {});
+      }
+      setVoiceSessionId(null);
+      setQaTurns([]);
+      setQaState('stopped');
+      setQaTurnState('');
+      setQaLiveStartedAt(null);
+      setQaElapsed(0);
+      setPracticeSession(null);
+      setTurns([]);
+      await createSession(true);
+      setStage('idle');
+    } catch (err: unknown) {
+      suppressCloseEvalRef.current = false;
+      setBanner({
+        kind: 'error',
+        text: err instanceof Error ? err.message : 'Could not switch to recorded voice mode.',
+      });
+    } finally {
+      setQaStopping(false);
+    }
+  };
+
   const handleRetryEval = async () => {
     if (!practiceSession) return;
     await runEvaluation(practiceSession.id);
@@ -671,6 +836,10 @@ export const VoicePracticeWorkspace: React.FC<Props> = ({
     captureRef.current?.cancel();
     captureRef.current = null;
     stopSpeechAloud();
+    recFromPttIdleRef.current = false;
+    pttStartingRef.current = false;
+    pttPendingStopRef.current = false;
+    appliedLivePttRef.current = false;
     setStage('setup');
     setPracticeSession(null);
     setTurns([]);
@@ -679,13 +848,93 @@ export const VoicePracticeWorkspace: React.FC<Props> = ({
     setVoiceSessionId(null);
     setQaState('stopped');
     setQaTurnState('');
+    setQaMuted(false);
+    setQaLiveStartedAt(null);
+    setQaElapsed(0);
+    setQaVoiceWarn(false);
+    setQaStopping(false);
     setBanner(null);
     setPrepRemaining(0);
     setPrepNotes('');
     setRecElapsed(0);
+    setRecMuted(false);
     setMicLevel(0);
     setDeliveryNotes([]);
   };
+
+  const isLiveVoiceConnected = stage === 'live_voice' && qaState === 'voice_live';
+  const isRecordedIdlePtt = (stage === 'idle' || stage === 'qa_prompt') && !isTimedTalk;
+  const isVoiceControlsEnabled = isLiveVoiceConnected || stage === 'recording' || isRecordedIdlePtt;
+  const activeSpacePolicy = isRecordedIdlePtt ? 'always' : 'ptt_or_muted';
+  const currentMutedForHook =
+    stage === 'live_voice' ? qaMuted : stage === 'recording' ? recMuted : true;
+
+  const voiceControls = useVoiceControls({
+    enabled: isVoiceControlsEnabled,
+    spacePttPolicy: activeSpacePolicy,
+    isMuted: currentMutedForHook,
+    muteShortcutEnabled: isLiveVoiceConnected || stage === 'recording',
+    onToggleMute: () => {
+      if (stageRef.current === 'live_voice') {
+        sendLiveMute(!qaMutedRef.current);
+      } else if (stageRef.current === 'recording') {
+        setRecordedMuted(!recMutedRef.current);
+      }
+    },
+    onPttStart: () => {
+      if (stageRef.current === 'live_voice') {
+        sendLiveMute(false);
+      } else if (stageRef.current === 'recording') {
+        setRecordedMuted(false);
+      } else if ((stageRef.current === 'idle' || stageRef.current === 'qa_prompt') && !pttStartingRef.current) {
+        pttStartingRef.current = true;
+        pttPendingStopRef.current = false;
+        void beginRecording(undefined, { pttHold: true });
+      }
+    },
+    onPttEnd: () => {
+      if (pttStartingRef.current) {
+        pttPendingStopRef.current = true;
+        return;
+      }
+      if (stageRef.current === 'live_voice') {
+        sendLiveMute(true);
+      } else if (stageRef.current === 'recording') {
+        if (recFromPttIdleRef.current) {
+          recFromPttIdleRef.current = false;
+          const heldMs = Date.now() - recStartedAtRef.current;
+          if (heldMs < 350) {
+            cancelRecording();
+            setBanner({
+              kind: 'info',
+              text: 'Hold Spacebar (or Hold to Talk) while speaking, then release to send.',
+            });
+          } else {
+            void stopAndSendRecording();
+          }
+        } else {
+          setRecordedMuted(true);
+        }
+      }
+    },
+  });
+
+  useEffect(() => {
+    inputModeRef.current = voiceControls.inputMode;
+  }, [voiceControls.inputMode]);
+
+  const handleInputModeChange = useCallback(
+    (nextMode: VoiceInputMode) => {
+      voiceControls.cancelPtt();
+      voiceControls.setInputMode(nextMode);
+      if (stageRef.current === 'live_voice' && qaState === 'voice_live') {
+        sendLiveMute(nextMode === 'push_to_talk');
+      } else if (stageRef.current === 'recording' && !recFromPttIdleRef.current) {
+        setRecordedMuted(nextMode === 'push_to_talk');
+      }
+    },
+    [voiceControls, qaState, sendLiveMute, setRecordedMuted],
+  );
 
   if (stage === 'completed' && practiceSession) {
     const firstAudioUrl = (practiceSession.turns || []).find((t) => t.audio_url)?.audio_url || null;
@@ -699,7 +948,7 @@ export const VoicePracticeWorkspace: React.FC<Props> = ({
     );
   }
 
-  const canStart = agentAvailable && !starting;
+  const canStart = (agentAvailable || usesLiveOnStart) && !starting;
   const speakRemaining = speakTarget > 0 ? Math.max(0, speakTarget - recElapsed) : 0;
   const speakPct = speakTarget > 0 ? Math.min(100, Math.round((recElapsed / speakTarget) * 100)) : 0;
   const prepPct = prepTarget > 0 ? Math.min(100, Math.round(((prepTarget - prepRemaining) / prepTarget) * 100)) : 0;
@@ -713,13 +962,25 @@ export const VoicePracticeWorkspace: React.FC<Props> = ({
             icon={banner.kind === 'error' ? <AlertCircle className="h-4 w-4" /> : <AlertTriangle className="h-4 w-4" />}
             action={
               qaVoiceWarn ? (
-                <Button
-                  variant="secondary"
-                  size="xs"
-                  onClick={() => wsRef.current?.send(JSON.stringify({ type: 'trigger_voice' }))}
-                >
-                  Reconnect Voice
-                </Button>
+                <div className="flex items-center gap-2">
+                  <Button
+                    variant="secondary"
+                    size="xs"
+                    onClick={() => wsRef.current?.send(JSON.stringify({ type: 'trigger_voice' }))}
+                  >
+                    Reconnect Voice
+                  </Button>
+                  {isLivePreferred && (
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      loading={qaStopping}
+                      onClick={() => void handleSwitchToRecordedFallback()}
+                    >
+                      Use Recorded Voice
+                    </Button>
+                  )}
+                </div>
               ) : undefined
             }
           >
@@ -733,7 +994,7 @@ export const VoicePracticeWorkspace: React.FC<Props> = ({
             <div className="space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-[10.5px] font-semibold uppercase tracking-[0.07em] text-ink-3">
-                  {activity.title} · Recorded Voice Practice
+                  {activity.title} · {usesLiveOnStart ? 'Live Voice Practice' : 'Recorded Voice Practice'}
                 </span>
                 {isTimedTalk && (
                   <span className="inline-flex items-center gap-1.5 rounded-control border border-hair-strong bg-canvas px-2.5 py-0.5 font-mono text-[11px] text-ink-2">
@@ -812,11 +1073,11 @@ export const VoicePracticeWorkspace: React.FC<Props> = ({
                   onClick={() => void handleStartSession(false)}
                 >
                   <Play className="h-4 w-4" />
-                  <span>Start Voice Practice</span>
+                  <span>{usesLiveOnStart ? 'Start Live Voice' : 'Start Voice Practice'}</span>
                 </Button>
               )}
 
-              {!isTimedTalk && isSpeechSynthesisSupported() && (
+              {!isTimedTalk && !usesLiveOnStart && isSpeechSynthesisSupported() && (
                 <label className="inline-flex items-center gap-1.5 text-[12px] text-ink-3 cursor-pointer">
                   <input
                     type="checkbox"
@@ -827,11 +1088,24 @@ export const VoicePracticeWorkspace: React.FC<Props> = ({
                   <span>Speak AI replies aloud</span>
                 </label>
               )}
+
+              <div className="ml-auto flex items-center gap-2">
+                <span className="text-[11px] text-ink-3 hidden sm:inline">Mic Mode</span>
+                <VoiceInputModeToggle
+                  inputMode={voiceControls.inputMode}
+                  onChange={handleInputModeChange}
+                />
+              </div>
             </div>
 
-            {!agentAvailable && (
+            {!agentAvailable && !usesLiveOnStart && (
               <div className="text-[12px] text-bad">
                 `agy` CLI runtime is unavailable — check Setup to enable audio transcription and coaching.
+              </div>
+            )}
+            {isLivePreferred && !liveVoiceReady && agentAvailable && (
+              <div className="text-[12px] text-ink-3">
+                Live voice is unavailable in this environment — starting will use recorded voice turns.
               </div>
             )}
           </section>
@@ -903,7 +1177,7 @@ export const VoicePracticeWorkspace: React.FC<Props> = ({
           stage === 'uploading' ||
           stage === 'idle' ||
           stage === 'qa_prompt' ||
-          stage === 'qa_voice' ||
+          stage === 'live_voice' ||
           stage === 'evaluating') && (
           <section className="rounded-card border border-hair-strong bg-panel overflow-hidden flex flex-col">
             {/* Top Status Bar */}
@@ -911,17 +1185,24 @@ export const VoicePracticeWorkspace: React.FC<Props> = ({
               className={`px-4 py-3 border-b border-hair flex flex-wrap items-center justify-between gap-3 ${
                 stage === 'recording'
                   ? 'bg-bad-bg'
-                  : stage === 'qa_voice' && qaState === 'voice_live'
+                  : stage === 'live_voice' && qaState === 'voice_live'
                     ? 'bg-ok-bg'
                     : 'bg-card'
               }`}
             >
               <div className="flex items-center gap-2.5 min-w-0">
                 {stage === 'recording' ? (
-                  <span className="inline-flex items-center gap-1.5 rounded-control border border-bad-line bg-canvas px-2.5 py-0.5 text-[11px] font-medium text-bad">
-                    <span className="h-2 w-2 rounded-full bg-bad animate-pulse" />
-                    Recording… (pauses won&apos;t interrupt)
-                  </span>
+                  recMuted ? (
+                    <span className="inline-flex items-center gap-1.5 rounded-control border border-bad-line bg-canvas px-2.5 py-0.5 text-[11px] font-medium text-bad">
+                      <MicOff className="h-3 w-3" />
+                      {voiceControls.inputMode === 'push_to_talk' ? 'Mic Muted · Hold Space to Speak' : 'Mic Muted'}
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1.5 rounded-control border border-bad-line bg-canvas px-2.5 py-0.5 text-[11px] font-medium text-bad">
+                      <span className="h-2 w-2 rounded-full bg-bad animate-pulse" />
+                      Recording… (pauses won&apos;t interrupt)
+                    </span>
+                  )
                 ) : stage === 'uploading' ? (
                   <span className="inline-flex items-center gap-1.5 rounded-control border border-hair-strong bg-canvas px-2.5 py-0.5 text-[11px] font-medium text-ink-2">
                     <Loader2 className="h-3 w-3 animate-spin" />
@@ -932,21 +1213,39 @@ export const VoicePracticeWorkspace: React.FC<Props> = ({
                     <Loader2 className="h-3 w-3 animate-spin" />
                     Generating Scorecard…
                   </span>
-                ) : stage === 'qa_voice' ? (
-                  <span className="inline-flex items-center gap-1.5 rounded-control border border-ok-line bg-canvas px-2.5 py-0.5 text-[11px] font-medium text-ok">
-                    <span className="h-2 w-2 rounded-full bg-ok" />
+                ) : stage === 'live_voice' ? (
+                  <span
+                    className={`inline-flex items-center gap-1.5 rounded-control border bg-canvas px-2.5 py-0.5 text-[11px] font-medium ${
+                      qaState === 'voice_live' && qaMuted
+                        ? 'border-bad-line text-bad'
+                        : 'border-ok-line text-ok'
+                    }`}
+                  >
+                    <span
+                      className={`h-2 w-2 rounded-full ${
+                        qaState === 'voice_live' && qaMuted ? 'bg-bad' : 'bg-ok'
+                      }`}
+                    />
                     {qaState === 'voice_live'
                       ? qaTurnState === 'thinking'
-                        ? 'Audience Q&A · Thinking…'
+                        ? `${isPublicSpeakingQA ? 'Audience Q&A' : 'Live Coach'} · Thinking…`
                         : qaTurnState === 'speaking'
-                          ? 'Audience Q&A · Speaking'
-                          : 'Audience Q&A · Listening'
-                      : 'Starting Live Q&A…'}
+                          ? `${isPublicSpeakingQA ? 'Audience Q&A' : 'Live Coach'} · Speaking`
+                          : qaMuted
+                            ? `${isPublicSpeakingQA ? 'Audience Q&A' : 'Live Coach'} · ${
+                                voiceControls.inputMode === 'push_to_talk' ? 'Hold Space' : 'Muted'
+                              }`
+                            : `${isPublicSpeakingQA ? 'Audience Q&A' : 'Live Coach'} · Listening`
+                      : isPublicSpeakingQA
+                        ? 'Starting Live Q&A…'
+                        : 'Connecting Live Voice…'}
                   </span>
                 ) : (
                   <span className="inline-flex items-center gap-1.5 rounded-control border border-hair-strong bg-canvas px-2.5 py-0.5 text-[11px] font-medium text-ink-2">
                     <Mic className="h-3 w-3 text-ok" />
-                    Ready for your voice turn
+                    {voiceControls.inputMode === 'push_to_talk'
+                      ? 'Hold Spacebar to speak'
+                      : 'Ready for your voice turn'}
                   </span>
                 )}
                 <span className="text-[13px] font-medium text-ink truncate max-w-[260px]">
@@ -954,7 +1253,21 @@ export const VoicePracticeWorkspace: React.FC<Props> = ({
                 </span>
               </div>
 
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {stage === 'recording' && (
+                  <>
+                    <MicMuteButton
+                      muted={recMuted}
+                      onToggle={() => setRecordedMuted(!recMutedRef.current)}
+                    />
+                    {!recFromPttIdleRef.current && (
+                      <VoiceInputModeToggle
+                        inputMode={voiceControls.inputMode}
+                        onChange={handleInputModeChange}
+                      />
+                    )}
+                  </>
+                )}
                 {stage === 'recording' && speakTarget > 0 && (
                   <span
                     className={`inline-flex h-8 items-center gap-1.5 rounded-control border px-2.5 font-mono text-[12px] ${
@@ -977,15 +1290,25 @@ export const VoicePracticeWorkspace: React.FC<Props> = ({
                     {formatSec(recElapsed)}
                   </span>
                 )}
-                {stage === 'qa_voice' && (
+                {stage === 'live_voice' && (
                   <>
+                    <MicMuteButton
+                      muted={qaMuted}
+                      disabled={qaState !== 'voice_live'}
+                      onToggle={() => sendLiveMute(!qaMutedRef.current)}
+                    />
+                    <VoiceInputModeToggle
+                      inputMode={voiceControls.inputMode}
+                      disabled={qaStopping}
+                      onChange={handleInputModeChange}
+                    />
                     <span className="inline-flex h-8 items-center gap-1.5 rounded-control border border-hair bg-canvas px-2.5 font-mono text-[12px] text-ink">
                       <Clock className="h-3.5 w-3.5 text-ink-3" />
                       {formatSec(qaElapsed)}
                     </span>
                     <Button variant="danger" size="md" loading={qaStopping} onClick={() => void handleStopQAVoice()}>
                       {!qaStopping && <Square className="h-3 w-3 fill-current" />}
-                      End Q&amp;A &amp; Score
+                      {isPublicSpeakingQA ? 'End Q&A & Score' : 'End & Score'}
                     </Button>
                   </>
                 )}
@@ -999,7 +1322,7 @@ export const VoicePracticeWorkspace: React.FC<Props> = ({
                     <span>Finish &amp; Evaluate</span>
                   </Button>
                 )}
-                {!isTimedTalk && isSpeechSynthesisSupported() && stage !== 'qa_voice' && (
+                {!isTimedTalk && isSpeechSynthesisSupported() && stage !== 'live_voice' && (
                   <button
                     type="button"
                     onClick={() => {
@@ -1027,6 +1350,27 @@ export const VoicePracticeWorkspace: React.FC<Props> = ({
               </div>
             )}
 
+            {activeBrief && activeBrief.setting && !(stage === 'recording' && isTimedTalk && turns.length === 0) && (
+              <div className="px-4 py-2.5 border-b border-hair bg-panel/70 space-y-1.5 text-[12px] leading-relaxed">
+                <div className="text-ink-2">
+                  <span className="font-semibold text-ink">Situation: </span>
+                  {activeBrief.setting}
+                </div>
+                {activeBrief.constraints && activeBrief.constraints.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {activeBrief.constraints.map((c, idx) => (
+                      <span
+                        key={idx}
+                        className="inline-flex items-center rounded-control border border-hair bg-canvas px-2 py-0.5 text-[11px] text-ink-3"
+                      >
+                        Goal: {c}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Conversation / Speech Stage */}
             <div className="h-[400px] overflow-y-auto p-4 bg-canvas space-y-3">
               {stage === 'recording' && isTimedTalk && turns.length === 0 ? (
@@ -1051,22 +1395,33 @@ export const VoicePracticeWorkspace: React.FC<Props> = ({
                   </div>
 
                   <div className="flex flex-col items-center justify-center py-4 space-y-3">
-                    <div className="flex items-end gap-1 h-8">
-                      {Array.from({ length: 12 }).map((_, i) => {
-                        const threshold = (i + 1) / 12;
-                        const active = micLevel >= threshold * 0.65;
-                        const barPx = Math.max(6, Math.round(active ? 10 + micLevel * 22 : 6));
-                        return (
-                          <span
-                            key={i}
-                            className={`h-8 w-1.5 origin-bottom rounded-full transition-colors duration-75 ${
-                              active ? 'bg-ok' : 'bg-hair-strong'
-                            }`}
-                            style={{ transform: `scaleY(${barPx / 32})` }}
-                          />
-                        );
-                      })}
-                    </div>
+                    {recMuted ? (
+                      <div className="inline-flex items-center gap-2 rounded-control border border-bad-line bg-bad-bg px-3 py-1.5 text-[12px] font-medium text-bad">
+                        <MicOff className="h-4 w-4" />
+                        <span>
+                          {voiceControls.inputMode === 'push_to_talk'
+                            ? 'Microphone muted — hold Spacebar or Hold to Unmute while speaking'
+                            : 'Microphone muted — press M or click Muted to resume audio'}
+                        </span>
+                      </div>
+                    ) : (
+                      <div className="flex items-end gap-1 h-8">
+                        {Array.from({ length: 12 }).map((_, i) => {
+                          const threshold = (i + 1) / 12;
+                          const active = micLevel >= threshold * 0.65;
+                          const barPx = Math.max(6, Math.round(active ? 10 + micLevel * 22 : 6));
+                          return (
+                            <span
+                              key={i}
+                              className={`h-8 w-1.5 origin-bottom rounded-full transition-colors duration-75 ${
+                                active ? 'bg-ok' : 'bg-hair-strong'
+                              }`}
+                              style={{ transform: `scaleY(${barPx / 32})` }}
+                            />
+                          );
+                        })}
+                      </div>
+                    )}
                     <p className="text-[12px] text-ink-3 text-center">
                       Speak at your own pace. Take pauses naturally — nothing will interrupt you until you finish or time runs out.
                     </p>
@@ -1075,7 +1430,13 @@ export const VoicePracticeWorkspace: React.FC<Props> = ({
               ) : turns.length === 0 && qaTurns.length === 0 ? (
                 <div className="h-full flex flex-col items-center justify-center text-center text-[12.5px] text-ink-3 space-y-2">
                   <Mic className="h-5 w-5 text-ok" />
-                  <span className="text-ink-2">Click Record Response below whenever you&apos;re ready to speak.</span>
+                  <span className="text-ink-2">
+                    {stage === 'live_voice'
+                      ? qaState === 'voice_live'
+                        ? 'Live voice connected — speak naturally whenever you’re ready.'
+                        : 'Connecting live voice coach…'
+                      : 'Click Record Response below whenever you’re ready to speak.'}
+                  </span>
                 </div>
               ) : (
                 <>
@@ -1145,16 +1506,45 @@ export const VoicePracticeWorkspace: React.FC<Props> = ({
             {stage === 'recording' ? (
               <div className="border-t border-hair bg-panel px-4 py-3 flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-2.5">
-                  <span className="h-2.5 w-2.5 rounded-full bg-bad animate-pulse" />
+                  {recMuted ? (
+                    <MicOff className="h-3.5 w-3.5 text-bad" />
+                  ) : (
+                    <span className="h-2.5 w-2.5 rounded-full bg-bad animate-pulse" />
+                  )}
                   <div className="w-28 h-2 rounded-full bg-canvas border border-hair overflow-hidden">
                     <div
-                      className="h-full w-full origin-left bg-ok transition-transform duration-75"
-                      style={{ transform: `scaleX(${Math.max(0, Math.min(1, micLevel))})` }}
+                      className={`h-full w-full origin-left transition-transform duration-75 ${
+                        recMuted ? 'bg-hair-strong' : 'bg-ok'
+                      }`}
+                      style={{ transform: `scaleX(${recMuted ? 0 : Math.max(0, Math.min(1, micLevel))})` }}
                     />
                   </div>
                   <span className="font-mono text-[11.5px] text-ink-3">{formatSec(recElapsed)}</span>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  {recFromPttIdleRef.current ? (
+                    <HoldToTalkButton
+                      active={voiceControls.pttActive}
+                      bindPttButton={voiceControls.bindPttButton}
+                      idleLabel="Hold to Talk"
+                      activeLabel="Recording… Release to Send"
+                    />
+                  ) : (
+                    <>
+                      <MicMuteButton
+                        muted={recMuted}
+                        onToggle={() => setRecordedMuted(!recMutedRef.current)}
+                      />
+                      {(voiceControls.inputMode === 'push_to_talk' || recMuted) && (
+                        <HoldToTalkButton
+                          active={voiceControls.pttActive}
+                          bindPttButton={voiceControls.bindPttButton}
+                          idleLabel="Hold to Unmute"
+                          activeLabel="Unmuted… Release"
+                        />
+                      )}
+                    </>
+                  )}
                   <Button variant="ghost" size="md" onClick={cancelRecording}>
                     Discard
                   </Button>
@@ -1185,12 +1575,45 @@ export const VoicePracticeWorkspace: React.FC<Props> = ({
                 )}
 
                 <div className="flex flex-wrap items-center gap-2">
-                  {stage !== 'qa_voice' && (
-                    <Button variant="primary" size="lg" onClick={() => void beginRecording()}>
-                      <Mic className="h-4 w-4" />
-                      <span>{stage === 'qa_prompt' ? 'Record Q&A Answer' : 'Record Response'}</span>
-                    </Button>
+                  {stage !== 'live_voice' && (
+                    <>
+                      {voiceControls.inputMode === 'push_to_talk' ? (
+                        <HoldToTalkButton
+                          active={voiceControls.pttActive}
+                          bindPttButton={voiceControls.bindPttButton}
+                          idleLabel={stage === 'qa_prompt' ? 'Hold for Q&A Answer' : 'Hold to Talk'}
+                          activeLabel="Recording… Release to Send"
+                          size="lg"
+                        />
+                      ) : (
+                        <Button
+                          variant="primary"
+                          size="lg"
+                          title="Click to record, or hold Spacebar for Push-to-Talk"
+                          onClick={() => void beginRecording()}
+                        >
+                          <Mic className="h-4 w-4" />
+                          <span>{stage === 'qa_prompt' ? 'Record Q&A Answer' : 'Record Response'}</span>
+                        </Button>
+                      )}
+                      <VoiceInputModeToggle
+                        inputMode={voiceControls.inputMode}
+                        onChange={handleInputModeChange}
+                      />
+                    </>
                   )}
+
+                  {stage === 'live_voice' &&
+                    qaState === 'voice_live' &&
+                    (voiceControls.inputMode === 'push_to_talk' || qaMuted) && (
+                      <HoldToTalkButton
+                        active={voiceControls.pttActive}
+                        bindPttButton={voiceControls.bindPttButton}
+                        idleLabel={voiceControls.inputMode === 'push_to_talk' ? 'Hold to Talk' : 'Hold to Unmute'}
+                        activeLabel="Speaking… Release"
+                        size="lg"
+                      />
+                    )}
 
                   <form onSubmit={handleSendTextFallback} className="flex-1 min-w-[200px] flex items-center gap-2">
                     <input
@@ -1198,8 +1621,10 @@ export const VoicePracticeWorkspace: React.FC<Props> = ({
                       onChange={(e) => setNoteInput(e.target.value)}
                       disabled={sendingNote || qaStopping}
                       placeholder={
-                        stage === 'qa_voice'
-                          ? 'Send a written note to the live Q&A…'
+                        stage === 'live_voice'
+                          ? isPublicSpeakingQA
+                            ? 'Send a written note to the live Q&A…'
+                            : 'Send a written note to the live coach…'
                           : 'Or type a written response / note…'
                       }
                       className="flex-1 h-9 px-3 rounded-control border border-hair bg-canvas text-[12.5px] text-ink placeholder:text-ink-4 outline-none focus:border-hair-strong focus:bg-card"

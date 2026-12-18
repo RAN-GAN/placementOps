@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Camera, CameraOff, CheckSquare, Mic, Square } from 'lucide-react';
+import { Camera, CameraOff, CheckSquare, Mic, MicOff, Square } from 'lucide-react';
 import { Button } from '../../ui';
 
 interface AudioRecorderProps {
@@ -10,6 +10,7 @@ interface AudioRecorderProps {
 
 export const AudioSelfRecorder: React.FC<AudioRecorderProps> = ({ onRecordingReady, disabled, autoActive }) => {
   const [recording, setRecording] = useState(false);
+  const [muted, setMuted] = useState(false);
   const [error, setError] = useState('');
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
@@ -64,16 +65,26 @@ export const AudioSelfRecorder: React.FC<AudioRecorderProps> = ({ onRecordingRea
       };
       recorderRef.current = rec;
       rec.start();
+      setMuted(false);
       setRecording(true);
     } catch {
       setError('Microphone permission denied or unavailable.');
     }
   };
 
+  const toggleMute = () => {
+    const next = !muted;
+    setMuted(next);
+    streamRef.current?.getAudioTracks().forEach((t) => {
+      t.enabled = !next;
+    });
+  };
+
   const stop = () => {
     if (recorderRef.current && recorderRef.current.state !== 'inactive') {
       recorderRef.current.stop();
     }
+    setMuted(false);
     setRecording(false);
   };
 
@@ -87,10 +98,22 @@ export const AudioSelfRecorder: React.FC<AudioRecorderProps> = ({ onRecordingRea
           </div>
         </div>
         {recording ? (
-          <Button type="button" variant="danger" size="sm" onClick={stop}>
-            <Square className="h-3 w-3 fill-current" />
-            Stop Recording
-          </Button>
+          <div className="flex items-center gap-1.5">
+            <Button
+              type="button"
+              variant={muted ? 'danger' : 'secondary'}
+              size="sm"
+              aria-pressed={muted}
+              onClick={toggleMute}
+            >
+              {muted ? <MicOff className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5 text-ok" />}
+              {muted ? 'Muted' : 'Mute'}
+            </Button>
+            <Button type="button" variant="danger" size="sm" onClick={stop}>
+              <Square className="h-3 w-3 fill-current" />
+              Stop Recording
+            </Button>
+          </div>
         ) : (
           <Button type="button" variant="secondary" size="sm" disabled={disabled} onClick={() => void start()}>
             <Mic className="h-3.5 w-3.5" />

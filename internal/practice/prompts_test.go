@@ -47,6 +47,19 @@ func TestBuildPromptsAndMetrics(t *testing.T) {
 		t.Fatalf("expected GD persona tags and END_INTERVIEW marker in voice prompt")
 	}
 
+	commMod, _ := LookupModule(models.ModuleCommunication)
+	techAct := LookupActivity(commMod, "technical_clarity")
+	commSess := &models.PracticeSession{
+		ID:         "pr-comm-1",
+		ModuleID:   models.ModuleCommunication,
+		Topic:      "Explain database indexing",
+		Difficulty: "standard",
+	}
+	commVoicePrompt := BuildVoicePrompt(commMod, techAct, commSess, ContextBundle{})
+	if !strings.Contains(commVoicePrompt, "VOICE COMMUNICATION COACH POLICY") || !strings.Contains(commVoicePrompt, "EXPLAINING SIMPLY") {
+		t.Fatalf("expected communication coach policy and technical clarity focus in voice prompt:\n%s", commVoicePrompt)
+	}
+
 	turns := []models.PracticeTurn{
 		{Speaker: "moderator", Text: "Welcome to the GD.", Timestamp: 1},
 		{Speaker: "candidate", Text: "Um I think basically AI improves screening speed.", Timestamp: 2},

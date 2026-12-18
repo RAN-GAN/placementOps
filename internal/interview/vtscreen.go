@@ -431,8 +431,11 @@ func (s *vtScreen) handleCSI(params string, final byte) {
 			for c := 0; c <= s.curCol && c < s.cols; c++ {
 				s.grid[s.curRow][c] = " "
 			}
-		case 2, 3:
+		case 2:
 			s.clearAll()
+		case 3:
+			s.clearAll()
+			s.scrollback = nil
 		}
 	case 'h':
 		if private && (strings.Contains(cleanParams, "1049") || strings.Contains(cleanParams, "47")) {

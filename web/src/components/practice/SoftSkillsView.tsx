@@ -510,7 +510,7 @@ export const SoftSkillsView: React.FC<Props> = ({
               <span>
                 {agentAvailable
                   ? voiceReady
-                    ? 'Voice & Live Q&A Ready'
+                    ? 'Live & Recorded Voice Ready'
                     : 'Recorded Voice & Text Ready'
                   : 'Scenario & Writing Ready'}
               </span>

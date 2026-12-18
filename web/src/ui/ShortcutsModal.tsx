@@ -40,6 +40,13 @@ const GROUPS: { title: string; items: { label: string; keys: string[] }[] }[] = 
       { label: 'Save personal notes', keys: ['⌘', '↵'] },
     ],
   },
+  {
+    title: 'Voice & Practice',
+    items: [
+      { label: 'Mute / unmute microphone', keys: ['M'] },
+      { label: 'Hold for Push-to-Talk', keys: ['Space'] },
+    ],
+  },
 ];
 
 export const ShortcutsModal: React.FC<Props> = ({ open, onClose }) => {

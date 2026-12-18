@@ -14,6 +14,7 @@ import {
   Loader2,
   MessageSquare,
   Mic,
+  MicOff,
   Paperclip,
   Play,
   Plus,
@@ -47,10 +48,13 @@ import {
   regenerateInterviewFeedback,
   sendInterviewNote,
   sendInterviewWorkspace,
+  setInterviewMuted,
   stopInterviewSession,
   streamInterviewTurn,
   uploadFiles,
 } from '../lib/api';
+import { useVoiceControls } from '../lib/useVoiceControls';
+import { HoldToTalkButton, MicMuteButton, VoiceInputModeToggle } from './VoiceMicControls';
 import { AttachmentPills } from './AttachmentPills';
 import { defaultWorkspaceTemplate, InterviewCodePad } from './InterviewCodePad';
 import { Markdown } from '../lib/markdown';
@@ -258,11 +262,11 @@ function isRedundantEndingSystemTurn(turn: InterviewTurn): boolean {
   return low.includes('interview ended cleanly') || low.includes('interview ended by the interviewer');
 }
 
-const MicLevelBars: React.FC<{ active: boolean }> = ({ active }) => {
+const MicLevelBars: React.FC<{ active: boolean; muted?: boolean }> = ({ active, muted = false }) => {
   const [level, setLevel] = useState(0);
 
   useEffect(() => {
-    if (!active || !navigator.mediaDevices?.getUserMedia) {
+    if (!active || muted || !navigator.mediaDevices?.getUserMedia) {
       setLevel(0);
       return;
     }
@@ -308,7 +312,19 @@ const MicLevelBars: React.FC<{ active: boolean }> = ({ active }) => {
       stream?.getTracks().forEach((t) => t.stop());
       void ctx?.close();
     };
-  }, [active]);
+  }, [active, muted]);
+
+  if (muted) {
+    return (
+      <span
+        className="inline-flex items-center gap-1 rounded-control border border-bad-line bg-bad-bg px-1.5 py-0.5 text-[10.5px] font-medium text-bad"
+        title="Microphone is muted"
+      >
+        <MicOff className="h-3 w-3" />
+        <span>Muted</span>
+      </span>
+    );
+  }
 
   const bars = [0.18, 0.34, 0.52, 0.72, 0.88];
   return (
@@ -457,6 +473,7 @@ export const MockInterviewView: React.FC<MockInterviewViewProps> = ({
   const [activeMode, setActiveMode] = useState<'voice' | 'text'>('voice');
   const [sessionState, setSessionState] = useState<InterviewState>('stopped');
   const [turnState, setTurnState] = useState<InterviewTurnState>('');
+  const [micMuted, setMicMuted] = useState(false);
   const [voiceUnavailableWarn, setVoiceUnavailableWarn] = useState(false);
   const [turns, setTurns] = useState<InterviewTurn[]>([]);
   const [streamingText, setStreamingText] = useState('');
@@ -485,10 +502,60 @@ export const MockInterviewView: React.FC<MockInterviewViewProps> = ({
   const wsRef = useRef<WebSocket | null>(null);
   const abortTextRef = useRef<AbortController | null>(null);
   const sessionIdRef = useRef<string | null>(null);
+  const micMutedRef = useRef(false);
+  const appliedInitialPttRef = useRef(false);
+  const inputModeRef = useRef<'open_mic' | 'push_to_talk'>('open_mic');
 
   useEffect(() => {
     sessionIdRef.current = sessionId;
   }, [sessionId]);
+
+  useEffect(() => {
+    micMutedRef.current = micMuted;
+  }, [micMuted]);
+
+  const sendMuteState = useCallback((nextMuted: boolean) => {
+    const id = sessionIdRef.current;
+    if (!id) return;
+    setMicMuted(nextMuted);
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({ type: 'set_mute', muted: nextMuted }));
+    } else {
+      void setInterviewMuted(id, nextMuted).catch(() => {});
+    }
+  }, []);
+
+  const isLiveVoiceActive = activeMode === 'voice' && sessionState === 'voice_live';
+
+  const voiceControls = useVoiceControls({
+    enabled: isLiveVoiceActive,
+    spacePttPolicy: 'ptt_or_muted',
+    isMuted: micMuted,
+    onPttStart: () => {
+      sendMuteState(false);
+    },
+    onPttEnd: () => {
+      sendMuteState(true);
+    },
+    onToggleMute: () => {
+      sendMuteState(!micMutedRef.current);
+    },
+  });
+
+  useEffect(() => {
+    inputModeRef.current = voiceControls.inputMode;
+  }, [voiceControls.inputMode]);
+
+  const handleInputModeChange = useCallback(
+    (nextMode: 'open_mic' | 'push_to_talk') => {
+      voiceControls.cancelPtt();
+      voiceControls.setInputMode(nextMode);
+      if (isLiveVoiceActive) {
+        sendMuteState(nextMode === 'push_to_talk');
+      }
+    },
+    [voiceControls, isLiveVoiceActive, sendMuteState],
+  );
 
   useEffect(() => {
     if (profile) setIncludeProfile(true);
@@ -658,16 +725,29 @@ export const MockInterviewView: React.FC<MockInterviewViewProps> = ({
         setTurnState(msg.turn_state);
       }
 
+      if (msg.muted !== undefined) {
+        setMicMuted(Boolean(msg.muted));
+      }
+
       if (msg.state) {
         setSessionState(msg.state);
         if (msg.state === 'voice_live') {
           setLiveStartedAt((prev) => prev || Date.now());
           setVoiceUnavailableWarn(false);
           setBanner((prev) => (prev?.kind === 'info' ? null : prev));
+          if (!appliedInitialPttRef.current && inputModeRef.current === 'push_to_talk') {
+            appliedInitialPttRef.current = true;
+            setMicMuted(true);
+            if (ws.readyState === WebSocket.OPEN) {
+              ws.send(JSON.stringify({ type: 'set_mute', muted: true }));
+            }
+          }
         }
         if (msg.state === 'stopped' || msg.state === 'error') {
           setStopping(false);
           setTurnState('');
+          setMicMuted(false);
+          appliedInitialPttRef.current = false;
         }
       }
 
@@ -805,6 +885,8 @@ export const MockInterviewView: React.FC<MockInterviewViewProps> = ({
     setLiveStartedAt(null);
     setElapsedSec(0);
     setTurnState('');
+    setMicMuted(false);
+    appliedInitialPttRef.current = false;
     setTranscriptOpen(true);
 
     const needsPad = focusNeedsWorkspace(interviewFocus);
@@ -937,6 +1019,8 @@ export const MockInterviewView: React.FC<MockInterviewViewProps> = ({
     setSessionId(null);
     setSessionState('stopped');
     setTurnState('');
+    setMicMuted(false);
+    appliedInitialPttRef.current = false;
     setTurns([]);
     setSavedRecord(null);
     setBanner(null);
@@ -1365,13 +1449,31 @@ export const MockInterviewView: React.FC<MockInterviewViewProps> = ({
             <div className="min-w-0 flex-1 space-y-0.5">
               <div className="flex flex-wrap items-center gap-2.5">
                 {sessionState === 'voice_live' || sessionState === 'active' ? (
-                  <span className="inline-flex items-center gap-1.5 rounded-control border border-ok-line bg-canvas px-2 py-0.5 text-[11px] font-medium text-ok">
-                    <span className="h-2 w-2 rounded-full bg-ok" />
+                  <span
+                    className={`inline-flex items-center gap-1.5 rounded-control border bg-canvas px-2 py-0.5 text-[11px] font-medium ${
+                      activeMode === 'voice' && sessionState === 'voice_live' && micMuted
+                        ? 'border-bad-line text-bad'
+                        : 'border-ok-line text-ok'
+                    }`}
+                  >
+                    <span
+                      className={`h-2 w-2 rounded-full ${
+                        activeMode === 'voice' && sessionState === 'voice_live' && micMuted
+                          ? 'bg-bad'
+                          : 'bg-ok'
+                      }`}
+                    />
                     {turnState === 'thinking'
                       ? 'Interviewer Thinking…'
                       : turnState === 'speaking'
                         ? 'Interviewer Speaking'
-                        : activeMeta.label}
+                        : activeMode === 'voice' && sessionState === 'voice_live' && micMuted
+                          ? voiceControls.inputMode === 'push_to_talk'
+                            ? 'Hold Space to Speak'
+                            : 'Mic Muted'
+                          : voiceControls.pttActive
+                            ? 'Push-to-Talk Live'
+                            : activeMeta.label}
                   </span>
                 ) : (
                   <span className="inline-flex items-center gap-1.5 rounded-control border border-hair-strong bg-card px-2 py-0.5 text-[11px] font-medium text-ink-2">
@@ -1383,14 +1485,34 @@ export const MockInterviewView: React.FC<MockInterviewViewProps> = ({
                     {activeMeta.label}
                   </span>
                 )}
-                {sessionState === 'voice_live' && <MicLevelBars active />}
+                {sessionState === 'voice_live' && <MicLevelBars active={!micMuted} muted={micMuted} />}
                 <span className="text-[13px] font-semibold text-ink truncate">{activeTargetTitle}</span>
                 <span className="text-[12px] text-ink-3 hidden sm:inline">· {interviewFocus}</span>
               </div>
-              <p className="text-[12px] text-ink-2 truncate">{activeMeta.sub}</p>
+              <p className="text-[12px] text-ink-2 truncate">
+                {activeMode === 'voice' && sessionState === 'voice_live' && voiceControls.inputMode === 'push_to_talk'
+                  ? 'Push to Talk active — hold Spacebar (when not typing) or Hold to Talk to speak.'
+                  : activeMode === 'voice' && sessionState === 'voice_live' && micMuted
+                    ? 'Microphone muted — click Mute (M) or hold Spacebar to speak.'
+                    : activeMeta.sub}
+              </p>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              {activeMode === 'voice' && (
+                <>
+                  <MicMuteButton
+                    muted={micMuted}
+                    disabled={sessionState !== 'voice_live'}
+                    onToggle={() => sendMuteState(!micMutedRef.current)}
+                  />
+                  <VoiceInputModeToggle
+                    inputMode={voiceControls.inputMode}
+                    disabled={sessionState === 'stopping'}
+                    onChange={handleInputModeChange}
+                  />
+                </>
+              )}
               <Button
                 type="button"
                 variant={workspaceOpen ? 'primary' : 'secondary'}
@@ -1481,7 +1603,18 @@ export const MockInterviewView: React.FC<MockInterviewViewProps> = ({
                 )}
               </div>
 
-              <form onSubmit={handleSendNote} className="flex-none border-t border-hair bg-panel px-3.5 py-2.5 flex items-end gap-2">
+              <form onSubmit={handleSendNote} className="flex-none border-t border-hair bg-panel px-3.5 py-2.5 flex flex-wrap items-end gap-2">
+                {activeMode === 'voice' &&
+                  sessionState === 'voice_live' &&
+                  (voiceControls.inputMode === 'push_to_talk' || micMuted) && (
+                    <HoldToTalkButton
+                      active={voiceControls.pttActive}
+                      bindPttButton={voiceControls.bindPttButton}
+                      idleLabel={voiceControls.inputMode === 'push_to_talk' ? 'Hold to Talk' : 'Hold to Unmute'}
+                      activeLabel="Speaking… Release"
+                      size="lg"
+                    />
+                  )}
                 <textarea
                   rows={activeMode === 'text' ? 2 : 1}
                   value={noteInput}
@@ -1915,6 +2048,15 @@ export const MockInterviewView: React.FC<MockInterviewViewProps> = ({
                         <span>Generates 4-dimension rubric subscores with transcript quotes after ending.</span>
                       </li>
                     </ul>
+                    {sessionMode === 'voice' && (
+                      <div className="pt-2 border-t border-hair flex items-center justify-between gap-2">
+                        <span className="text-[11.5px] font-medium text-ink-2">Mic Mode</span>
+                        <VoiceInputModeToggle
+                          inputMode={voiceControls.inputMode}
+                          onChange={handleInputModeChange}
+                        />
+                      </div>
+                    )}
                   </section>
 
                   <Button

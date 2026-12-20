@@ -23,6 +23,7 @@ import (
 	"placement-tracker/internal/defaults"
 	"placement-tracker/internal/lifecycle"
 	"placement-tracker/internal/models"
+	"placement-tracker/internal/prep"
 	"placement-tracker/internal/server"
 	"placement-tracker/internal/telemetry"
 	"placement-tracker/internal/tray"
@@ -145,6 +146,7 @@ Commands:
   doctor               Check local setup (profile, db, data files, agy)
   export               Export data bundle (profile+db+data+reports+uploads) as zip
   import               Import data bundle zip into data dir
+  prep                 Manage local prep.db content pack and coding runtimes (status|install|runtimes)
   self-update          Check for and install the latest release from GitHub
   telemetry            View, configure, or toggle anonymous usage telemetry (status|on|off|configure)
   version              Show current placementOps binary version
@@ -222,6 +224,10 @@ func main() {
 
 	// Commands that do not open placements.db directly.
 	switch command {
+	case "prep":
+		runPrepCommand(rootDir, cmdArgs)
+		return
+
 	case "help":
 		printUsage()
 		return
@@ -331,6 +337,11 @@ func main() {
 		}
 
 		srv := server.NewServer(repo, profilePath, cfg.Host, cfg.Port)
+		if prepStore, pErr := db.OpenPrepStore(filepath.Join(rootDir, "prep.db")); pErr != nil {
+			fmt.Fprintf(os.Stderr, "[prep] warning: could not open prep.db: %v\n", pErr)
+		} else if prepStore != nil {
+			srv.SetPrepStore(prepStore)
+		}
 		if m, mErr := repo.GetMetrics(); mErr == nil && m != nil {
 			tel.SetDrivesCount(m.TotalDrives)
 		}
@@ -1357,4 +1368,91 @@ func truncate(s string, maxLen int) string {
 		return s
 	}
 	return s[:maxLen-2] + ".."
+}
+
+func runPrepCommand(rootDir string, args []string) {
+	sub := "status"
+	if len(args) > 0 {
+		sub = strings.ToLower(strings.TrimSpace(args[0]))
+	}
+	dest := filepath.Join(rootDir, "prep.db")
+
+	switch sub {
+	case "status":
+		st, err := db.OpenPrepStore(dest)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Invalid prep.db at %s: %v\n", dest, err)
+			os.Exit(1)
+		}
+		if st == nil {
+			fmt.Printf("prep.db: not installed (expected at %s)\n", dest)
+			fmt.Println("Install with: placement prep install <path/to/prep.db>")
+			return
+		}
+		defer st.Close()
+		status, err := st.Status(nil)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error reading prep.db: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Printf("✓ prep.db loaded: %s (schema v%s, built %s)\n", dest, status.SchemaVersion, status.BuiltAt)
+		for _, k := range []string{"courses", "lessons", "mcqs", "mcq_assessments", "coding", "sql", "companies", "projects", "assets"} {
+			if v, ok := status.Counts[k]; ok {
+				fmt.Printf("  %-18s %d\n", k, v)
+			}
+		}
+
+	case "install":
+		if len(args) < 2 {
+			fmt.Fprintln(os.Stderr, "Usage: placement prep install <path/to/prep.db>")
+			os.Exit(1)
+		}
+		src := expandHome(args[1])
+		status, err := db.ValidatePrepDB(src)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Validation failed for %s: %v\n", src, err)
+			os.Exit(1)
+		}
+		tmp := dest + ".tmp"
+		in, err := os.Open(src)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Failed to open %s: %v\n", src, err)
+			os.Exit(1)
+		}
+		out, err := os.Create(tmp)
+		if err != nil {
+			in.Close()
+			fmt.Fprintf(os.Stderr, "Failed to create %s: %v\n", tmp, err)
+			os.Exit(1)
+		}
+		_, copyErr := io.Copy(out, in)
+		in.Close()
+		closeErr := out.Close()
+		if copyErr != nil || closeErr != nil {
+			_ = os.Remove(tmp)
+			fmt.Fprintf(os.Stderr, "Failed copying prep.db: %v %v\n", copyErr, closeErr)
+			os.Exit(1)
+		}
+		if err := os.Rename(tmp, dest); err != nil {
+			_ = os.Remove(tmp)
+			fmt.Fprintf(os.Stderr, "Failed moving prep.db into place: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Printf("✓ Installed prep.db into %s (%d MCQs, %d coding, %d courses)\n",
+			dest, status.Counts["mcqs"], status.Counts["coding"], status.Counts["courses"])
+
+	case "runtimes":
+		rts := prep.DetectRuntimes(context.Background())
+		for _, rt := range rts {
+			if rt.Available {
+				fmt.Printf("✓ %-12s %s (%s)\n", rt.Label, rt.Command, rt.Version)
+			} else {
+				fmt.Printf("✗ %-12s missing -> %s\n", rt.Label, rt.InstallCommand)
+			}
+		}
+
+	default:
+		fmt.Fprintln(os.Stderr, "Usage: placement prep [status|install <path>|runtimes]")
+		os.Exit(1)
+	}
 }

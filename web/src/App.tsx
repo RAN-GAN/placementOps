@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Placement, PlacementMetrics, CandidateProfile, PlacementStatus, UploadedFile, OnboardingStatus, AppVersionStatus,
+  Placement, PlacementMetrics, CandidateProfile, PlacementStatus, UploadedFile, OnboardingStatus, AppVersionStatus, PrepStatus,
 } from './types';
 import { TodayView } from './components/TodayView';
 import { KanbanBoard } from './components/KanbanBoard';
@@ -13,16 +13,21 @@ import { OnboardingView } from './components/OnboardingView';
 import { ResumeEditorView } from './components/ResumeEditorView';
 import { MockInterviewView } from './components/MockInterviewView';
 import { SoftSkillsView } from './components/practice/SoftSkillsView';
+import { PrepMCQView } from './components/prep/PrepMCQView';
+import { PrepCodingView } from './components/prep/PrepCodingView';
+import { PrepCoursesView } from './components/prep/PrepCoursesView';
+import { PrepCompanyView } from './components/prep/PrepCompanyView';
 import { AgentDrawer, AgentRequest } from './components/AgentDrawer';
 import {
-  Banner, BottomSheet, Button, ConfirmDialog, InlineActionError, Kbd, Modal, ShortcutsModal, STAGE_LABELS, ToastProvider, useToast, VERDICT_META,
+  Banner, BottomSheet, Button, ConfirmDialog, EmptyState, InlineActionError, Kbd, Modal, ShortcutsModal, STAGE_LABELS, ToastProvider, useToast, VERDICT_META,
 } from './ui';
 import { useHashRoute, applyFilters, ViewId } from './lib/useFilters';
-import { applyVersionUpdate, fetchOnboardingStatus, fetchVersionStatus, quitServer, sendTelemetryPing, setPlacementArchived, updateTelemetryPreferences } from './lib/api';
+import { applyVersionUpdate, fetchOnboardingStatus, fetchPrepStatus, fetchVersionStatus, quitServer, sendTelemetryPing, setPlacementArchived, updateTelemetryPreferences } from './lib/api';
 import {
   Kanban, Table2, BarChart3, Plus, RefreshCw, Sparkles,
   Target, Search, X, Pencil, Compass, FileCode2, Mic, GraduationCap,
   Inbox, MoreHorizontal, Keyboard, ArrowRight, Power, Download, Loader2,
+  CheckSquare, Code2, BookOpen, Building2,
 } from 'lucide-react';
 
 interface NavItem {
@@ -30,7 +35,7 @@ interface NavItem {
   label: string;
   shortLabel?: string;
   Icon: typeof Kanban;
-  group: 'tracker' | 'studio';
+  group: 'tracker' | 'studio' | 'prep';
 }
 
 const NAV: NavItem[] = [
@@ -41,6 +46,10 @@ const NAV: NavItem[] = [
   { id: 'resumes', label: 'Resume Studio', shortLabel: 'Resumes', Icon: FileCode2, group: 'studio' },
   { id: 'mock-interview', label: 'Mock Interview', shortLabel: 'Interview', Icon: Mic, group: 'studio' },
   { id: 'soft-skills', label: 'Soft Skills', shortLabel: 'Skills', Icon: GraduationCap, group: 'studio' },
+  { id: 'prep-mcq', label: 'OA & MCQs', shortLabel: 'MCQs', Icon: CheckSquare, group: 'prep' },
+  { id: 'prep-coding', label: 'Coding & SQL', shortLabel: 'Code', Icon: Code2, group: 'prep' },
+  { id: 'prep-courses', label: 'Courses', shortLabel: 'Courses', Icon: BookOpen, group: 'prep' },
+  { id: 'prep-companies', label: 'Company Prep', shortLabel: 'Companies', Icon: Building2, group: 'prep' },
 ];
 
 type PaletteItem = {
@@ -64,6 +73,7 @@ function AppInner() {
   });
   const [profile, setProfile] = useState<CandidateProfile | null>(null);
   const [onboardingStatus, setOnboardingStatus] = useState<OnboardingStatus | null>(null);
+  const [prepStatus, setPrepStatus] = useState<PrepStatus | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [agentRequest, setAgentRequest] = useState<AgentRequest | null>(null);
@@ -115,13 +125,15 @@ function AppInner() {
   const fetchData = useCallback(async (quiet = false) => {
     if (!quiet) setIsLoading(true);
     try {
-      const [placementsRes, metricsRes, profileRes, healthRes, onboardingRes] = await Promise.all([
+      const [placementsRes, metricsRes, profileRes, healthRes, onboardingRes, prepRes] = await Promise.all([
         fetch('/api/placements'),
         fetch('/api/metrics'),
         fetch('/api/profile'),
         fetch('/api/health').catch(() => null),
         fetchOnboardingStatus().catch(() => null),
+        fetchPrepStatus().catch(() => null),
       ]);
+      if (prepRes) setPrepStatus(prepRes);
 
       if (placementsRes.ok) setPlacements((await placementsRes.json()) || []);
       if (metricsRes.ok) setMetrics(await metricsRes.json());
@@ -355,6 +367,12 @@ function AppInner() {
           if (k === 'r') route.navigate('resumes');
           if (k === 'm') route.navigate('mock-interview');
           if (k === 's') route.navigate('soft-skills');
+          if (prepStatus?.available) {
+            if (k === 'q') route.navigate('prep-mcq');
+            if (k === 'c') route.navigate('prep-coding');
+            if (k === 'l') route.navigate('prep-courses');
+            if (k === 'o') route.navigate('prep-companies');
+          }
           window.removeEventListener('keydown', handler, true);
         };
         window.addEventListener('keydown', handler, true);
@@ -363,7 +381,7 @@ function AppInner() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [route, paletteOpen]);
+  }, [route, paletteOpen, prepStatus?.available]);
 
   const handleStatusChange = async (id: number, newStatus: PlacementStatus) => {
     const existing = placements.find((p) => p.id === id);
@@ -603,6 +621,12 @@ function AppInner() {
       { id: 'n-resumes', group: 'Navigation', label: 'Go to Resume Studio', keys: ['G', 'R'], run: () => route.navigate('resumes') },
       { id: 'n-mock', group: 'Navigation', label: 'Go to Mock Interview', keys: ['G', 'M'], run: () => route.navigate('mock-interview') },
       { id: 'n-soft-skills', group: 'Navigation', label: 'Go to Soft Skills', keys: ['G', 'S'], run: () => route.navigate('soft-skills') },
+      ...(prepStatus?.available ? [
+        { id: 'n-prep-mcq', group: 'Navigation' as const, label: 'Go to OA & MCQs', keys: ['G', 'Q'], run: () => route.navigate('prep-mcq') },
+        { id: 'n-prep-coding', group: 'Navigation' as const, label: 'Go to Coding & SQL', keys: ['G', 'C'], run: () => route.navigate('prep-coding') },
+        { id: 'n-prep-courses', group: 'Navigation' as const, label: 'Go to Courses', keys: ['G', 'L'], run: () => route.navigate('prep-courses') },
+        { id: 'n-prep-companies', group: 'Navigation' as const, label: 'Go to Company Prep', keys: ['G', 'O'], run: () => route.navigate('prep-companies') },
+      ] : []),
     ];
     const drives: PaletteItem[] = placements.map((p) => ({
       id: `d-${p.id}`,
@@ -713,6 +737,15 @@ function AppInner() {
             </div>
             {NAV.filter((n) => n.group === 'studio').map(renderNavItem)}
           </div>
+
+          {prepStatus?.available && (
+            <div className="space-y-0.5">
+              <div className="px-2.5 pb-1 text-[10px] font-medium uppercase tracking-[0.07em] text-ink-4">
+                Prep
+              </div>
+              {NAV.filter((n) => n.group === 'prep').map(renderNavItem)}
+            </div>
+          )}
         </nav>
 
         <div className="mt-auto p-2.5 border-t border-hair space-y-2">
@@ -1032,6 +1065,72 @@ function AppInner() {
               onSelectModule={(m) => route.openSoftSkills(m)}
             />
           )}
+          {(route.view === 'prep-mcq' || route.view === 'prep-coding' || route.view === 'prep-courses' || route.view === 'prep-companies') && !prepStatus?.available && (
+            <div className="flex-1 flex items-center justify-center p-6">
+              <EmptyState
+                icon={<BookOpen className="w-5 h-5" />}
+                title="Prep Pack not installed"
+                description="Place prep.db in your PlacementOps data directory (or run `placement prep install <path/to/prep.db>`) and refresh."
+              />
+            </div>
+          )}
+          {route.view === 'prep-mcq' && prepStatus?.available && (
+            <PrepMCQView
+              requestedAssessmentId={route.prepId}
+              requestedCompanySlug={route.prepSlug}
+              userProgress={prepStatus.user_progress}
+              onSelectAssessment={(aid) =>
+                route.navigate('prep-mcq', undefined, {
+                  prepId: aid,
+                  prepSlug: route.prepSlug,
+                })
+              }
+            />
+          )}
+          {route.view === 'prep-coding' && prepStatus?.available && (
+            <PrepCodingView
+              requestedQuestionId={route.prepId}
+              requestedCompanySlug={route.prepSlug}
+              requestedMode={route.prepMode}
+              userProgress={prepStatus.user_progress}
+              onAskAgy={(prompt) => handleRunAgent(prompt, [])}
+              onSelectProblem={(opts) =>
+                route.navigate('prep-coding', undefined, {
+                  prepId: opts.questionId ?? null,
+                  prepSlug: route.prepSlug,
+                  prepMode: opts.mode ?? null,
+                })
+              }
+            />
+          )}
+          {route.view === 'prep-courses' && prepStatus?.available && (
+            <PrepCoursesView
+              requestedSlug={route.prepSlug}
+              requestedLessonId={route.prepLesson}
+              requestedMode={route.prepMode}
+              userProgress={prepStatus.user_progress}
+              onSelectCourse={(opts) =>
+                route.navigate('prep-courses', undefined, {
+                  prepSlug: opts.slug ?? null,
+                  prepLesson: opts.lessonId ?? null,
+                  prepMode: opts.mode ?? null,
+                })
+              }
+            />
+          )}
+          {route.view === 'prep-companies' && prepStatus?.available && (
+            <PrepCompanyView
+              placements={activePlacements}
+              requestedSlug={route.prepSlug}
+              onSelectCompany={(slug) =>
+                route.navigate('prep-companies', undefined, {
+                  prepSlug: slug,
+                })
+              }
+              onOpenCodingProblem={(qid, cslug) => route.openPrepCoding({ questionId: qid, companySlug: cslug ?? null })}
+              onOpenMCQAssessment={(aid, cslug) => route.openPrepMCQ({ assessmentId: aid, slug: cslug ?? null })}
+            />
+          )}
         </main>
 
         {/* Mobile Bottom Navigation */}
@@ -1064,7 +1163,7 @@ function AppInner() {
             onClick={() => setMobileMoreOpen((v) => !v)}
             aria-expanded={mobileMoreOpen}
             className={`flex flex-col items-center justify-center gap-1 py-2 min-h-[52px] text-[10.5px] transition-colors ${
-              mobileMoreOpen || route.view === 'resumes' || route.view === 'mock-interview' || route.view === 'soft-skills'
+              mobileMoreOpen || route.view === 'resumes' || route.view === 'mock-interview' || route.view === 'soft-skills' || route.view.startsWith('prep-')
                 ? 'text-ink font-medium'
                 : 'text-ink-3'
             }`}
@@ -1091,7 +1190,7 @@ function AppInner() {
           </Button>
         </div>
         <div className="space-y-1">
-          {NAV.filter((n) => n.group === 'studio').map(({ id, label, Icon }) => (
+          {NAV.filter((n) => n.group === 'studio' || (prepStatus?.available && n.group === 'prep')).map(({ id, label, Icon }) => (
             <button
               key={id}
               type="button"
@@ -1218,7 +1317,7 @@ function AppInner() {
         </div>
       </Modal>
 
-      <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+      <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} prepAvailable={Boolean(prepStatus?.available)} />
 
       <Modal
         open={quitOpen}
@@ -1309,6 +1408,8 @@ function AppInner() {
         onAskAgy={handleAskAgyForDrive}
         onMockInterview={(p) => route.openMockInterview(p.id)}
         onOpenResume={(resumeId) => route.openResume(resumeId)}
+        prepAvailable={Boolean(prepStatus?.available)}
+        onOpenCompanyPrep={(slug) => route.openPrepCompanies(slug)}
         onDelete={handleDelete}
       />
 

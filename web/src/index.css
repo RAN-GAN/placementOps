@@ -4,6 +4,7 @@
 
 @layer base {
   :root {
+    color-scheme: dark;
     --canvas: #050506;
     --panel: #0a0a0c;
     --card: #111114;
@@ -62,6 +63,23 @@
   }
 
   button { cursor: pointer; }
+
+  select {
+    color-scheme: dark;
+  }
+
+  select option,
+  select optgroup {
+    background-color: var(--panel);
+    color: var(--text-1);
+  }
+
+  select option:checked,
+  select option:hover,
+  select option:focus {
+    background-color: var(--elevated);
+    color: var(--text-1);
+  }
 
   :focus-visible {
     outline: 2px solid var(--accent) !important;
@@ -238,3 +256,92 @@ button:not(:disabled):not(.btn-interactive):active {
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb { background: #26262e; border-radius: 9999px; }
 ::-webkit-scrollbar-thumb:hover { background: #3a3a46; }
+
+/* Ace Editor monochrome Apple-inspired surface integration */
+.prep-ace-host.ace_editor {
+  background-color: var(--canvas) !important;
+  color: var(--text-1) !important;
+  font-family: 'Geist Mono', 'SF Mono', ui-monospace, SFMono-Regular, Menlo, monospace !important;
+  line-height: 1.62 !important;
+}
+
+.prep-ace-host .ace_gutter {
+  background-color: var(--canvas) !important;
+  color: var(--text-4) !important;
+  border-right: 1px solid var(--line) !important;
+}
+
+.prep-ace-host .ace_gutter-active-line {
+  background-color: rgba(255, 255, 255, 0.04) !important;
+  color: var(--text-2) !important;
+}
+
+.prep-ace-host .ace_marker-layer .ace_active-line {
+  background-color: rgba(255, 255, 255, 0.028) !important;
+}
+
+.prep-ace-host .ace_marker-layer .ace_selection {
+  background-color: rgba(138, 180, 255, 0.22) !important;
+}
+
+.prep-ace-host .ace_marker-layer .ace_bracket {
+  border: 1px solid rgba(138, 180, 255, 0.55) !important;
+  border-radius: 2px;
+}
+
+.prep-ace-host .ace_cursor {
+  color: var(--text-1) !important;
+}
+
+.prep-ace-host .ace_scrollbar-v::-webkit-scrollbar,
+.prep-ace-host .ace_scrollbar-h::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.prep-ace-host .ace_search {
+  background-color: var(--panel) !important;
+  color: var(--text-1) !important;
+  border: 1px solid var(--line-strong) !important;
+  border-top: 0 !important;
+  border-radius: 0 0 8px 8px !important;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5) !important;
+}
+
+.prep-ace-host .ace_search_field {
+  background-color: var(--canvas) !important;
+  color: var(--text-1) !important;
+  border: 1px solid var(--line-strong) !important;
+  border-radius: 5px !important;
+}
+
+.prep-ace-host .ace_searchbtn,
+.prep-ace-host .ace_replacebtn,
+.prep-ace-host .ace_button {
+  background-color: var(--card) !important;
+  color: var(--text-2) !important;
+  border-color: var(--line) !important;
+}
+
+.ace_dark.ace_editor.ace_autocomplete {
+  background-color: var(--overlay) !important;
+  color: var(--text-1) !important;
+  border: 1px solid var(--line-strong) !important;
+  border-radius: 8px !important;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55) !important;
+}
+
+.ace_dark.ace_editor.ace_autocomplete .ace_marker-layer .ace_active-line {
+  background-color: rgba(138, 180, 255, 0.16) !important;
+}
+
+.ace_dark.ace_editor.ace_autocomplete .ace_completion-highlight {
+  color: var(--accent) !important;
+}
+
+@media (pointer: coarse) {
+  .prep-touch-target {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}

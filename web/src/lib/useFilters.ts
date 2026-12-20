@@ -1,7 +1,19 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Placement, PracticeModuleID } from '../types';
 
-export type ViewId = 'today' | 'pipeline' | 'table' | 'insights' | 'resumes' | 'mock-interview' | 'soft-skills' | 'onboarding';
+export type ViewId =
+  | 'today'
+  | 'pipeline'
+  | 'table'
+  | 'insights'
+  | 'resumes'
+  | 'mock-interview'
+  | 'soft-skills'
+  | 'prep-mcq'
+  | 'prep-coding'
+  | 'prep-courses'
+  | 'prep-companies'
+  | 'onboarding';
 export type SortKey = 'recent' | 'deadline' | 'fit' | 'package' | 'company';
 
 export interface Filters {
@@ -18,6 +30,10 @@ function parseHash(): {
   driveId: number | null;
   resumeId: number | null;
   moduleId: PracticeModuleID | null;
+  prepId: number | null;
+  prepSlug: string | null;
+  prepLesson: string | null;
+  prepMode: string | null;
   modal: string | null;
   filters: Filters;
 } {
@@ -26,14 +42,23 @@ function parseHash(): {
   const path = (pathPart || '').toLowerCase();
   const params = new URLSearchParams(queryPart || '');
   const idMatch = raw.match(/[?&]id=(\d+)/);
-  const driveId = idMatch ? parseInt(idMatch[1], 10) : (params.get('drive') ? parseInt(params.get('drive')!, 10) : null);
+  const driveId = params.get('drive') ? parseInt(params.get('drive')!, 10) : (!path.startsWith('prep-') && idMatch ? parseInt(idMatch[1], 10) : null);
   const resumeParam = params.get('resume');
   const resumeId = resumeParam ? parseInt(resumeParam, 10) : null;
   const moduleParam = params.get('module') as PracticeModuleID | null;
+  const prepIdParam = params.get('prepId') || (path.startsWith('prep-') ? params.get('id') : null);
+  const prepId = prepIdParam ? parseInt(prepIdParam, 10) : null;
+  const prepSlug = params.get('slug');
+  const prepLesson = params.get('lesson');
+  const prepMode = params.get('mode');
   const modal = raw.includes('modal=add') ? 'add' : params.get('modal');
 
   let view: ViewId = 'pipeline';
   if (path.includes('onboarding') || path === 'setup') view = 'onboarding';
+  else if (path === 'prep-mcq') view = 'prep-mcq';
+  else if (path === 'prep-coding') view = 'prep-coding';
+  else if (path === 'prep-courses') view = 'prep-courses';
+  else if (path === 'prep-companies') view = 'prep-companies';
   else if (path.includes('today')) view = 'today';
   else if (path.includes('resume')) view = 'resumes';
   else if (path.includes('mock-interview') || path.includes('interview')) view = 'mock-interview';
@@ -50,9 +75,13 @@ function parseHash(): {
   };
   return {
     view,
-    driveId,
+    driveId: driveId && Number.isFinite(driveId) ? driveId : null,
     resumeId: resumeId && Number.isFinite(resumeId) ? resumeId : null,
     moduleId: moduleParam || null,
+    prepId: prepId && Number.isFinite(prepId) ? prepId : null,
+    prepSlug: prepSlug || null,
+    prepLesson: prepLesson || null,
+    prepMode: prepMode || null,
     modal,
     filters,
   };
@@ -65,6 +94,7 @@ function buildHash(
   modal?: string | null,
   resumeId?: number | null,
   moduleId?: PracticeModuleID | null,
+  prepOpts?: { prepId?: number | null; prepSlug?: string | null; prepLesson?: string | null; prepMode?: string | null },
 ): string {
   const params = new URLSearchParams();
   if (filters.q) params.set('q', filters.q);
@@ -74,6 +104,10 @@ function buildHash(
   if (driveId) params.set('drive', String(driveId));
   if (resumeId) params.set('resume', String(resumeId));
   if (moduleId) params.set('module', moduleId);
+  if (prepOpts?.prepId) params.set('prepId', String(prepOpts.prepId));
+  if (prepOpts?.prepSlug) params.set('slug', prepOpts.prepSlug);
+  if (prepOpts?.prepLesson) params.set('lesson', prepOpts.prepLesson);
+  if (prepOpts?.prepMode) params.set('mode', prepOpts.prepMode);
   if (modal) params.set('modal', modal);
   const qs = params.toString();
   return `#${view}${qs ? `?${qs}` : ''}`;
@@ -95,6 +129,10 @@ export function useHashRoute() {
       driveId?: number | null;
       resumeId?: number | null;
       moduleId?: PracticeModuleID | null;
+      prepId?: number | null;
+      prepSlug?: string | null;
+      prepLesson?: string | null;
+      prepMode?: string | null;
       modal?: string | null;
       replace?: boolean;
     },
@@ -107,6 +145,12 @@ export function useHashRoute() {
       opts?.modal ?? null,
       opts?.resumeId ?? null,
       opts?.moduleId ?? null,
+      {
+        prepId: opts?.prepId ?? null,
+        prepSlug: opts?.prepSlug ?? null,
+        prepLesson: opts?.prepLesson ?? null,
+        prepMode: opts?.prepMode ?? null,
+      },
     );
     if (opts?.replace) {
       history.replaceState(null, '', hash);
@@ -121,10 +165,14 @@ export function useHashRoute() {
       driveId: state.driveId,
       resumeId: state.resumeId,
       moduleId: state.moduleId,
+      prepId: state.prepId,
+      prepSlug: state.prepSlug,
+      prepLesson: state.prepLesson,
+      prepMode: state.prepMode,
       modal: state.modal,
       replace: true,
     });
-  }, [navigate, state.view, state.driveId, state.resumeId, state.moduleId, state.modal]);
+  }, [navigate, state.view, state.driveId, state.resumeId, state.moduleId, state.prepId, state.prepSlug, state.prepLesson, state.prepMode, state.modal]);
 
   const openDrive = useCallback((id: number) => {
     navigate(state.view, state.filters, { driveId: id, modal: null });
@@ -138,8 +186,13 @@ export function useHashRoute() {
     navigate('resumes', state.filters, { driveId: null, resumeId: resumeId ?? null, modal: null });
   }, [navigate, state.filters]);
 
-  const openMockInterview = useCallback((driveId?: number | null) => {
-    navigate('mock-interview', state.filters, { driveId: driveId ?? null, resumeId: null, modal: null });
+  const openMockInterview = useCallback((driveId?: number | null, opts?: { prepProblemId?: number | null }) => {
+    navigate('mock-interview', state.filters, {
+      driveId: driveId ?? null,
+      prepId: opts?.prepProblemId ?? null,
+      resumeId: null,
+      modal: null,
+    });
   }, [navigate, state.filters]);
 
   const openSoftSkills = useCallback((moduleId?: PracticeModuleID | null, driveId?: number | null) => {
@@ -148,6 +201,35 @@ export function useHashRoute() {
       resumeId: null,
       moduleId: moduleId ?? null,
       modal: null,
+    });
+  }, [navigate, state.filters]);
+
+  const openPrepMCQ = useCallback((opts?: { assessmentId?: number | null; slug?: string | null }) => {
+    navigate('prep-mcq', state.filters, {
+      prepId: opts?.assessmentId ?? null,
+      prepSlug: opts?.slug ?? null,
+    });
+  }, [navigate, state.filters]);
+
+  const openPrepCoding = useCallback((opts?: { questionId?: number | null; companySlug?: string | null; mode?: 'dsa' | 'sql' }) => {
+    navigate('prep-coding', state.filters, {
+      prepId: opts?.questionId ?? null,
+      prepSlug: opts?.companySlug ?? null,
+      prepMode: opts?.mode ?? null,
+    });
+  }, [navigate, state.filters]);
+
+  const openPrepCourses = useCallback((opts?: { slug?: string | null; lessonId?: string | null; mode?: string | null }) => {
+    navigate('prep-courses', state.filters, {
+      prepSlug: opts?.slug ?? null,
+      prepLesson: opts?.lessonId ?? null,
+      prepMode: opts?.mode ?? null,
+    });
+  }, [navigate, state.filters]);
+
+  const openPrepCompanies = useCallback((slug?: string | null) => {
+    navigate('prep-companies', state.filters, {
+      prepSlug: slug ?? null,
     });
   }, [navigate, state.filters]);
 
@@ -163,6 +245,10 @@ export function useHashRoute() {
     openResume,
     openMockInterview,
     openSoftSkills,
+    openPrepMCQ,
+    openPrepCoding,
+    openPrepCourses,
+    openPrepCompanies,
     openAdd,
     closeAdd,
   };

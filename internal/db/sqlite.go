@@ -241,6 +241,55 @@ func (d *DB) migrate() error {
 	CREATE INDEX IF NOT EXISTS idx_practice_module ON practice_sessions(module_id);
 	CREATE INDEX IF NOT EXISTS idx_practice_created ON practice_sessions(created_at DESC);
 	CREATE INDEX IF NOT EXISTS idx_practice_placement ON practice_sessions(placement_id);
+
+	CREATE TABLE IF NOT EXISTS prep_mcq_attempts (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		assessment_id INTEGER NOT NULL DEFAULT 0,
+		mode TEXT NOT NULL DEFAULT 'exam',
+		title TEXT NOT NULL DEFAULT '',
+		tag TEXT NOT NULL DEFAULT '',
+		total_questions INTEGER NOT NULL DEFAULT 0,
+		correct_count INTEGER NOT NULL DEFAULT 0,
+		wrong_count INTEGER NOT NULL DEFAULT 0,
+		skipped_count INTEGER NOT NULL DEFAULT 0,
+		score REAL NOT NULL DEFAULT 0,
+		max_score REAL NOT NULL DEFAULT 0,
+		duration_seconds INTEGER NOT NULL DEFAULT 0,
+		answers_json TEXT NOT NULL DEFAULT '{}',
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+	);
+	CREATE INDEX IF NOT EXISTS idx_prep_mcq_attempts_assess ON prep_mcq_attempts(assessment_id, created_at DESC);
+
+	CREATE TABLE IF NOT EXISTS prep_coding_progress (
+		question_id INTEGER PRIMARY KEY,
+		status TEXT NOT NULL DEFAULT 'unsolved',
+		language TEXT NOT NULL DEFAULT 'python',
+		code TEXT NOT NULL DEFAULT '',
+		passed_cases INTEGER NOT NULL DEFAULT 0,
+		total_cases INTEGER NOT NULL DEFAULT 0,
+		bookmarked INTEGER NOT NULL DEFAULT 0,
+		notes TEXT NOT NULL DEFAULT '',
+		updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+	);
+
+	CREATE TABLE IF NOT EXISTS prep_sql_progress (
+		sql_question_id INTEGER PRIMARY KEY,
+		status TEXT NOT NULL DEFAULT 'unsolved',
+		query_text TEXT NOT NULL DEFAULT '',
+		bookmarked INTEGER NOT NULL DEFAULT 0,
+		notes TEXT NOT NULL DEFAULT '',
+		updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+	);
+
+	CREATE TABLE IF NOT EXISTS prep_lesson_progress (
+		lesson_id TEXT PRIMARY KEY,
+		course_slug TEXT NOT NULL DEFAULT '',
+		completed INTEGER NOT NULL DEFAULT 0,
+		bookmarked INTEGER NOT NULL DEFAULT 0,
+		quiz_best_score INTEGER NOT NULL DEFAULT 0,
+		updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+	);
+	CREATE INDEX IF NOT EXISTS idx_prep_lesson_course ON prep_lesson_progress(course_slug);
 	`
 	if _, err := d.Exec(schema); err != nil {
 		return err

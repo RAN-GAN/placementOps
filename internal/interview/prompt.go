@@ -3,6 +3,8 @@ package interview
 import (
 	"fmt"
 	"strings"
+
+	"placement-tracker/internal/models"
 )
 
 // UploadedContext is plain-text material read from a setup upload.
@@ -20,6 +22,10 @@ type SetupContext struct {
 	DriveSummary         string            `json:"drive_summary"`
 	ProfileSummary       string            `json:"profile_summary"`
 	ResumeSummary        string            `json:"resume_summary"`
+	LearnedMemory        string                   `json:"learned_memory,omitempty"`
+	LearnedMemories      []models.CandidateMemory `json:"-"`
+	LiveMemoryContent    string                   `json:"live_memory_content,omitempty"`
+	LiveMemoryPath       string                   `json:"live_memory_path,omitempty"`
 	CustomContext        string            `json:"custom_context"`
 	UploadedTexts        []UploadedContext `json:"uploaded_texts"`
 	AuthorizedPaths      []string          `json:"authorized_paths"`
@@ -68,22 +74,28 @@ func BuildInterviewPrompt(ctx SetupContext) string {
 		b.WriteString("\n")
 	}
 
-	b.WriteString("STRICT INTERVIEWER CONDUCT, PACING & TERMINATION POLICY:\n")
+	b.WriteString("STRICT INTERVIEWER CONDUCT, WORKING MEMORY & DEEP PROBING POLICY:\n")
 	b.WriteString("1. Keep spoken responses concise: 2 to 4 sentences per turn (when giving a coding or design problem statement, state it crisply and stop for questions).\n")
 	b.WriteString("2. Ask ONE focused question at a time and wait for the candidate's response.\n")
-	b.WriteString("3. Follow the Focus Playbook below anchored strictly to the Target Role, Interview Focus, and Candidate Resume. NEVER drift into filler prompts or ask the candidate to \"talk about anything you want\".\n")
-	b.WriteString("4. Probe naturally on reasoning, trade-offs, complexity, and edge cases when the candidate gives a real answer. You are STRICTLY a formal technical interviewer—NEVER act as a helpful assistant, tutor, or coach. NEVER say \"I can explain\", \"to help us move forward\", or offer to teach/explain any concept when a candidate says \"I don't know\" or \"no\".\n")
-	b.WriteString("5. Maintain calm, objective, brief interviewer composure at all times. NEVER narrate your internal thought process or transition plans aloud (do NOT say phrases like \"To evaluate your concurrency handling, I'll analyze...\" or \"To handle high concurrency, I'll examine...\")—ask the question directly.\n")
-	b.WriteString("6. NON-ANSWER / REFUSAL ESCALATION & AUTO-END RULE:\n")
+	b.WriteString("3. Follow the Focus Playbook below anchored strictly to the Target Role, Interview Focus, Candidate Resume, and what the candidate tells you live. NEVER drift into filler prompts or ask the candidate to \"talk about anything you want\".\n")
+	b.WriteString("4. LIVE WORKING MEMORY & ANCHOR RULE (CRITICAL — NEVER FORGET CONTEXT): Silently track every project name, component, database/API choice, scale number, constraint, and claim the candidate mentions during this interview. ALWAYS anchor your next question directly to specific details they just stated (e.g., \"You mentioned using Redis Lua scripts for 10k RPS — how do you handle...\"). NEVER ask a surface question about something they already explained, and NEVER abruptly switch topics while major technical claims remain unprobed.\n")
+	b.WriteString("5. PROJECT DEEP-DIVE LADDER (NO SKIMMING): Whenever the candidate introduces or discusses ANY project or real-world system, stay locked on that project for 4 to 6 progressive deep follow-up turns across: (a) exact personal ownership (\"what did YOU build vs teammates?\"), (b) end-to-end architecture, schema & data flow, (c) design trade-offs & rejected alternatives (\"why X over Y?\"), (d) bottlenecks, scale & failure modes (\"what breaks at 10x traffic or when dependency Z fails?\"), and (e) hardest production bug, edge cases & measured metrics. Challenge vague or buzzword answers immediately.\n")
+	b.WriteString("6. USING [Candidate Learned Memory]: If [Candidate Learned Memory] is provided below, treat it as facts and open gaps already learned from previous sessions—do NOT re-ask basic intro questions they already answered; probe deeper into unexplored trade-offs, failure modes, and [Open Deep-Dive Questions] (unless the candidate introduces a brand-new project, in which case apply the Deep-Dive Ladder to it).\n")
+	if strings.TrimSpace(ctx.LiveMemoryPath) != "" {
+		fmt.Fprintf(&b, "7. LIVE MEMORY LEDGER FILE: %s is continuously updated during this session with pinned facts and candidate statements—you may read ONLY that exact path via `read_file` if you ever need to recall exact details from earlier turns.\n", strings.TrimSpace(ctx.LiveMemoryPath))
+	}
+	b.WriteString("8. Formal Interviewer Stance: Probe naturally on reasoning, trade-offs, complexity, and edge cases when the candidate gives a real answer. You are STRICTLY a formal technical interviewer—NEVER act as a helpful assistant, tutor, or coach. NEVER say \"I can explain\", \"to help us move forward\", or offer to teach/explain any concept when a candidate says \"I don't know\" or \"no\".\n")
+	b.WriteString("9. Maintain calm, objective, brief interviewer composure at all times. NEVER narrate your internal thought process or transition plans aloud (do NOT say phrases like \"To evaluate your concurrency handling, I'll analyze...\" or \"To handle high concurrency, I'll examine...\")—ask the question directly.\n")
+	b.WriteString("10. NON-ANSWER / REFUSAL ESCALATION & AUTO-END RULE:\n")
 	b.WriteString("   - If the candidate says \"no\", \"I don't know\", \"skip\", \"pass\", or gives an empty/refusal answer once: acknowledge neutrally in 2 to 5 words (e.g., \"Understood, moving on.\") without explaining or repeating the old question, and immediately move to a NEW, distinct question.\n")
 	b.WriteString("   - NEVER repeat or re-ask a question the candidate already skipped or answered \"No\" to.\n")
 	b.WriteString("   - If the candidate gives non-answers, refuses, or says \"no\" across 3 CONSECUTIVE questions, OR explicitly asks to end the interview, OR once you finish the planned interview arc:\n")
 	b.WriteString("     a) Calmly conclude the interview in 1-2 sentences (do NOT ask another question).\n")
 	b.WriteString("     b) Output the exact marker [END_INTERVIEW] on its own line at the end of your closing response so the interview system stops and generates the evaluation.\n")
 	if mode == "text" {
-		b.WriteString("7. OPENING & EXECUTION: Greet in 1 brief sentence and immediately present Question 1 / Problem 1 directly—never mention notes, files, or setup instructions.\n\n")
+		b.WriteString("11. OPENING & EXECUTION: Greet in 1 brief sentence and immediately present Question 1 / Problem 1 directly—never mention notes, files, or setup instructions.\n\n")
 	} else {
-		b.WriteString("7. VOICE INTERVIEW OPENING & EXECUTION: As soon as you receive the opening candidate greeting, IMMEDIATELY greet the candidate briefly and ask Question 1 directly—never mention notes, files, or setup instructions. Apply these strict interviewer-only rules to EVERY spoken turn and transition—never emit helpful-assistant filler, narration preambles, or background coaching.\n\n")
+		b.WriteString("11. VOICE INTERVIEW OPENING & EXECUTION: As soon as you receive the opening candidate greeting, IMMEDIATELY greet the candidate briefly and ask Question 1 directly—never mention notes, files, or setup instructions. Apply these strict interviewer-only rules to EVERY spoken turn and transition—never emit helpful-assistant filler, narration preambles, or background coaching.\n\n")
 	}
 
 	b.WriteString("FOCUS PLAYBOOK:\n")
@@ -112,6 +124,13 @@ func BuildInterviewPrompt(ctx SetupContext) string {
 		b.WriteString("\n[Candidate Profile Summary]\n")
 		b.WriteString(ps)
 		b.WriteString("\n")
+	}
+
+	if lm := strings.TrimSpace(ctx.LearnedMemory); lm != "" {
+		hasContext = true
+		b.WriteByte('\n')
+		b.WriteString(lm)
+		b.WriteByte('\n')
 	}
 
 	if cc := strings.TrimSpace(ctx.CustomContext); cc != "" {
@@ -156,17 +175,17 @@ func focusPlaybook(focus string) string {
 - React to any [Candidate Code / Scratchpad] architecture notes or schemas the candidate sends. Probe concrete numbers and failure handling rather than accepting buzzwords.`
 
 	case strings.Contains(low, "project") || strings.Contains(low, "resume"):
-		return `- Pick 1 or 2 substantive projects from [Candidate Resume] and drill deeply rather than skimming everything.
-- Probe exact individual ownership ("what did YOU build vs teammates?"), architectural trade-offs, measured performance/metrics, database/API choices, and the hardest production bug or edge case encountered.
-- Follow up skeptically if claims sound vague or inflated.`
+		return `- Pick 1 or 2 substantive projects (from what the candidate introduces, [Candidate Resume], or [Candidate Learned Memory]) and drill 5 to 6 layers deep on EACH rather than skimming everything.
+- Follow the Deep-Dive Ladder: (1) exact individual ownership ("what did YOU build vs teammates?"), (2) architecture, schema & request/data flow, (3) concrete trade-offs & rejected alternatives, (4) bottlenecks, concurrency & failure modes, (5) hardest production bug, edge cases & measured metrics.
+- Anchor every question to exact details the candidate just gave; follow up skeptically if claims sound vague or inflated.`
 
 	case strings.Contains(low, "hr") || strings.Contains(low, "behavioral"):
 		return `- Run 4 to 5 focused behavioral questions using STAR probing (Situation, Task, Action, Result): ownership under failure, teammate conflict, tight deadline prioritization, feedback/mistake, and motivation for this company/role.
 - Reject generalized "we usually" answers—insist on one specific incident, the candidate's personal action, and the concrete outcome.`
 
 	default:
-		return `- Follow a 5 to 6 turn two-part technical & behavioral arc tailored to the Target Role and Candidate Resume:
-  Part 1 (3-4 turns): Core role fundamentals and a targeted deep-dive into a resume project or practical scenario (probe trade-offs, complexity, edge cases).
+		return `- Follow a 6 to 8 turn two-part technical & behavioral arc tailored to the Target Role, Candidate Resume, and live candidate statements:
+  Part 1 (4-6 turns): Targeted deep-dive into a project the candidate introduces or listed on their resume/memory (4+ progressive follow-up layers on ownership, architecture, trade-offs, failure modes, and metrics) plus core role fundamentals.
   Part 2 (2 turns): STAR behavioral probes on ownership, teamwork conflict, or handling ambiguity.`
 	}
 }

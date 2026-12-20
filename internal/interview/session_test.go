@@ -930,3 +930,63 @@ func TestSessionSetMutedAndToggleMute(t *testing.T) {
 		t.Fatalf("expected second F6 escape write, got %q", writes)
 	}
 }
+
+func TestBuildInterviewPromptIncludesMemoryAndDeepProbing(t *testing.T) {
+	p := BuildInterviewPrompt(SetupContext{
+		InterviewFocus:  "Projects & Resume Deep-Dive",
+		LearnedMemory:   "[Candidate Learned Memory]\n- StreamForge: Go + Kafka pipeline",
+		LiveMemoryPath:  "authorized/session_memory.md",
+		AuthorizedPaths: []string{"authorized/session_memory.md"},
+	})
+	for _, want := range []string{
+		"PROJECT DEEP-DIVE LADDER",
+		"LIVE WORKING MEMORY & ANCHOR RULE",
+		"authorized/session_memory.md",
+		"StreamForge: Go + Kafka pipeline",
+		"4 to 6 progressive deep follow-up turns",
+	} {
+		if !strings.Contains(p, want) {
+			t.Fatalf("expected prompt to contain %q\nprompt:\n%s", want, p)
+		}
+	}
+}
+
+func TestSessionMemoryAnchorSilentAndRemindAgent(t *testing.T) {
+	tmp := t.TempDir()
+	memFile := filepath.Join(tmp, "session_memory.md")
+	ptyRec := &fakePTYRecorder{}
+	s := &Session{
+		id:             "iv-mem-test",
+		pty:            ptyRec,
+		liveMemoryPath: memFile,
+		state:          StateVoiceLive,
+		analyzer:       newOutputAnalyzer(),
+		subs:           map[chan Event]struct{}{},
+	}
+
+	// Silent pin: writes session_memory.md without interrupting PTY.
+	if err := s.SendMemoryAnchor("Rate limiter uses Redis Lua scripts at 10k RPS.", false); err != nil {
+		t.Fatalf("SendMemoryAnchor silent: %v", err)
+	}
+	if len(ptyRec.Writes()) != 0 {
+		t.Fatalf("expected zero PTY writes for silent memory pin, got %v", ptyRec.Writes())
+	}
+	data, err := os.ReadFile(memFile)
+	if err != nil || !strings.Contains(string(data), "Redis Lua scripts at 10k RPS") {
+		t.Fatalf("expected pinned fact in session_memory.md, got err=%v data=%q", err, string(data))
+	}
+
+	// Remind agent: updates file + sends Context Anchor to PTY and records transcript turn.
+	if err := s.SendMemoryAnchor("Handled clock skew via Redis TIME.", true); err != nil {
+		t.Fatalf("SendMemoryAnchor remind: %v", err)
+	}
+	writes := ptyRec.Writes()
+	if len(writes) < 2 || !strings.Contains(writes[0], "Candidate Context Anchor") {
+		t.Fatalf("expected Context Anchor PTY write, got %v", writes)
+	}
+	turns, _ := s.TranscriptSnapshot()
+	if len(turns) != 1 || !strings.Contains(turns[0].Text, "[Memory Anchor] Handled clock skew via Redis TIME.") {
+		t.Fatalf("expected Memory Anchor transcript turn, got %+v", turns)
+	}
+}
+

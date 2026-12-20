@@ -21,6 +21,7 @@ import (
 
 	"placement-tracker/internal/agent"
 	"placement-tracker/internal/interview"
+	"placement-tracker/internal/memory"
 	"placement-tracker/internal/models"
 	"placement-tracker/internal/practice"
 	"placement-tracker/internal/telemetry"
@@ -37,6 +38,7 @@ type practiceCreateRequest struct {
 	Difficulty     string                  `json:"difficulty"`
 	Tone           string                  `json:"tone"`
 	PreferRecorded bool                    `json:"prefer_recorded"`
+	IncludeMemory  *bool                   `json:"include_memory"`
 }
 
 type practiceTurnRequest struct {
@@ -82,11 +84,13 @@ func (s *Server) handlePracticeModules(w http.ResponseWriter, r *http.Request) {
 	}
 	av := s.interviewMgr.CheckAvailability(r.Context(), false)
 	agentAv := agent.CheckAvailability(r.Context())
+	memStats, _ := s.repo.GetMemoryStats()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"modules":         practice.Catalog(),
 		"stats":           stats,
 		"voice_status":    av,
 		"agent_available": s.agentPool != nil && agentAv.Available,
+		"memory_stats":    memStats,
 	})
 }
 
@@ -304,6 +308,11 @@ func (s *Server) createPracticeSession(w http.ResponseWriter, r *http.Request) {
 	_, resumeText, _ := s.resolveDefaultResume()
 	ctxBundle.ResumeSummary = resumeText
 	ctxBundle.RecentTopics, _ = s.repo.ListRecentPracticeTopics(mod.ID, 30)
+	includeMemory := req.IncludeMemory == nil || *req.IncludeMemory
+	var learnedMems []models.CandidateMemory
+	if includeMemory {
+		learnedMems, ctxBundle.LearnedMemory = s.loadLearnedMemoriesForPrompt(topic+" "+act.Title, 4500)
+	}
 
 	brief := req.Brief
 	if brief != nil && topic == "" {
@@ -376,6 +385,8 @@ func (s *Server) createPracticeSession(w http.ResponseWriter, r *http.Request) {
 			Company:              mod.Title,
 			Role:                 act.Title,
 			InterviewFocus:       topic,
+			LearnedMemories:      learnedMems,
+			LiveMemoryContent:    memory.BuildLiveWorkingMemoryMarkdown(learnedMems, nil, nil),
 			SystemPromptOverride: voicePrompt,
 		}, nil, onEnd)
 		if startErr != nil {
@@ -596,6 +607,8 @@ func (s *Server) handlePracticeSessionRoutes(w http.ResponseWriter, r *http.Requ
 		s.handlePracticeEvaluate(w, r, id)
 	case "stop":
 		s.handlePracticeStop(w, r, id)
+	case "memory":
+		s.handlePracticeSessionMemory(w, r, id)
 	default:
 		http.NotFound(w, r)
 	}
@@ -793,6 +806,7 @@ func (s *Server) buildPracticeContextBundle(placementID *int64) practice.Context
 	ctxBundle.ProfileSummary = s.loadInterviewProfileSummary()
 	_, resumeText, _ := s.resolveDefaultResume()
 	ctxBundle.ResumeSummary = resumeText
+	_, ctxBundle.LearnedMemory = s.loadLearnedMemoriesForPrompt("", 4000)
 	return ctxBundle
 }
 
@@ -1075,6 +1089,7 @@ func (s *Server) handlePracticeQAVoice(w http.ResponseWriter, r *http.Request, i
 	speechTranscript := strings.Join(speechParts, "\n")
 
 	ctxBundle := s.buildPracticeContextBundle(sess.PlacementID)
+	learnedMems, _ := s.loadLearnedMemoriesForPrompt(sess.Topic, 4000)
 	qaPrompt := practice.BuildPublicSpeakingQAVoicePrompt(mod, act, sess, speechTranscript, req.Questions, ctxBundle)
 
 	practiceID := sess.ID
@@ -1088,6 +1103,8 @@ func (s *Server) handlePracticeQAVoice(w http.ResponseWriter, r *http.Request, i
 		Company:              mod.Title,
 		Role:                 act.Title + " Q&A",
 		InterviewFocus:       sess.Topic,
+		LearnedMemories:      learnedMems,
+		LiveMemoryContent:    memory.BuildLiveWorkingMemoryMarkdown(learnedMems, nil, nil),
 		SystemPromptOverride: qaPrompt,
 	}, nil, onEnd)
 	if err != nil {
@@ -1272,4 +1289,7 @@ func (s *Server) evaluatePracticeSession(id string) {
 
 	score, subscores, verdict, improvedDraft, md := practice.ParseEvaluationResponse(res.Response)
 	_ = s.repo.UpdatePracticeEvaluation(sess.ID, "completed", "ready", score, subscores, verdict, md, improvedDraft)
+	go func(practiceID string) {
+		_, _ = s.extractAndSavePracticeMemories(context.Background(), practiceID)
+	}(sess.ID)
 }

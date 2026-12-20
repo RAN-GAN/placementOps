@@ -198,4 +198,13 @@ func TestAudioTurnPromptAndParser(t *testing.T) {
 	if !strings.Contains(qaPrompt, "How do you prevent docs from going stale?") || !strings.Contains(qaPrompt, "[END_INTERVIEW]") || !strings.Contains(qaPrompt, "ALREADY delivered") {
 		t.Fatalf("unexpected QA voice prompt:\n%s", qaPrompt)
 	}
+
+	// Warm audio turn includes working memory recap when candidate already stated details.
+	sess.Turns = []models.PracticeTurn{
+		{Speaker: "candidate", Label: "You", Text: "I built a Go + Kafka pipeline handling 25k events per second with ClickHouse."},
+	}
+	warmAudio := BuildAudioTurnPrompt(mod, sess, 45, "", true)
+	if !strings.Contains(warmAudio, "Session Working Memory") || !strings.Contains(warmAudio, "25k events per second") {
+		t.Fatalf("expected working memory recap in warm audio turn:\n%s", warmAudio)
+	}
 }

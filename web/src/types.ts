@@ -285,6 +285,55 @@ export interface DefaultResumeInfo {
   is_binary?: boolean;
 }
 
+export interface MemoryDetails {
+  tech_stack?: string[];
+  architecture?: string;
+  user_ownership?: string;
+  metrics?: string[];
+  trade_offs?: string[];
+  bugs_or_challenges?: string[];
+}
+
+export type MemoryCategory =
+  | 'project'
+  | 'experience'
+  | 'story'
+  | 'technical_claim'
+  | 'weakness_gap'
+  | 'fact';
+
+export interface CandidateMemory {
+  id: string;
+  category: MemoryCategory;
+  subject: string;
+  normalized_subject?: string;
+  summary: string;
+  details: MemoryDetails;
+  follow_ups: string[];
+  weak_spots: string[];
+  source_type: 'mock_interview' | 'practice' | 'manual' | string;
+  source_id?: string;
+  pinned: boolean;
+  archived: boolean;
+  last_discussed_at?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface MemoryStats {
+  total: number;
+  projects: number;
+  follow_ups: number;
+  weak_spots: number;
+  pinned: number;
+}
+
+export interface SessionMemorySnapshot {
+  learned_memories: CandidateMemory[];
+  pinned_facts: string[];
+  live_memory_file?: string;
+}
+
 export interface InterviewStatus {
   available: boolean;
   pty_supported: boolean;
@@ -296,6 +345,7 @@ export interface InterviewStatus {
   active_session_id?: string;
   active_state?: string;
   default_resume?: DefaultResumeInfo;
+  memory_stats?: MemoryStats;
 }
 
 export interface InterviewSetupRequest {
@@ -303,6 +353,7 @@ export interface InterviewSetupRequest {
   include_profile: boolean;
   include_resume: boolean;
   include_report: boolean;
+  include_memory?: boolean;
   interview_focus: string;
   mode?: 'voice' | 'text';
   custom_company?: string;
@@ -498,4 +549,5 @@ export interface PracticeModulesResponse {
   stats: Partial<Record<PracticeModuleID, ModuleProgressSummary>>;
   voice_status: InterviewStatus;
   agent_available?: boolean;
+  memory_stats?: MemoryStats;
 }

@@ -241,6 +241,27 @@ func (d *DB) migrate() error {
 	CREATE INDEX IF NOT EXISTS idx_practice_module ON practice_sessions(module_id);
 	CREATE INDEX IF NOT EXISTS idx_practice_created ON practice_sessions(created_at DESC);
 	CREATE INDEX IF NOT EXISTS idx_practice_placement ON practice_sessions(placement_id);
+
+	CREATE TABLE IF NOT EXISTS candidate_memories (
+		id TEXT PRIMARY KEY,
+		category TEXT NOT NULL DEFAULT 'project',
+		subject TEXT NOT NULL DEFAULT '',
+		normalized_subject TEXT NOT NULL DEFAULT '',
+		summary TEXT NOT NULL DEFAULT '',
+		details_json TEXT NOT NULL DEFAULT '{}',
+		follow_ups_json TEXT NOT NULL DEFAULT '[]',
+		weak_spots_json TEXT NOT NULL DEFAULT '[]',
+		source_type TEXT NOT NULL DEFAULT 'manual',
+		source_id TEXT NOT NULL DEFAULT '',
+		pinned INTEGER NOT NULL DEFAULT 0,
+		archived INTEGER NOT NULL DEFAULT 0,
+		last_discussed_at DATETIME,
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+		updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+	);
+	CREATE INDEX IF NOT EXISTS idx_memories_category ON candidate_memories(category);
+	CREATE INDEX IF NOT EXISTS idx_memories_subject ON candidate_memories(normalized_subject);
+	CREATE INDEX IF NOT EXISTS idx_memories_updated ON candidate_memories(pinned DESC, updated_at DESC);
 	`
 	if _, err := d.Exec(schema); err != nil {
 		return err

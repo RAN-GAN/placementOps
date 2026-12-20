@@ -4,9 +4,13 @@ import {
   AgentStatus,
   AppVersionStatus,
   AppVersionUpdateResult,
+  CandidateMemory,
   InterviewSessionResponse,
   InterviewSetupRequest,
   InterviewStatus,
+  MemoryCategory,
+  MemoryDetails,
+  MemoryStats,
   MockInterviewRecord,
   OnboardingStatus,
   Placement,
@@ -18,6 +22,7 @@ import {
   ResumeBundle,
   ResumeMeta,
   ResumeRecord,
+  SessionMemorySnapshot,
   TelemetryStatus,
   UploadedFile,
 } from '../types';
@@ -557,6 +562,7 @@ export async function createPracticeSession(payload: {
   difficulty?: string;
   tone?: string;
   prefer_recorded?: boolean;
+  include_memory?: boolean;
 }): Promise<{ session: PracticeSession; voice_session_id?: string }> {
   const res = await fetch('/api/practice/sessions', {
     method: 'POST',
@@ -651,4 +657,135 @@ export async function startPracticeQAVoice(
   });
   if (!res.ok) throw await errorFromResponse(res);
   return (await res.json()) as { session: PracticeSession; voice_session_id: string };
+}
+
+export async function fetchMemories(params?: {
+  category?: string;
+  q?: string;
+  pinned?: boolean;
+  include_archived?: boolean;
+  limit?: number;
+}): Promise<{ memories: CandidateMemory[]; stats: MemoryStats }> {
+  const qs = new URLSearchParams();
+  if (params?.category && params.category !== 'all') qs.set('category', params.category);
+  if (params?.q) qs.set('q', params.q);
+  if (params?.pinned) qs.set('pinned', '1');
+  if (params?.include_archived) qs.set('include_archived', '1');
+  if (params?.limit) qs.set('limit', String(params.limit));
+  const qStr = qs.toString();
+  const res = await fetch(`/api/memory${qStr ? `?${qStr}` : ''}`);
+  if (!res.ok) throw await errorFromResponse(res);
+  return (await res.json()) as { memories: CandidateMemory[]; stats: MemoryStats };
+}
+
+export interface MemoryUpsertPayload {
+  id?: string;
+  category: MemoryCategory;
+  subject: string;
+  summary: string;
+  details?: MemoryDetails;
+  follow_ups?: string[];
+  weak_spots?: string[];
+  source_type?: string;
+  source_id?: string;
+  pinned?: boolean;
+  archived?: boolean;
+}
+
+export async function createMemory(
+  payload: MemoryUpsertPayload,
+): Promise<{ memory: CandidateMemory; merged: boolean; stats: MemoryStats }> {
+  const res = await fetch('/api/memory', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw await errorFromResponse(res);
+  return (await res.json()) as { memory: CandidateMemory; merged: boolean; stats: MemoryStats };
+}
+
+export async function updateMemory(
+  id: string,
+  payload: MemoryUpsertPayload,
+): Promise<{ memory: CandidateMemory; stats: MemoryStats }> {
+  const res = await fetch(`/api/memory/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw await errorFromResponse(res);
+  return (await res.json()) as { memory: CandidateMemory; stats: MemoryStats };
+}
+
+export async function deleteMemory(id: string): Promise<{ stats: MemoryStats }> {
+  const res = await fetch(`/api/memory/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+  if (!res.ok) throw await errorFromResponse(res);
+  return (await res.json()) as { stats: MemoryStats };
+}
+
+export async function extractMemoriesFromSession(
+  sourceType: 'mock_interview' | 'practice',
+  sourceId: string,
+): Promise<{ extracted: CandidateMemory[]; count: number; stats: MemoryStats }> {
+  const res = await fetch('/api/memory/extract', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ source_type: sourceType, source_id: sourceId }),
+  });
+  if (!res.ok) throw await errorFromResponse(res);
+  return (await res.json()) as { extracted: CandidateMemory[]; count: number; stats: MemoryStats };
+}
+
+export async function fetchInterviewSessionMemory(sessionId: string): Promise<SessionMemorySnapshot> {
+  const res = await fetch(`/api/interview/sessions/${encodeURIComponent(sessionId)}/memory`);
+  if (!res.ok) throw await errorFromResponse(res);
+  return (await res.json()) as SessionMemorySnapshot;
+}
+
+export async function pinInterviewSessionMemory(
+  sessionId: string,
+  payload: {
+    category?: MemoryCategory;
+    subject?: string;
+    text: string;
+    details?: MemoryDetails;
+    pinned?: boolean;
+    remind_agent?: boolean;
+  },
+): Promise<{ memory: CandidateMemory; pinned_facts: string[] }> {
+  const res = await fetch(`/api/interview/sessions/${encodeURIComponent(sessionId)}/memory`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw await errorFromResponse(res);
+  return (await res.json()) as { memory: CandidateMemory; pinned_facts: string[] };
+}
+
+export async function fetchPracticeSessionMemory(sessionId: string): Promise<SessionMemorySnapshot> {
+  const res = await fetch(`/api/practice/sessions/${encodeURIComponent(sessionId)}/memory`);
+  if (!res.ok) throw await errorFromResponse(res);
+  return (await res.json()) as SessionMemorySnapshot;
+}
+
+export async function pinPracticeSessionMemory(
+  sessionId: string,
+  payload: {
+    category?: MemoryCategory;
+    subject?: string;
+    text: string;
+    details?: MemoryDetails;
+    pinned?: boolean;
+    remind_agent?: boolean;
+  },
+): Promise<{ memory: CandidateMemory; pinned_facts: string[] }> {
+  const res = await fetch(`/api/practice/sessions/${encodeURIComponent(sessionId)}/memory`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw await errorFromResponse(res);
+  return (await res.json()) as { memory: CandidateMemory; pinned_facts: string[] };
 }

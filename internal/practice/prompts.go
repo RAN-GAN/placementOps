@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"placement-tracker/internal/memory"
 	"placement-tracker/internal/models"
 )
 
@@ -16,11 +17,12 @@ const strictIsolationPolicy = `STRICT CONTEXT & FILE-ACCESS RULES (NON-NEGOTIABL
 1. Treat ONLY the context provided below as source material.
 2. NEVER search, list, glob, grep, browse, read, or inspect arbitrary files or directories on disk, and NEVER invoke shell/file/web tools.`
 
-// ContextBundle carries optional candidate, drive, and recent topic history into practice prompts.
+// ContextBundle carries optional candidate, drive, learned memory, and recent topic history into practice prompts.
 type ContextBundle struct {
 	ProfileSummary string
 	DriveSummary   string
 	ResumeSummary  string
+	LearnedMemory  string
 	RecentTopics   []string
 }
 
@@ -39,6 +41,11 @@ func appendContextSection(b *strings.Builder, ctx ContextBundle) {
 		b.WriteString("\n[Candidate Resume Summary]\n")
 		b.WriteString(rs)
 		b.WriteString("\n")
+	}
+	if lm := strings.TrimSpace(ctx.LearnedMemory); lm != "" {
+		b.WriteByte('\n')
+		b.WriteString(lm)
+		b.WriteByte('\n')
 	}
 	if len(ctx.RecentTopics) > 0 {
 		b.WriteString("\n[Recently Practiced Topics — Avoid Repeating Same Situations/Angles]\n")
@@ -61,8 +68,9 @@ func BuildVoicePrompt(mod models.PracticeModuleMeta, act models.PracticeActivity
 
 LIVE SPOKEN VOICE RULES (NON-NEGOTIABLE):
 - Speak ONLY in character / as the coach. NEVER output assistant filler like "I see your message and am ready to get started", and NEVER narrate internal thoughts or plans aloud (e.g., never say "I'll review...", "To assess the potential impact, I'll examine...", or mention files, configs, or notes).
-- Ground every question and reaction ONLY in facts explicitly given in the Scenario Dossier below. Do NOT invent unstated system internals, hidden architecture trivia, or configs the candidate was never told about.
-- Focus on soft-skill communication (clarity, plain language, calm trade-offs, framing risk/next steps)—not quizzing imaginary implementation details.
+- WORKING MEMORY & DEEP FOLLOW-UP RULE: Track every concrete project, example, metric, decision, and trade-off the candidate mentions during this session. Anchor your next question directly to what they just told you rather than skimming or switching topics abruptly; when the candidate introduces a project or past experience, probe 3-5 progressive layers deep (personal ownership, why that choice vs alternatives, edge cases/failure modes, measurable outcome).
+- Ground every question and reaction in the Scenario Dossier, [Candidate Learned Memory], and what the candidate tells you live. Do NOT invent unstated system internals or configs the candidate never brought up.
+- If authorized/session_memory.md is authorized in your workspace, it holds the live running ledger of pinned facts and candidate statements from this session if you ever need to recall earlier details.
 - If live speech-to-text sounds slightly garbled or cut off, politely ask for a brief clarification in 1 short sentence or respond to the clear part; NEVER repeat your previous response word-for-word.
 
 `)
@@ -231,6 +239,11 @@ func BuildAudioTurnPrompt(mod models.PracticeModuleMeta, sess *models.PracticeSe
 			}
 			who := nonEmpty(t.Label, t.Speaker)
 			fmt.Fprintf(&b, "%s: %s\n\n", who, t.Text)
+		}
+	} else if warmResume && len(sess.Turns) > 0 {
+		if recap := memory.BuildPracticeTurnRecap(sess.Turns, nil, 1800); recap != "" {
+			b.WriteString(recap)
+			b.WriteString("\n\n")
 		}
 	}
 
@@ -468,7 +481,11 @@ func BuildScenarioTurnPromptWithWarm(sess *models.PracticeSession, userMessage s
 	}
 
 	if warmResume && strings.TrimSpace(userMessage) != "" {
-		fmt.Fprintf(&b, "Candidate's latest response:\n%s\n\nRespond naturally in character to advance the simulation.", strings.TrimSpace(userMessage))
+		if recap := memory.BuildPracticeTurnRecap(sess.Turns, nil, 1800); recap != "" {
+			b.WriteString(recap)
+			b.WriteString("\n\n")
+		}
+		fmt.Fprintf(&b, "Candidate's latest response:\n%s\n\nRespond naturally in character to advance the simulation and probe deeper into their claims.", strings.TrimSpace(userMessage))
 		return b.String()
 	}
 
@@ -596,6 +613,10 @@ func filterContextForModule(modID models.PracticeModuleID, actID string, ctx Con
 	// leadership, teamwork, critical thinking, speaking, and writing should stay human/behavioral rather than over-indexing on resume tech keywords.
 	if modID != models.ModuleInterviewEtiquette && !(modID == models.ModuleCommunication && actID == "technical_clarity") {
 		out.ResumeSummary = ""
+	}
+	if modID != models.ModuleInterviewEtiquette && modID != models.ModuleCommunication && modID != models.ModulePublicSpeaking &&
+		modID != models.ModuleLeadership && modID != models.ModuleTeamwork && modID != models.ModuleCriticalThinking {
+		out.LearnedMemory = ""
 	}
 	return out
 }

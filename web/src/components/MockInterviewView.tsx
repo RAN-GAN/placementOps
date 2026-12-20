@@ -2,6 +2,9 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertCircle,
   AlertTriangle,
+  BookmarkPlus,
+  Brain,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -34,17 +37,21 @@ import {
   InterviewTurn,
   InterviewTurnState,
   InterviewWSEvent,
+  MemoryStats,
   MockInterviewRecord,
   Placement,
   UploadedFile,
 } from '../types';
 import {
   createInterviewSession,
+  createMemory,
   deleteInterviewRecord,
+  extractMemoriesFromSession,
   fetchInterviewHistory,
   fetchInterviewRecord,
   fetchInterviewStatus,
   getInterviewWSURL,
+  pinInterviewSessionMemory,
   regenerateInterviewFeedback,
   sendInterviewNote,
   sendInterviewWorkspace,
@@ -57,6 +64,8 @@ import { useVoiceControls } from '../lib/useVoiceControls';
 import { HoldToTalkButton, MicMuteButton, VoiceInputModeToggle } from './VoiceMicControls';
 import { AttachmentPills } from './AttachmentPills';
 import { defaultWorkspaceTemplate, InterviewCodePad } from './InterviewCodePad';
+import { MemoryPanel } from './memory/MemoryPanel';
+import { SessionMemoryDrawer } from './memory/SessionMemoryDrawer';
 import { Markdown } from '../lib/markdown';
 import { relativeTime } from '../lib/format';
 import { Banner, Button, ConfirmDialog, EmptyState, rowMotionClass, Select, useAnimatedRows } from '../ui';
@@ -347,6 +356,7 @@ interface ConversationTranscriptProps {
   turns: InterviewTurn[];
   rawLog?: string;
   hideEndingSystemMarkers?: boolean;
+  onSaveTurnToMemory?: (turn: InterviewTurn) => Promise<void>;
   endRef?: React.RefObject<HTMLDivElement | null>;
 }
 
@@ -354,8 +364,11 @@ const ConversationTranscript: React.FC<ConversationTranscriptProps> = ({
   turns,
   rawLog,
   hideEndingSystemMarkers = false,
+  onSaveTurnToMemory,
   endRef,
 }) => {
+  const [savedKeys, setSavedKeys] = useState<Record<string, boolean>>({});
+  const [savingKey, setSavingKey] = useState<string | null>(null);
   const visibleTurns = useMemo(
     () => (hideEndingSystemMarkers ? turns.filter((t) => !isRedundantEndingSystemTurn(t)) : turns),
     [turns, hideEndingSystemMarkers],
@@ -428,7 +441,40 @@ const ConversationTranscript: React.FC<ConversationTranscriptProps> = ({
                     </span>
                   )}
                 </div>
-                <span className="font-mono text-[10.5px] text-ink-4">#{exchangeCounter}</span>
+                <div className="flex items-center gap-2">
+                  {isCandidate && onSaveTurnToMemory && !t.text.startsWith('[Memory Anchor]') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const k = `${t.seq ?? idx}-${t.timestamp}`;
+                        if (savingKey === k || savedKeys[k]) return;
+                        setSavingKey(k);
+                        void onSaveTurnToMemory(t)
+                          .then(() => setSavedKeys((prev) => ({ ...prev, [k]: true })))
+                          .finally(() => setSavingKey(null));
+                      }}
+                      title="Save this explanation to persistent Memory"
+                      className={`inline-flex items-center gap-1 rounded-control border px-1.5 py-0.5 text-[10.5px] transition-colors ${
+                        savedKeys[`${t.seq ?? idx}-${t.timestamp}`]
+                          ? 'border-ok-line bg-ok-bg text-ok'
+                          : 'border-hair bg-card text-ink-3 hover:border-hair-strong hover:text-ink'
+                      }`}
+                    >
+                      {savedKeys[`${t.seq ?? idx}-${t.timestamp}`] ? (
+                        <>
+                          <Check className="h-2.5 w-2.5" />
+                          <span>Saved</span>
+                        </>
+                      ) : (
+                        <>
+                          <BookmarkPlus className="h-2.5 w-2.5" />
+                          <span>Save to memory</span>
+                        </>
+                      )}
+                    </button>
+                  )}
+                  <span className="font-mono text-[10.5px] text-ink-4">#{exchangeCounter}</span>
+                </div>
               </div>
               <div className="whitespace-pre-wrap text-[13px] leading-[1.6] text-ink-2">
                 {displayBody}
@@ -447,7 +493,7 @@ export const MockInterviewView: React.FC<MockInterviewViewProps> = ({
   profile,
   requestedDriveId,
 }) => {
-  const [tab, setTab] = useState<'session' | 'history'>('session');
+  const [tab, setTab] = useState<'session' | 'history' | 'memory'>('session');
 
   const [status, setStatus] = useState<InterviewStatus | null>(null);
   const [statusLoading, setStatusLoading] = useState(true);
@@ -463,6 +509,9 @@ export const MockInterviewView: React.FC<MockInterviewViewProps> = ({
   const [includeProfile, setIncludeProfile] = useState<boolean>(Boolean(profile));
   const [includeResume, setIncludeResume] = useState<boolean>(true);
   const [includeReport, setIncludeReport] = useState(true);
+  const [includeMemory, setIncludeMemory] = useState(true);
+  const [memoryStats, setMemoryStats] = useState<MemoryStats | null>(null);
+  const [extractingMemoryId, setExtractingMemoryId] = useState<string | null>(null);
   const [pastedContext, setPastedContext] = useState('');
   const [attachments, setAttachments] = useState<UploadedFile[]>([]);
   const [uploading, setUploading] = useState(false);
@@ -580,6 +629,7 @@ export const MockInterviewView: React.FC<MockInterviewViewProps> = ({
     try {
       const next = await fetchInterviewStatus(refresh);
       setStatus(next);
+      if (next.memory_stats) setMemoryStats(next.memory_stats);
       // Auto-reattach if a live voice session is already active in the backend.
       if (!sessionIdRef.current && next.active_session_id && next.active_state && next.active_state !== 'stopped') {
         setActiveMode('voice');
@@ -908,6 +958,7 @@ export const MockInterviewView: React.FC<MockInterviewViewProps> = ({
         include_profile: includeProfile,
         include_resume: includeResume,
         include_report: includeReport,
+        include_memory: includeMemory,
         interview_focus: interviewFocus,
         mode: sessionMode,
         custom_company: customCompany.trim() || undefined,
@@ -1047,6 +1098,53 @@ export const MockInterviewView: React.FC<MockInterviewViewProps> = ({
     }
   };
 
+  const handleSaveTurnToMemory = useCallback(
+    async (turn: InterviewTurn, targetSessionId?: string) => {
+      const cleaned = turn.text.replace(/^\[Note\]\s*/, '').trim();
+      if (!cleaned) return;
+      const subj = `${interviewFocus}: ${cleaned.slice(0, 48)}${cleaned.length > 48 ? '…' : ''}`;
+      if (targetSessionId && isActiveSession) {
+        await pinInterviewSessionMemory(targetSessionId, {
+          category: interviewFocus.toLowerCase().includes('hr') ? 'story' : 'project',
+          subject: subj,
+          text: cleaned,
+          pinned: true,
+        });
+      } else {
+        const res = await createMemory({
+          category: interviewFocus.toLowerCase().includes('hr') ? 'story' : 'project',
+          subject: subj,
+          summary: cleaned,
+          source_type: 'mock_interview',
+          source_id: targetSessionId || undefined,
+          pinned: true,
+        });
+        setMemoryStats(res.stats);
+      }
+      setBanner({ kind: 'info', text: 'Saved response to persistent Memory.' });
+    },
+    [interviewFocus, isActiveSession],
+  );
+
+  const handleExtractMemories = async (id: string) => {
+    setExtractingMemoryId(id);
+    try {
+      const res = await extractMemoriesFromSession('mock_interview', id);
+      setMemoryStats(res.stats);
+      setBanner({
+        kind: 'info',
+        text:
+          res.count > 0
+            ? `Extracted ${res.count} ${res.count === 1 ? 'memory' : 'memories'} into Memory tab.`
+            : 'No new project or experience claims found to extract from this session.',
+      });
+    } catch (err: unknown) {
+      setBanner({ kind: 'error', text: err instanceof Error ? err.message : 'Memory extraction failed.' });
+    } finally {
+      setExtractingMemoryId(null);
+    }
+  };
+
   const handleDeleteHistoryConfirmed = async () => {
     const id = deleteTargetId;
     setDeleteTargetId(null);
@@ -1162,6 +1260,15 @@ export const MockInterviewView: React.FC<MockInterviewViewProps> = ({
                   <Button variant="secondary" size="md" onClick={() => void handleRegenerateFeedback(rec.id)}>
                     <RefreshCw className="h-3.5 w-3.5" />
                     Re-evaluate
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="md"
+                    loading={extractingMemoryId === rec.id}
+                    onClick={() => void handleExtractMemories(rec.id)}
+                  >
+                    <Brain className="h-3.5 w-3.5" />
+                    Extract Memories
                   </Button>
                 </>
               ) : null}
@@ -1333,6 +1440,7 @@ export const MockInterviewView: React.FC<MockInterviewViewProps> = ({
                 turns={recordTurns}
                 rawLog={rec?.raw_log}
                 hideEndingSystemMarkers
+                onSaveTurnToMemory={(turn) => handleSaveTurnToMemory(turn, rec?.id)}
               />
             </div>
           )}
@@ -1370,6 +1478,19 @@ export const MockInterviewView: React.FC<MockInterviewViewProps> = ({
             <History className="h-3.5 w-3.5" />
             <span>History</span>
             <span className="font-mono text-[10.5px] text-ink-3">{history.length}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('memory')}
+            className={`inline-flex items-center gap-1.5 h-7 px-3 rounded-[4px] text-[12px] transition-colors ${
+              tab === 'memory' ? 'bg-elevated text-ink font-medium' : 'text-ink-3 hover:text-ink'
+            }`}
+          >
+            <Brain className="h-3.5 w-3.5" />
+            <span>Memory</span>
+            {memoryStats && memoryStats.total > 0 && (
+              <span className="font-mono text-[10.5px] text-ink-3">{memoryStats.total}</span>
+            )}
           </button>
         </div>
 
@@ -1542,6 +1663,16 @@ export const MockInterviewView: React.FC<MockInterviewViewProps> = ({
             </div>
           </section>
 
+          {/* Active Session Memory Drawer */}
+          {sessionId && (
+            <SessionMemoryDrawer
+              sessionKind="interview"
+              sessionId={sessionId}
+              isLiveVoice={activeMode === 'voice' && sessionState === 'voice_live'}
+              onMemorySaved={() => void loadStatus(false)}
+            />
+          )}
+
           {/* Split Workspace: Code/Design Pad + Live Conversation */}
           <div className={`flex-1 min-h-0 grid gap-3 ${workspaceOpen ? 'grid-cols-1 lg:grid-cols-2' : 'grid-cols-1'}`}>
             {workspaceOpen && (
@@ -1585,7 +1716,11 @@ export const MockInterviewView: React.FC<MockInterviewViewProps> = ({
                   </div>
                 ) : (
                   <>
-                    <ConversationTranscript turns={turns} endRef={transcriptEndRef} />
+                    <ConversationTranscript
+                      turns={turns}
+                      onSaveTurnToMemory={sessionId ? (turn) => handleSaveTurnToMemory(turn, sessionId) : undefined}
+                      endRef={transcriptEndRef}
+                    />
                     {streamingTurn && (
                       <div className="mt-4 max-w-[76ch] rounded-card border border-hair border-l-2 border-l-ink-3 bg-panel px-4 py-3 space-y-1.5">
                         <div className="flex items-center gap-2 text-[11.5px] font-semibold text-ink-2">
@@ -1731,7 +1866,9 @@ export const MockInterviewView: React.FC<MockInterviewViewProps> = ({
               </Banner>
             )}
 
-            {tab === 'history' ? (
+            {tab === 'memory' ? (
+              <MemoryPanel onStatsChange={setMemoryStats} />
+            ) : tab === 'history' ? (
               <div className="grid grid-cols-1 lg:grid-cols-[320px_minmax(0,1fr)] gap-5 items-start">
                 <section className="rounded-card border border-hair bg-panel overflow-hidden lg:sticky lg:top-0">
                   <div className="border-b border-hair px-3.5 py-2.5 flex items-center justify-between">
@@ -1973,6 +2110,20 @@ export const MockInterviewView: React.FC<MockInterviewViewProps> = ({
                       />
                       Include candidate profile summary
                       {!profile && <span className="text-ink-4">(none configured)</span>}
+                    </label>
+                    <label className="inline-flex items-center gap-2 text-[12px] text-ink-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={includeMemory}
+                        onChange={(e) => setIncludeMemory(e.target.checked)}
+                        className="rounded border-hair-strong bg-card accent-ink"
+                      />
+                      <span>Use Learned Memory</span>
+                      {memoryStats && memoryStats.total > 0 && (
+                        <span className="rounded-control border border-ok-line bg-ok-bg px-1.5 py-px font-mono text-[10.5px] text-ok">
+                          {memoryStats.projects} proj · {memoryStats.follow_ups} follow-ups
+                        </span>
+                      )}
                     </label>
                   </div>
 

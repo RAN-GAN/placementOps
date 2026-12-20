@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"placement-tracker/internal/agent"
+	"placement-tracker/internal/memory"
 	"placement-tracker/internal/models"
 )
 
@@ -261,6 +262,34 @@ func (m *Manager) Start(ctx context.Context, setup SetupContext, staged []Staged
 		}
 	}
 
+	// Stage a live working-memory file inside authorized/session_memory.md so agy can
+	// consult an exact running ledger of prior memories, pinned facts, and candidate claims.
+	liveMemRel := filepath.ToSlash(filepath.Join("authorized", "session_memory.md"))
+	liveMemAbs := filepath.Join(sessionDir, "authorized", "session_memory.md")
+	if mkErr := os.MkdirAll(filepath.Dir(liveMemAbs), 0o700); mkErr != nil {
+		_ = os.RemoveAll(sessionDir)
+		return nil, fmt.Errorf("failed to create live memory directory: %w", mkErr)
+	}
+	initialMemContent := strings.TrimSpace(setup.LiveMemoryContent)
+	if initialMemContent == "" {
+		initialMemContent = memory.BuildLiveWorkingMemoryMarkdown(setup.LearnedMemories, nil, nil)
+	}
+	if writeErr := os.WriteFile(liveMemAbs, []byte(initialMemContent), 0o600); writeErr != nil {
+		_ = os.RemoveAll(sessionDir)
+		return nil, fmt.Errorf("failed to initialize live session memory: %w", writeErr)
+	}
+	setup.LiveMemoryPath = liveMemRel
+	hasLiveMemAuth := false
+	for _, ap := range setup.AuthorizedPaths {
+		if ap == liveMemRel {
+			hasLiveMemAuth = true
+			break
+		}
+	}
+	if !hasLiveMemAuth {
+		setup.AuthorizedPaths = append(setup.AuthorizedPaths, liveMemRel)
+	}
+
 	prompt := BuildInterviewPrompt(setup)
 	if writeErr := os.WriteFile(filepath.Join(sessionDir, "GEMINI.md"), []byte(prompt), 0o600); writeErr != nil {
 		_ = os.RemoveAll(sessionDir)
@@ -275,18 +304,20 @@ func (m *Manager) Start(ctx context.Context, setup SetupContext, staged []Staged
 
 	now := time.Now().UTC()
 	s := &Session{
-		id:         newSessionID(),
-		cfg:        m.cfg,
-		pty:        ptyProc,
-		sessionDir: sessionDir,
-		startedAt:  now,
-		state:      StateStarting,
-		analyzer:   newOutputAnalyzer(),
-		subs:       map[chan Event]struct{}{},
-		readDone:   make(chan struct{}),
-		exited:     make(chan struct{}),
-		stopCh:     make(chan struct{}),
-		onEnd:      onEnd,
+		id:              newSessionID(),
+		cfg:             m.cfg,
+		pty:             ptyProc,
+		sessionDir:      sessionDir,
+		liveMemoryPath:  liveMemAbs,
+		learnedMemories: append([]models.CandidateMemory(nil), setup.LearnedMemories...),
+		startedAt:       now,
+		state:           StateStarting,
+		analyzer:        newOutputAnalyzer(),
+		subs:            map[chan Event]struct{}{},
+		readDone:        make(chan struct{}),
+		exited:          make(chan struct{}),
+		stopCh:          make(chan struct{}),
+		onEnd:           onEnd,
 	}
 
 	s.recordEvent(Event{
@@ -349,6 +380,10 @@ type Session struct {
 	onEnd      func(*Session)
 
 	mu              sync.Mutex
+	memoryMu        sync.Mutex
+	liveMemoryPath  string
+	learnedMemories []models.CandidateMemory
+	pinnedFacts     []string
 	state           SessionState
 	endReason       string
 	ended           bool
@@ -477,6 +512,117 @@ func (s *Session) SendNote(text string) error {
 
 	time.Sleep(150 * time.Millisecond)
 	return s.writePTY([]byte("\r"))
+}
+
+// SendMemoryAnchor records a pinned fact in the live working-memory ledger,
+// updates authorized/session_memory.md on disk, and optionally sends a concise
+// anchor note to the live PTY so the voice agent locks onto it immediately.
+func (s *Session) SendMemoryAnchor(fact string, remindAgent bool) error {
+	cleaned := strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(fact, "\r\n", " "), "\n", " "))
+	if cleaned == "" {
+		return fmt.Errorf("memory fact is empty")
+	}
+
+	s.mu.Lock()
+	dup := false
+	for _, existing := range s.pinnedFacts {
+		if strings.EqualFold(strings.TrimSpace(existing), cleaned) {
+			dup = true
+			break
+		}
+	}
+	if !dup {
+		s.pinnedFacts = append(s.pinnedFacts, cleaned)
+	}
+	s.mu.Unlock()
+
+	if err := s.refreshLiveMemoryFile(); err != nil {
+		return err
+	}
+
+	if !remindAgent {
+		return nil
+	}
+
+	if len(cleaned) > 1200 {
+		cleaned = cleaned[:1200] + "…"
+	}
+	ptyLine := fmt.Sprintf("[Candidate Context Anchor — Remember and probe deeper on this]: %s", cleaned)
+	if err := s.writePTY([]byte(ptyLine)); err != nil {
+		return err
+	}
+
+	turn := models.InterviewTurn{
+		Speaker:   "candidate",
+		Text:      "[Memory Anchor] " + cleaned,
+		Timestamp: time.Now().UnixMilli(),
+	}
+	s.mu.Lock()
+	turn = s.analyzer.transcript.appendExplicit(turn)
+	s.mu.Unlock()
+	s.recordEvent(Event{
+		Type:      "transcript",
+		Turn:      &turn,
+		Timestamp: turn.Timestamp,
+	})
+
+	time.Sleep(150 * time.Millisecond)
+	return s.writePTY([]byte("\r"))
+}
+
+// PinnedFacts returns a copy of facts pinned during this session.
+func (s *Session) PinnedFacts() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]string, len(s.pinnedFacts))
+	copy(out, s.pinnedFacts)
+	return out
+}
+
+// LearnedMemories returns a copy of the persistent memories loaded into this session.
+func (s *Session) LearnedMemories() []models.CandidateMemory {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]models.CandidateMemory, len(s.learnedMemories))
+	copy(out, s.learnedMemories)
+	return out
+}
+
+// SyncMemoryFile atomically updates authorized/session_memory.md inside the session directory.
+func (s *Session) SyncMemoryFile(markdown string) error {
+	s.memoryMu.Lock()
+	defer s.memoryMu.Unlock()
+
+	s.mu.Lock()
+	target := s.liveMemoryPath
+	ended := s.ended
+	s.mu.Unlock()
+	if target == "" || ended {
+		return nil
+	}
+	tmpPath := target + ".tmp"
+	if err := os.WriteFile(tmpPath, []byte(markdown), 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmpPath, target)
+}
+
+func (s *Session) refreshLiveMemoryFile() error {
+	s.mu.Lock()
+	if s.ended || s.liveMemoryPath == "" {
+		s.mu.Unlock()
+		return nil
+	}
+	learned := append([]models.CandidateMemory(nil), s.learnedMemories...)
+	pinned := append([]string(nil), s.pinnedFacts...)
+	var turns []models.InterviewTurn
+	if s.analyzer != nil && s.analyzer.transcript != nil {
+		turns, _ = s.analyzer.transcript.snapshot()
+	}
+	s.mu.Unlock()
+
+	md := memory.BuildLiveWorkingMemoryMarkdown(learned, pinned, turns)
+	return s.SyncMemoryFile(md)
 }
 
 // SendWorkspaceSnapshot forwards a code/architecture scratchpad update into the
@@ -891,8 +1037,12 @@ func (s *Session) readLoop() {
 				_ = s.writePTY([]byte("\r"))
 			}
 
+			candUpdated := false
 			for _, ev := range derived {
 				triggerStartSignal := false
+				if ev.Type == "transcript" && ev.Turn != nil && ev.Turn.Speaker == "candidate" {
+					candUpdated = true
+				}
 				if ev.State != "" || ev.Muted != nil {
 					s.mu.Lock()
 					if ev.State != "" && s.state != StateStopping && s.state != StateStopped {
@@ -911,6 +1061,10 @@ func (s *Session) readLoop() {
 				if triggerStartSignal {
 					s.scheduleStartSignal()
 				}
+			}
+
+			if candUpdated {
+				_ = s.refreshLiveMemoryFile()
 			}
 
 			if triggerAgentEnd {

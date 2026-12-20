@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   InterviewStatus,
+  MemoryStats,
   ModuleProgressSummary,
   Placement,
   PracticeActivity,
@@ -12,6 +13,7 @@ import {
 import {
   deletePracticeSession,
   evaluatePracticeSession,
+  extractMemoriesFromSession,
   fetchPracticeModules,
   fetchPracticeSession,
   fetchPracticeSessions,
@@ -25,8 +27,9 @@ import { VoicePracticeWorkspace } from './VoicePracticeWorkspace';
 import { ScenarioWorkspace } from './ScenarioWorkspace';
 import { WritingLabWorkspace } from './WritingLabWorkspace';
 import { PracticeResultView } from './PracticeResultView';
+import { MemoryPanel } from '../memory/MemoryPanel';
 import {
-  ArrowLeft, ArrowRight, CheckCircle2, ChevronDown, ChevronUp, History, Loader2, RefreshCw, Sparkles, Trash2,
+  ArrowLeft, ArrowRight, Brain, CheckCircle2, ChevronDown, ChevronUp, History, Loader2, RefreshCw, Sparkles, Trash2,
 } from 'lucide-react';
 
 interface Props {
@@ -36,7 +39,7 @@ interface Props {
   onSelectModule?: (moduleId: PracticeModuleID | null) => void;
 }
 
-type SoftSkillsTab = 'studio' | 'history';
+type SoftSkillsTab = 'studio' | 'history' | 'memory';
 type PracticeMode = 'voice' | 'text' | 'writing';
 type CategoryFilter = 'all' | PracticeModuleMeta['category'];
 
@@ -95,6 +98,9 @@ export const SoftSkillsView: React.FC<Props> = ({
   const [topic, setTopic] = useState<string>('');
   const [customContext, setCustomContext] = useState<string>('');
   const [showBrief, setShowBrief] = useState<boolean>(false);
+  const [includeMemory, setIncludeMemory] = useState<boolean>(true);
+  const [memoryStats, setMemoryStats] = useState<MemoryStats | null>(null);
+  const [extractingMemories, setExtractingMemories] = useState<boolean>(false);
   const [sessionActive, setSessionActive] = useState<boolean>(false);
   const [briefs, setBriefs] = useState<PracticeBrief[]>([]);
   const [selectedBriefIdx, setSelectedBriefIdx] = useState<number>(0);
@@ -117,6 +123,7 @@ export const SoftSkillsView: React.FC<Props> = ({
       setStats(data.stats || {});
       setVoiceStatus(data.voice_status || null);
       setAgentAvailable(data.agent_available ?? true);
+      if (data.memory_stats) setMemoryStats(data.memory_stats);
       setCatalogError('');
     } catch (e: unknown) {
       setCatalogError(e instanceof Error ? e.message : 'Failed to load practice modules');
@@ -444,6 +451,19 @@ export const SoftSkillsView: React.FC<Props> = ({
             <span>History</span>
             {readiness.totalSessions > 0 && (
               <span className="font-mono text-[10.5px] text-ink-3">{readiness.totalSessions}</span>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('memory')}
+            className={`btn-interactive inline-flex items-center gap-1.5 h-7 px-3 rounded-[4px] text-[12px] ${
+              tab === 'memory' ? 'bg-elevated text-ink font-medium' : 'text-ink-3 hover:text-ink'
+            }`}
+          >
+            <Brain className="h-3.5 w-3.5" />
+            <span>Memory</span>
+            {memoryStats && memoryStats.total > 0 && (
+              <span className="font-mono text-[10.5px] text-ink-3">{memoryStats.total}</span>
             )}
           </button>
         </div>
@@ -858,6 +878,21 @@ export const SoftSkillsView: React.FC<Props> = ({
                       className="w-full h-8 px-3 rounded-control bg-canvas border border-hair focus:border-hair-strong focus:bg-card text-[12px] text-ink placeholder:text-ink-4 outline-none transition-colors"
                     />
 
+                    <label className="inline-flex items-center gap-2 text-[12px] text-ink-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={includeMemory}
+                        onChange={(e) => setIncludeMemory(e.target.checked)}
+                        className="rounded border-hair-strong bg-card accent-ink"
+                      />
+                      <span>Use Learned Memory</span>
+                      {memoryStats && memoryStats.total > 0 && (
+                        <span className="rounded-control border border-ok-line bg-ok-bg px-1.5 py-px font-mono text-[10.5px] text-ok">
+                          {memoryStats.projects} proj · {memoryStats.follow_ups} follow-ups
+                        </span>
+                      )}
+                    </label>
+
                     {showBrief && (
                       <textarea
                         value={customContext}
@@ -882,6 +917,7 @@ export const SoftSkillsView: React.FC<Props> = ({
                   difficulty={difficulty}
                   placementId={placementId}
                   customContext={customContext.trim() || undefined}
+                  includeMemory={includeMemory}
                   voiceStatus={voiceStatus}
                   agentAvailable={agentAvailable}
                   onSessionCompleted={handleSessionCompleted}
@@ -920,6 +956,9 @@ export const SoftSkillsView: React.FC<Props> = ({
               )}
             </div>
           )}
+
+          {/* MEMORY VIEW */}
+          {tab === 'memory' && <MemoryPanel onStatsChange={setMemoryStats} />}
 
           {/* HISTORY VIEW */}
           {tab === 'history' && (
@@ -1038,6 +1077,25 @@ export const SoftSkillsView: React.FC<Props> = ({
                     reEvaluateSucceeded={retryEvaluate.succeeded}
                     reEvaluateError={retryEvaluate.error}
                     onRetryEvaluate={() => void retryEvaluate.run()}
+                    extractingMemories={extractingMemories}
+                    onExtractMemories={() => {
+                      if (extractingMemories) return;
+                      setExtractingMemories(true);
+                      void extractMemoriesFromSession('practice', activeHistorySession.id)
+                        .then((res) => {
+                          setMemoryStats(res.stats);
+                          push(
+                            res.count > 0
+                              ? `Extracted ${res.count} ${res.count === 1 ? 'memory' : 'memories'} into Memory.`
+                              : 'No new project or experience claims found in this session.',
+                            'success',
+                          );
+                        })
+                        .catch((err: unknown) => {
+                          push(err instanceof Error ? err.message : 'Could not extract memories.', 'error');
+                        })
+                        .finally(() => setExtractingMemories(false));
+                    }}
                     onNewPractice={() => openModule(activeHistorySession.module_id)}
                   />
                 ) : (

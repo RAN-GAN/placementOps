@@ -17,6 +17,7 @@ import {
   evaluatePracticeSession,
   fetchPracticeSession,
   getInterviewWSURL,
+  pinPracticeSessionMemory,
   sendInterviewNote,
   setInterviewMuted,
   startPracticeQAVoice,
@@ -36,9 +37,12 @@ import { Banner, Button } from '../../ui';
 import { HoldToTalkButton, MicMuteButton, VoiceInputModeToggle } from '../VoiceMicControls';
 import { EtiquetteChecklist, WebcamMirrorPanel } from './MediaCoachTools';
 import { PracticeResultView } from './PracticeResultView';
+import { SessionMemoryDrawer } from '../memory/SessionMemoryDrawer';
 import {
   AlertCircle,
   AlertTriangle,
+  BookmarkPlus,
+  Check,
   CheckCircle2,
   Clock,
   Loader2,
@@ -62,6 +66,7 @@ interface Props {
   difficulty: string;
   placementId?: number;
   customContext?: string;
+  includeMemory?: boolean;
   voiceStatus: InterviewStatus | null;
   agentAvailable: boolean;
   onSessionCompleted: () => void;
@@ -109,6 +114,7 @@ export const VoicePracticeWorkspace: React.FC<Props> = ({
   difficulty,
   placementId,
   customContext,
+  includeMemory = true,
   voiceStatus,
   agentAvailable,
   onSessionCompleted,
@@ -141,6 +147,8 @@ export const VoicePracticeWorkspace: React.FC<Props> = ({
   const [sendingNote, setSendingNote] = useState(false);
   const [checklistNotes, setChecklistNotes] = useState('');
   const [deliveryNotes, setDeliveryNotes] = useState<string[]>([]);
+  const [savedTurnKeys, setSavedTurnKeys] = useState<Record<string, boolean>>({});
+  const [savingTurnKey, setSavingTurnKey] = useState<string | null>(null);
 
   // Public Speaking conditional Live Voice Q&A state
   const [qaQuestions, setQaQuestions] = useState<string[]>([]);
@@ -457,6 +465,7 @@ export const VoicePracticeWorkspace: React.FC<Props> = ({
       prompt_context: [customContext, checklistNotes].filter(Boolean).join('\n') || undefined,
       difficulty,
       prefer_recorded: preferRecorded || undefined,
+      include_memory: includeMemory,
     });
     const created = res.session;
     const liveVoiceId = res.voice_session_id || created.voice_session_id || undefined;
@@ -832,6 +841,25 @@ export const VoicePracticeWorkspace: React.FC<Props> = ({
     await runEvaluation(practiceSession.id);
   };
 
+  const handleSaveTurnToMemory = async (t: PracticeTurn, key: string) => {
+    if (!practiceSession || !t.text.trim() || savingTurnKey === key || savedTurnKeys[key]) return;
+    setSavingTurnKey(key);
+    try {
+      const cleaned = t.text.trim();
+      await pinPracticeSessionMemory(practiceSession.id, {
+        category: mod.id === 'interview_etiquette' ? 'story' : 'project',
+        subject: `${mod.title}: ${cleaned.slice(0, 48)}${cleaned.length > 48 ? '…' : ''}`,
+        text: cleaned,
+        pinned: true,
+      });
+      setSavedTurnKeys((prev) => ({ ...prev, [key]: true }));
+    } catch (err: unknown) {
+      setBanner({ kind: 'error', text: err instanceof Error ? err.message : 'Could not save to memory.' });
+    } finally {
+      setSavingTurnKey(null);
+    }
+  };
+
   const handleReset = () => {
     captureRef.current?.cancel();
     captureRef.current = null;
@@ -1179,7 +1207,15 @@ export const VoicePracticeWorkspace: React.FC<Props> = ({
           stage === 'qa_prompt' ||
           stage === 'live_voice' ||
           stage === 'evaluating') && (
-          <section className="rounded-card border border-hair-strong bg-panel overflow-hidden flex flex-col">
+          <>
+            {practiceSession && (
+              <SessionMemoryDrawer
+                sessionKind="practice"
+                sessionId={practiceSession.id}
+                isLiveVoice={stage === 'live_voice' && qaState === 'voice_live'}
+              />
+            )}
+            <section className="rounded-card border border-hair-strong bg-panel overflow-hidden flex flex-col">
             {/* Top Status Bar */}
             <div
               className={`px-4 py-3 border-b border-hair flex flex-wrap items-center justify-between gap-3 ${
@@ -1444,6 +1480,7 @@ export const VoicePracticeWorkspace: React.FC<Props> = ({
                     .filter((t) => t.speaker !== 'system')
                     .map((t, idx) => {
                       const isCand = t.speaker === 'candidate';
+                      const turnKey = `t-${t.seq ?? idx}-${t.timestamp}`;
                       return (
                         <div key={`${t.timestamp}-${idx}`} className={`flex flex-col ${isCand ? 'items-end' : 'items-start'}`}>
                           <div className={`max-w-[74ch] rounded-card border px-3.5 py-2.5 space-y-2 ${speakerBadgeClass(t.speaker)}`}>
@@ -1452,6 +1489,30 @@ export const VoicePracticeWorkspace: React.FC<Props> = ({
                                 {isCand ? <User className="h-3 w-3" /> : <Sparkles className="h-3 w-3" />}
                                 <span>{t.label || (isCand ? 'You' : 'Coach')}</span>
                               </span>
+                              {isCand && practiceSession && (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleSaveTurnToMemory(t, turnKey)}
+                                  title="Save response to persistent Memory"
+                                  className={`inline-flex items-center gap-1 rounded-control border px-1.5 py-0.5 text-[10.5px] font-normal transition-colors ${
+                                    savedTurnKeys[turnKey]
+                                      ? 'border-ok-line bg-ok-bg text-ok'
+                                      : 'border-hair bg-canvas text-ink-3 hover:border-hair-strong hover:text-ink'
+                                  }`}
+                                >
+                                  {savedTurnKeys[turnKey] ? (
+                                    <>
+                                      <Check className="h-2.5 w-2.5" />
+                                      <span>Saved</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <BookmarkPlus className="h-2.5 w-2.5" />
+                                      <span>Save to memory</span>
+                                    </>
+                                  )}
+                                </button>
+                              )}
                               {!isCand && isSpeechSynthesisSupported() && (
                                 <button
                                   type="button"
@@ -1476,12 +1537,39 @@ export const VoicePracticeWorkspace: React.FC<Props> = ({
 
                   {qaTurns.map((t, idx) => {
                     const isCand = t.speaker === 'candidate';
+                    const turnKey = `qa-${t.seq ?? idx}-${t.timestamp}`;
                     return (
                       <div key={`qa-${t.timestamp}-${idx}`} className={`flex flex-col ${isCand ? 'items-end' : 'items-start'}`}>
                         <div className={`max-w-[74ch] rounded-card border px-3.5 py-2.5 ${speakerBadgeClass(t.speaker)}`}>
-                          <div className="mb-1 flex items-center gap-1.5 text-[11px] font-semibold">
-                            {isCand ? <User className="h-3 w-3" /> : <Mic className="h-3 w-3 text-ok" />}
-                            <span>{t.label}</span>
+                          <div className="mb-1 flex items-center justify-between gap-2 text-[11px] font-semibold">
+                            <span className="inline-flex items-center gap-1.5">
+                              {isCand ? <User className="h-3 w-3" /> : <Mic className="h-3 w-3 text-ok" />}
+                              <span>{t.label}</span>
+                            </span>
+                            {isCand && practiceSession && !t.text.startsWith('[Memory Anchor]') && (
+                              <button
+                                type="button"
+                                onClick={() => void handleSaveTurnToMemory(t, turnKey)}
+                                title="Save response to persistent Memory"
+                                className={`inline-flex items-center gap-1 rounded-control border px-1.5 py-0.5 text-[10.5px] font-normal transition-colors ${
+                                  savedTurnKeys[turnKey]
+                                    ? 'border-ok-line bg-ok-bg text-ok'
+                                    : 'border-hair bg-canvas text-ink-3 hover:border-hair-strong hover:text-ink'
+                                }`}
+                              >
+                                {savedTurnKeys[turnKey] ? (
+                                  <>
+                                    <Check className="h-2.5 w-2.5" />
+                                    <span>Saved</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <BookmarkPlus className="h-2.5 w-2.5" />
+                                    <span>Save to memory</span>
+                                  </>
+                                )}
+                              </button>
+                            )}
                           </div>
                           <div className="whitespace-pre-wrap text-[12.5px] leading-relaxed text-ink-2">
                             {t.text}
@@ -1643,6 +1731,7 @@ export const VoicePracticeWorkspace: React.FC<Props> = ({
               </div>
             )}
           </section>
+          </>
         )}
       </div>
 

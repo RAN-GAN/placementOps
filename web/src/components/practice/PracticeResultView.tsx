@@ -4,7 +4,7 @@ import { Markdown } from '../../lib/markdown';
 import { relativeTime } from '../../lib/format';
 import { Button, InlineActionError } from '../../ui';
 import {
-  CheckCircle2, Clock, Copy, Check, Loader2, MessageSquare, Plus, RefreshCw, Sparkles, User, Mic,
+  Brain, CheckCircle2, Clock, Copy, Check, Loader2, MessageSquare, Plus, RefreshCw, Sparkles, User, Mic,
 } from 'lucide-react';
 
 interface Props {
@@ -14,6 +14,8 @@ interface Props {
   reEvaluateSucceeded?: boolean;
   reEvaluateError?: string | null;
   onRetryEvaluate?: () => void;
+  extractingMemories?: boolean;
+  onExtractMemories?: () => void;
   onNewPractice?: () => void;
 }
 
@@ -55,6 +57,8 @@ export const PracticeResultView: React.FC<Props> = ({
   reEvaluateSucceeded = false,
   reEvaluateError,
   onRetryEvaluate,
+  extractingMemories = false,
+  onExtractMemories,
   onNewPractice,
 }) => {
   const [copiedDraft, setCopiedDraft] = React.useState(false);
@@ -150,6 +154,17 @@ export const PracticeResultView: React.FC<Props> = ({
                       <span>Re-evaluate</span>
                     </Button>
                   </>
+                )}
+                {onExtractMemories && (
+                  <Button
+                    variant="secondary"
+                    size="md"
+                    loading={extractingMemories}
+                    onClick={onExtractMemories}
+                  >
+                    <Brain className="h-3.5 w-3.5" />
+                    <span>Extract Memories</span>
+                  </Button>
                 )}
               </>
             )}

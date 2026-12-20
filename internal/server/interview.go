@@ -22,6 +22,7 @@ import (
 	"github.com/gorilla/websocket"
 	"placement-tracker/internal/agent"
 	"placement-tracker/internal/interview"
+	"placement-tracker/internal/memory"
 	"placement-tracker/internal/models"
 	"placement-tracker/internal/practice"
 	"placement-tracker/internal/telemetry"
@@ -58,6 +59,7 @@ type textInterviewSession struct {
 	conversationID string
 	startedAt      time.Time
 	turns          []models.InterviewTurn
+	pinnedFacts    []string
 	ended          bool
 }
 
@@ -82,6 +84,7 @@ type interviewSetupRequest struct {
 	IncludeProfile  bool                  `json:"include_profile"`
 	IncludeResume   *bool                 `json:"include_resume"`
 	IncludeReport   bool                  `json:"include_report"`
+	IncludeMemory   *bool                 `json:"include_memory"`
 	InterviewFocus  string                `json:"interview_focus"`
 	Mode            string                `json:"mode"` // voice | text
 	CustomCompany   string                `json:"custom_company"`
@@ -134,6 +137,7 @@ func (s *Server) handleInterviewStatus(w http.ResponseWriter, r *http.Request) {
 	refresh := r.URL.Query().Get("refresh") == "1" || r.URL.Query().Get("refresh") == "true"
 	av := s.interviewMgr.CheckAvailability(r.Context(), refresh)
 	defResume, _, _ := s.resolveDefaultResume()
+	memStats, _ := s.repo.GetMemoryStats()
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"available":         av.Available,
@@ -147,6 +151,7 @@ func (s *Server) handleInterviewStatus(w http.ResponseWriter, r *http.Request) {
 		"active_session_id": av.ActiveSessionID,
 		"active_state":      av.ActiveState,
 		"default_resume":    defResume,
+		"memory_stats":      memStats,
 	})
 }
 
@@ -310,6 +315,9 @@ func (s *Server) finalizeMockInterview(sess *interview.Session) {
 		return
 	}
 	go s.generateInterviewFeedback(sess.ID())
+	go func(id string) {
+		_, _ = s.extractAndSaveMockInterviewMemories(context.Background(), id)
+	}(sess.ID())
 }
 
 func (s *Server) generateInterviewFeedback(interviewID string) {
@@ -460,6 +468,11 @@ func (s *Server) handleInterviewSessionRoutes(w http.ResponseWriter, r *http.Req
 	sessionID := parts[0]
 	action := parts[1]
 
+	if action == "memory" {
+		s.handleInterviewSessionMemory(w, r, sessionID)
+		return
+	}
+
 	if textSess := s.getTextInterview(sessionID); textSess != nil {
 		s.handleTextInterviewAction(w, r, textSess, action)
 		return
@@ -602,6 +615,15 @@ func (s *Server) handleTextInterviewAction(w http.ResponseWriter, r *http.Reques
 					promptBuf.WriteString(t.Speaker + ": " + t.Text + "\n")
 				}
 				promptBuf.WriteString("\n")
+			} else if convID != "" && (len(ts.turns) > 1 || len(ts.pinnedFacts) > 0) {
+				prior := ts.turns
+				if userMsg != "" && len(prior) > 0 {
+					prior = prior[:len(prior)-1]
+				}
+				if recap := memory.BuildSessionTurnRecap(prior, ts.pinnedFacts, 2000); recap != "" {
+					promptBuf.WriteString(recap)
+					promptBuf.WriteString("\n\n")
+				}
 			}
 			if userMsg != "" {
 				promptBuf.WriteString("Candidate response:\n" + userMsg)
@@ -679,6 +701,9 @@ func (s *Server) handleTextInterviewAction(w http.ResponseWriter, r *http.Reques
 			_ = s.repo.UpdateMockInterviewSession(ts.id, "completed", "agent_ended", &now, dur, finalTurns, "")
 			_ = s.repo.UpdateMockInterviewFeedbackWithSubscores(ts.id, "generating", 0, nil, "", "")
 			go s.generateInterviewFeedback(ts.id)
+			go func(id string) {
+				_, _ = s.extractAndSaveMockInterviewMemories(context.Background(), id)
+			}(ts.id)
 		} else {
 			_ = s.repo.UpdateMockInterviewSession(ts.id, "active", "", nil, dur, finalTurns, "")
 		}
@@ -718,6 +743,9 @@ func (s *Server) handleTextInterviewAction(w http.ResponseWriter, r *http.Reques
 			_ = s.repo.UpdateMockInterviewSession(ts.id, "completed", "user_stopped", &now, dur, finalTurns, "")
 			_ = s.repo.UpdateMockInterviewFeedbackWithSubscores(ts.id, "generating", 0, nil, "", "")
 			go s.generateInterviewFeedback(ts.id)
+			go func(id string) {
+				_, _ = s.extractAndSaveMockInterviewMemories(context.Background(), id)
+			}(ts.id)
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"status": "stopped", "state": "stopped"})
 
@@ -1072,6 +1100,17 @@ func (s *Server) buildInterviewSetupContext(req interviewSetupRequest) (intervie
 		}
 	}
 
+	includeMemory := true
+	if req.IncludeMemory != nil {
+		includeMemory = *req.IncludeMemory
+	}
+	if includeMemory {
+		mems, block := s.loadLearnedMemoriesForPrompt(ctx.InterviewFocus, 5500)
+		ctx.LearnedMemories = mems
+		ctx.LearnedMemory = block
+		ctx.LiveMemoryContent = memory.BuildLiveWorkingMemoryMarkdown(mems, nil, nil)
+	}
+
 	rootDir := filepath.Dir(s.profilePath)
 	attachments, err := s.sanitizeAttachments(req.Attachments)
 	if err != nil {
@@ -1199,6 +1238,86 @@ func (s *Server) loadInterviewProfileSummary() string {
 	if err != nil {
 		return ""
 	}
+	var structured models.CandidateProfile
+	if err := json.Unmarshal(data, &structured); err == nil {
+		var lines []string
+		if strings.TrimSpace(structured.Name) != "" {
+			lines = append(lines, "- Name: "+strings.TrimSpace(structured.Name))
+		}
+		if strings.TrimSpace(structured.Education.Degree) != "" {
+			lines = append(lines, "- Degree: "+strings.TrimSpace(structured.Education.Degree))
+		}
+		if strings.TrimSpace(structured.Education.Branch) != "" {
+			lines = append(lines, "- Branch: "+strings.TrimSpace(structured.Education.Branch))
+		}
+		if structured.Education.GraduationYear > 0 {
+			lines = append(lines, fmt.Sprintf("- Graduation Year: %d", structured.Education.GraduationYear))
+		}
+		if structured.Education.CGPA > 0 {
+			lines = append(lines, fmt.Sprintf("- CGPA: %.2f", structured.Education.CGPA))
+		}
+
+		skillBuckets := []struct {
+			label string
+			vals  []string
+		}{
+			{"Languages", structured.Skills.Languages},
+			{"Backend", structured.Skills.Backend},
+			{"Frontend", structured.Skills.Frontend},
+			{"Databases", structured.Skills.Databases},
+			{"Tools & DevOps", structured.Skills.ToolsAndDevOps},
+			{"Core CS", structured.Skills.CoreCS},
+			{"Systems & Networking", structured.Skills.SystemsNetworking},
+			{"AI / ML", structured.Skills.AI},
+			{"Security", structured.Skills.Security},
+		}
+		var skillLines []string
+		for _, sb := range skillBuckets {
+			if len(sb.vals) > 0 {
+				skillLines = append(skillLines, fmt.Sprintf("  - %s: %s", sb.label, strings.Join(sb.vals, ", ")))
+			}
+		}
+		if len(skillLines) > 0 {
+			lines = append(lines, "- Skills:\n"+strings.Join(skillLines, "\n"))
+		}
+
+		if len(structured.Projects) > 0 {
+			lines = append(lines, "- Projects:")
+			for _, pr := range structured.Projects {
+				if strings.TrimSpace(pr.Title) == "" {
+					continue
+				}
+				entry := "  - " + strings.TrimSpace(pr.Title)
+				if len(pr.TechStack) > 0 {
+					entry += " [" + strings.Join(pr.TechStack, ", ") + "]"
+				}
+				if strings.TrimSpace(pr.Description) != "" {
+					entry += ": " + strings.TrimSpace(pr.Description)
+				}
+				lines = append(lines, entry)
+			}
+		}
+		if len(structured.Experience) > 0 {
+			lines = append(lines, "- Experience:")
+			for _, ex := range structured.Experience {
+				if strings.TrimSpace(ex.Role) == "" && strings.TrimSpace(ex.Company) == "" {
+					continue
+				}
+				entry := fmt.Sprintf("  - %s at %s", strings.TrimSpace(ex.Role), strings.TrimSpace(ex.Company))
+				if strings.TrimSpace(ex.Duration) != "" {
+					entry += " (" + strings.TrimSpace(ex.Duration) + ")"
+				}
+				if strings.TrimSpace(ex.Description) != "" {
+					entry += ": " + strings.TrimSpace(ex.Description)
+				}
+				lines = append(lines, entry)
+			}
+		}
+		if len(lines) > 1 || (len(lines) == 1 && !strings.HasPrefix(lines[0], "- Name:")) {
+			return trimCap(strings.Join(lines, "\n"), 8*1024)
+		}
+	}
+
 	var prof map[string]any
 	if err := json.Unmarshal(data, &prof); err != nil {
 		return ""

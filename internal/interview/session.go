@@ -296,7 +296,8 @@ func (m *Manager) Start(ctx context.Context, setup SetupContext, staged []Staged
 		return nil, fmt.Errorf("failed to stage interview instructions: %w", writeErr)
 	}
 	env := filterInterviewEnv(os.Environ(), m.cfg.ExtraEnv)
-	ptyProc, err := startPTY(binary, sessionDir, env, defaultPTYCols, defaultPTYRows)
+	agyLogPath := filepath.Join(sessionDir, "agy.log")
+	ptyProc, err := startPTY(binary, sessionDir, env, defaultPTYCols, defaultPTYRows, "--log-file", agyLogPath)
 	if err != nil {
 		removeSessionDir(sessionDir)
 		return nil, err
@@ -308,6 +309,7 @@ func (m *Manager) Start(ctx context.Context, setup SetupContext, staged []Staged
 		cfg:             m.cfg,
 		pty:             ptyProc,
 		sessionDir:      sessionDir,
+		agyLogPath:      agyLogPath,
 		liveMemoryPath:  liveMemAbs,
 		learnedMemories: append([]models.CandidateMemory(nil), setup.LearnedMemories...),
 		startedAt:       now,
@@ -379,23 +381,27 @@ type Session struct {
 	startedAt  time.Time
 	onEnd      func(*Session)
 
-	mu              sync.Mutex
-	memoryMu        sync.Mutex
-	liveMemoryPath  string
-	learnedMemories []models.CandidateMemory
-	pinnedFacts     []string
-	state           SessionState
-	endReason       string
-	ended           bool
-	endedAt         time.Time
-	exitErr         error
-	ptyClosed       bool
-	voiceSent       bool
-	trustSent       bool
-	startSignalSent bool
-	agentEndSent    bool
-	muted           bool
-	lastOutputAt    time.Time
+	mu               sync.Mutex
+	memoryMu         sync.Mutex
+	agyLogPath       string
+	liveMemoryPath   string
+	learnedMemories  []models.CandidateMemory
+	pinnedFacts      []string
+	state            SessionState
+	endReason        string
+	ended            bool
+	endedAt          time.Time
+	exitErr          error
+	ptyClosed        bool
+	voiceSent        bool
+	trustSent        bool
+	startSignalSent  bool
+	agentEndSent     bool
+	candidateEndSent bool
+	muted            bool
+	lastOutputAt     time.Time
+	lastNoteSentAt   time.Time
+	lastAltMSentAt   time.Time
 	analyzer        *outputAnalyzer
 	backlog         []Event
 	backlogSz       int
@@ -451,6 +457,32 @@ func (s *Session) TranscriptSnapshot() ([]models.InterviewTurn, string) {
 	return s.analyzer.transcript.snapshot()
 }
 
+// SubscriberCount returns the number of active WebSocket subscribers.
+func (s *Session) SubscriberCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.subs)
+}
+
+// LogsSnapshot returns current parsed turns, raw PTY lines, and the tail of agy's internal log file.
+func (s *Session) LogsSnapshot() ([]models.InterviewTurn, string, string) {
+	s.mu.Lock()
+	turns, rawLog := s.analyzer.transcript.snapshot()
+	logPath := s.agyLogPath
+	s.mu.Unlock()
+
+	var agyLog string
+	if logPath != "" {
+		if data, err := os.ReadFile(logPath); err == nil {
+			if len(data) > 65536 {
+				data = data[len(data)-65536:]
+			}
+			agyLog = string(data)
+		}
+	}
+	return turns, rawLog, agyLog
+}
+
 // Subscribe registers a live event listener and returns buffered replay events
 // plus an unsubscribe callback.
 func (s *Session) Subscribe() ([]Event, <-chan Event, func()) {
@@ -492,7 +524,13 @@ func (s *Session) SendNote(text string) error {
 	if cleaned == "" {
 		return fmt.Errorf("note text is empty")
 	}
-	if err := s.writePTY([]byte(cleaned)); err != nil {
+	ptyText := cleaned
+	// Leading '?' or '/' on an empty Ink input line triggers agy's shortcuts overlay
+	// or slash-command menu instead of sending a prompt to the interviewer.
+	if strings.HasPrefix(ptyText, "?") || strings.HasPrefix(ptyText, "/") {
+		ptyText = "Note: " + ptyText
+	}
+	if err := s.writePTY([]byte(ptyText)); err != nil {
 		return err
 	}
 
@@ -503,15 +541,21 @@ func (s *Session) SendNote(text string) error {
 	}
 	s.mu.Lock()
 	turn = s.analyzer.transcript.appendExplicit(turn)
+	s.lastNoteSentAt = time.Now()
 	s.mu.Unlock()
 	s.recordEvent(Event{
 		Type:      "transcript",
 		Turn:      &turn,
 		Timestamp: turn.Timestamp,
 	})
+	_ = s.refreshLiveMemoryFile()
 
 	time.Sleep(150 * time.Millisecond)
-	return s.writePTY([]byte("\r"))
+	err := s.writePTY([]byte("\r"))
+	if err == nil && IsExplicitCandidateEndRequest(cleaned) {
+		s.scheduleCandidateEnd()
+	}
+	return err
 }
 
 // SendMemoryAnchor records a pinned fact in the live working-memory ledger,
@@ -559,6 +603,7 @@ func (s *Session) SendMemoryAnchor(fact string, remindAgent bool) error {
 	}
 	s.mu.Lock()
 	turn = s.analyzer.transcript.appendExplicit(turn)
+	s.lastNoteSentAt = time.Now()
 	s.mu.Unlock()
 	s.recordEvent(Event{
 		Type:      "transcript",
@@ -653,6 +698,7 @@ func (s *Session) SendWorkspaceSnapshot(language, content string) error {
 	}
 	s.mu.Lock()
 	turn = s.analyzer.transcript.appendExplicit(turn)
+	s.lastNoteSentAt = time.Now()
 	s.mu.Unlock()
 	s.recordEvent(Event{
 		Type:      "transcript",
@@ -739,7 +785,10 @@ func (s *Session) ToggleMute() (bool, error) {
 func (s *Session) TriggerVoice() error {
 	s.mu.Lock()
 	s.voiceSent = true
-	if s.state == StateStarting {
+	if s.analyzer != nil {
+		s.analyzer.resetVoiceForReconnect()
+	}
+	if s.state == StateStarting || s.state == StateVoiceLive {
 		s.state = StateConnectingVoice
 	}
 	s.mu.Unlock()
@@ -985,7 +1034,11 @@ func (s *Session) scheduleStartSignal() {
 
 func (s *Session) scheduleAgentEnd() {
 	go func() {
-		timer := time.NewTimer(s.cfg.AgentEndGrace)
+		grace := s.cfg.AgentEndGrace
+		if grace <= 0 {
+			grace = 3500 * time.Millisecond
+		}
+		timer := time.NewTimer(grace)
 		defer timer.Stop()
 		select {
 		case <-s.stopCh:
@@ -995,6 +1048,36 @@ func (s *Session) scheduleAgentEnd() {
 		case <-timer.C:
 		}
 		_ = s.StopWithReason("agent_ended")
+	}()
+}
+
+// scheduleCandidateEnd ensures an explicit candidate request such as
+// "End the interview" still terminates the session cleanly after a brief grace
+// window even if the live voice agent ignores the request.
+func (s *Session) scheduleCandidateEnd() {
+	s.mu.Lock()
+	if s.candidateEndSent || s.agentEndSent || s.ended {
+		s.mu.Unlock()
+		return
+	}
+	s.candidateEndSent = true
+	grace := s.cfg.AgentEndGrace
+	if grace <= 0 {
+		grace = 3500 * time.Millisecond
+	}
+	s.mu.Unlock()
+
+	go func() {
+		timer := time.NewTimer(grace)
+		defer timer.Stop()
+		select {
+		case <-s.stopCh:
+			return
+		case <-s.exited:
+			return
+		case <-timer.C:
+		}
+		_ = s.StopWithReason("user_stopped")
 	}()
 }
 
@@ -1031,17 +1114,39 @@ func (s *Session) readLoop() {
 				s.agentEndSent = true
 				triggerAgentEnd = true
 			}
+			sendAltM := false
+			if s.analyzer.sawQueuedHint && !s.lastNoteSentAt.IsZero() &&
+				time.Since(s.lastNoteSentAt) < 3*time.Second &&
+				time.Since(s.lastAltMSentAt) > 800*time.Millisecond {
+				s.lastAltMSentAt = time.Now()
+				sendAltM = true
+			}
 			s.mu.Unlock()
 
 			if sendTrust {
 				_ = s.writePTY([]byte("\r"))
 			}
+			if sendAltM {
+				_ = s.writePTY([]byte("\x1bm"))
+			}
 
 			candUpdated := false
+			triggerCandidateEnd := false
 			for _, ev := range derived {
 				triggerStartSignal := false
 				if ev.Type == "transcript" && ev.Turn != nil && ev.Turn.Speaker == "candidate" {
 					candUpdated = true
+					if IsExplicitCandidateEndRequest(ev.Turn.Text) {
+						triggerCandidateEnd = true
+					}
+				}
+				if ev.Type == "warning" && ev.Code == "voice_unavailable" {
+					s.mu.Lock()
+					isStopping := s.state == StateStopping || s.ended
+					s.mu.Unlock()
+					if isStopping {
+						continue
+					}
 				}
 				if ev.State != "" || ev.Muted != nil {
 					s.mu.Lock()
@@ -1069,6 +1174,8 @@ func (s *Session) readLoop() {
 
 			if triggerAgentEnd {
 				s.scheduleAgentEnd()
+			} else if triggerCandidateEnd {
+				s.scheduleCandidateEnd()
 			}
 		}
 		if err != nil {

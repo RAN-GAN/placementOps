@@ -3,6 +3,7 @@ package interview
 import (
 	"context"
 	"encoding/base64"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -852,8 +853,9 @@ func TestOutputAnalyzerDetectsVoiceMuteStatus(t *testing.T) {
 }
 
 type fakePTYRecorder struct {
-	mu     sync.Mutex
-	writes []string
+	mu      sync.Mutex
+	writes  []string
+	onClose func()
 }
 
 func (f *fakePTYRecorder) Read([]byte) (int, error)  { return 0, io.EOF }
@@ -864,7 +866,12 @@ func (f *fakePTYRecorder) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 func (f *fakePTYRecorder) Resize(uint16, uint16) error { return nil }
-func (f *fakePTYRecorder) Close() error                { return nil }
+func (f *fakePTYRecorder) Close() error {
+	if f.onClose != nil {
+		f.onClose()
+	}
+	return nil
+}
 func (f *fakePTYRecorder) CloseOutput() error          { return nil }
 func (f *fakePTYRecorder) Wait() error                 { return nil }
 func (f *fakePTYRecorder) TerminateGraceful()          {}
@@ -940,7 +947,8 @@ func TestBuildInterviewPromptIncludesMemoryAndDeepProbing(t *testing.T) {
 	})
 	for _, want := range []string{
 		"PROJECT DEEP-DIVE LADDER",
-		"LIVE WORKING MEMORY & ANCHOR RULE",
+		"LIVE WORKING MEMORY, HONEST ATTRIBUTION & ANCHOR RULE",
+		"MANDATORY QUESTION-PER-TURN RULE",
 		"authorized/session_memory.md",
 		"StreamForge: Go + Kafka pipeline",
 		"4 to 6 progressive deep follow-up turns",
@@ -989,4 +997,285 @@ func TestSessionMemoryAnchorSilentAndRemindAgent(t *testing.T) {
 		t.Fatalf("expected Memory Anchor transcript turn, got %+v", turns)
 	}
 }
+
+func TestTranscriptStripsGenericGreetingAndCrossTurnDuplicatesAndSendNoteEscapesQuery(t *testing.T) {
+	// 1. Generic "Hello there! I am ready to help..." without '?' is superseded by formal welcome.
+	a := newOutputAnalyzer()
+	_, _, _ = a.feed([]byte("> /voice live\r\n● Live 00:00 · listening · f6 mute\r\n"))
+	_, _, _ = a.feed([]byte("\x1b[?1049h\x1b[2J\x1b[1;1H" +
+		"Hello there! I am ready to help you with whatever you need today. Hello Pradeep, welcome to the interview. Let's dive straight into your Rendis project. Walk me through the exact data flow?\r\n"))
+	turns, _ := a.transcript.snapshot()
+	var ints []string
+	for _, tr := range turns {
+		if tr.Speaker == "interviewer" {
+			ints = append(ints, tr.Text)
+		}
+	}
+	if len(ints) != 1 || strings.Contains(ints[0], "whatever you need today") || !strings.Contains(ints[0], "Rendis project") {
+		t.Fatalf("expected generic assistant greeting stripped, got %#v", ints)
+	}
+
+	// 2. Cross-turn interviewer duplicate question (e.g., #5 repeated inside #7) is deduplicated.
+	_, _, _ = a.feed([]byte("\x1b[2J\x1b[1;1H" +
+		"> I built Rendis to host Redis on Render.\r\n" +
+		"It sounds like an interesting workaround! Let's dive straight into your Rendis project. Walk me through the exact data flow? Also how did you bridge WebSocket frames to TCP?\r\n"))
+	turns2, _ := a.transcript.snapshot()
+	var ints2 []string
+	for _, tr := range turns2 {
+		if tr.Speaker == "interviewer" {
+			ints2 = append(ints2, tr.Text)
+		}
+	}
+	if len(ints2) != 2 {
+		t.Fatalf("expected 2 interviewer turns, got %d: %#v", len(ints2), ints2)
+	}
+	if strings.Contains(ints2[1], "Walk me through the exact data flow") || !strings.Contains(ints2[1], "bridge WebSocket frames") {
+		t.Fatalf("expected repeated question stripped from turn 2, got %q", ints2[1])
+	}
+
+	// 3. SendNote starting with '?' or '/' prefixes "Note: " on PTY so agy doesn't open shortcut overlay.
+	ptyRec := &fakePTYRecorder{}
+	s := &Session{
+		id:       "iv-note-escape",
+		pty:      ptyRec,
+		state:    StateVoiceLive,
+		analyzer: newOutputAnalyzer(),
+		subs:     map[chan Event]struct{}{},
+	}
+	if err := s.SendNote("? agent not responding"); err != nil {
+		t.Fatalf("SendNote: %v", err)
+	}
+	writes := ptyRec.Writes()
+	if len(writes) < 2 || writes[0] != "Note: ? agent not responding" {
+		t.Fatalf("expected escaped PTY write starting with 'Note: ', got %#v", writes)
+	}
+	noteTurns, _ := s.TranscriptSnapshot()
+	if len(noteTurns) != 1 || noteTurns[0].Text != "[Note] ? agent not responding" {
+		t.Fatalf("expected original text preserved in transcript, got %+v", noteTurns)
+	}
+}
+
+func TestVoiceNarrationClippedEndMarkerFullHistoryReconcileAndNoteDedup(t *testing.T) {
+	// 1. Partial tool-call announcements ("To synchronize routines,", "To explore state management,")
+	// and glued preambles are stripped cleanly, while real questions remain intact.
+	a := newOutputAnalyzer()
+	_, _, _ = a.feed([]byte("> /voice live\r\n● Live 00:00 · listening · f6 mute\r\n"))
+	_, _, end1 := a.feed([]byte("\x1b[?1049h\x1b[2J\x1b[1;1H" +
+		"● To synchronize routines,\r\n" +
+		"● To explore state management,\r\n" +
+		"● To synchronize routines, How did you handle backpressure in your bridge?\r\n"))
+	if end1 {
+		t.Fatalf("did not expect endRequested yet")
+	}
+	turns, _ := a.transcript.snapshot()
+	var ints []string
+	for _, tr := range turns {
+		if tr.Speaker == "interviewer" {
+			ints = append(ints, tr.Text)
+		}
+	}
+	if len(ints) != 1 || ints[0] != "How did you handle backpressure in your bridge?" {
+		t.Fatalf("expected partial tool-call narration stripped, got %#v", ints)
+	}
+
+	// 2. Clipped [END_INTERVIEW] at terminal margin ([END_INTERVI) or split across lines triggers endRequested and strips marker.
+	_, _, endClipped := a.feed([]byte("\x1b[2J\x1b[1;1H" +
+		"Thank you for your time today. [END_INTERVI\r\n"))
+	if !endClipped {
+		t.Fatalf("expected endRequested=true for clipped [END_INTERVI")
+	}
+	turnsEnd, _ := a.transcript.snapshot()
+	lastInt := turnsEnd[len(turnsEnd)-1]
+	if strings.Contains(lastInt.Text, "[END_INTER") || lastInt.Text != "Thank you for your time today." {
+		t.Fatalf("expected clipped marker stripped cleanly, got %q", lastInt.Text)
+	}
+
+	aSplit := newOutputAnalyzer()
+	_, _, _ = aSplit.feed([]byte("> /voice live\r\n● Live 00:00 · listening · f6 mute\r\n"))
+	_, _, endSplit := aSplit.feed([]byte("\x1b[?1049h\x1b[2J\x1b[1;1H" +
+		"We will wrap up here. [END_INTERVI\r\nEW]\r\n"))
+	if !endSplit {
+		t.Fatalf("expected endRequested=true for split [END_INTERVI / EW]")
+	}
+	turnsSplit, _ := aSplit.transcript.snapshot()
+	for _, tr := range turnsSplit {
+		if strings.Contains(tr.Text, "EW]") || strings.Contains(tr.Text, "[END_INTER") {
+			t.Fatalf("expected split end marker completely stripped, got %+v", turnsSplit)
+		}
+	}
+
+	// 3. reconcileDialog searches full history (>20 turns) without replaying older turns on scrollback,
+	// while still emitting a brand-new single short "No." turn.
+	p := newTranscriptParser()
+	p.setActive(true)
+	var history []models.InterviewTurn
+	for i := 0; i < 32; i++ {
+		if i == 2 {
+			history = append(history, models.InterviewTurn{Speaker: "candidate", Text: "No."})
+			continue
+		}
+		sp := "interviewer"
+		if i%2 == 1 {
+			sp = "candidate"
+		}
+		history = append(history, models.InterviewTurn{
+			Speaker: sp,
+			Text:    fmt.Sprintf("Turn %d covers component-%d design, latency-%d budget, and failover-%d strategy.", i+1, i+10, i*7, i+99),
+		})
+	}
+	p.reconcileDialog(history, false)
+	beforeTurns, _ := p.snapshot()
+	if len(beforeTurns) != 32 {
+		t.Fatalf("expected 32 initial turns, got %d", len(beforeTurns))
+	}
+
+	// Redraw showing turns 5..24 (starting 27 turns back from the end, >20 turns limit).
+	replayedWindow := append([]models.InterviewTurn(nil), history[4:24]...)
+	emitted := p.reconcileDialog(replayedWindow, false)
+	if len(emitted) != 0 {
+		t.Fatalf("expected 0 emitted turns for scrolled window past 20 turns, got %d: %+v", len(emitted), emitted)
+	}
+
+	// Now a brand new single short "No." arrives at turn 33: must NOT align to turn 3 ("No.").
+	emittedNo := p.reconcileDialog([]models.InterviewTurn{{Speaker: "candidate", Text: "No."}}, false)
+	if len(emittedNo) != 1 || emittedNo[0].Text != "No." {
+		t.Fatalf("expected new short 'No.' turn to be emitted, got %+v", emittedNo)
+	}
+
+	// 4. SendNote("???") followed by PTY echo "> Note: ???" does not create duplicate bubbles.
+	aNote := newOutputAnalyzer()
+	_, _, _ = aNote.feed([]byte("> /voice live\r\n● Live 00:00 · listening · f6 mute\r\n"))
+	ptyRec := &fakePTYRecorder{}
+	s := &Session{
+		id:       "iv-note-dup-test",
+		pty:      ptyRec,
+		state:    StateVoiceLive,
+		analyzer: aNote,
+		subs:     map[chan Event]struct{}{},
+	}
+	if err := s.SendNote("???"); err != nil {
+		t.Fatalf("SendNote('???'): %v", err)
+	}
+	s.mu.Lock()
+	evsNote, _, _ := s.analyzer.feed([]byte("\x1b[?1049h\x1b[2J\x1b[1;1H> Note: ???\r\n"))
+	s.mu.Unlock()
+	if len(evsNote) != 0 {
+		for _, ev := range evsNote {
+			if ev.Type == "transcript" {
+				t.Fatalf("expected no duplicate transcript event for escaped Note echo, got %+v", ev)
+			}
+		}
+	}
+	noteSnap, _ := s.TranscriptSnapshot()
+	var candCount int
+	for _, tr := range noteSnap {
+		if tr.Speaker == "candidate" {
+			candCount++
+		}
+	}
+	if candCount != 1 {
+		t.Fatalf("expected exactly 1 candidate note bubble, got %d: %+v", candCount, noteSnap)
+	}
+}
+
+func TestIsExplicitCandidateEndRequestAndSendNoteAutoEnds(t *testing.T) {
+	positives := []string{
+		"End the interview",
+		"End the interview.",
+		"Please end the interview now.",
+		"Stop the interview",
+		"I want to end the interview",
+		"Let's wrap up the interview",
+		"Can we end the interview?",
+		"[Note] End the interview",
+	}
+	for _, p := range positives {
+		if !IsExplicitCandidateEndRequest(p) {
+			t.Fatalf("expected IsExplicitCandidateEndRequest(%q) == true", p)
+		}
+	}
+
+	negatives := []string{
+		"What happens at the end of the interview?",
+		"In my previous interview I built a cache",
+		"I don't know, let's move on",
+		"No.",
+	}
+	for _, n := range negatives {
+		if IsExplicitCandidateEndRequest(n) {
+			t.Fatalf("expected IsExplicitCandidateEndRequest(%q) == false", n)
+		}
+	}
+
+	// Verify SendNote("End the interview") schedules termination even if agy ignores it.
+	exited := make(chan struct{})
+	var closeOnce sync.Once
+	ptyRec := &fakePTYRecorder{
+		onClose: func() { closeOnce.Do(func() { close(exited) }) },
+	}
+	s := &Session{
+		id:       "iv-cand-end",
+		cfg:      ManagerConfig{AgentEndGrace: 40 * time.Millisecond, StopVoiceGrace: 20 * time.Millisecond, StopExitGrace: 20 * time.Millisecond, KillGrace: 20 * time.Millisecond},
+		pty:      ptyRec,
+		state:    StateVoiceLive,
+		analyzer: newOutputAnalyzer(),
+		subs:     map[chan Event]struct{}{},
+		stopCh:   make(chan struct{}),
+		readDone: make(chan struct{}),
+		exited:   exited,
+	}
+	if err := s.SendNote("End the interview"); err != nil {
+		t.Fatalf("SendNote: %v", err)
+	}
+	deadline := time.Now().Add(500 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		if s.EndReason() == "user_stopped" {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if s.EndReason() != "user_stopped" {
+		t.Fatalf("expected EndReason 'user_stopped' after explicit candidate end request, got %q", s.EndReason())
+	}
+}
+
+func TestQueuedChromeNarrationVerbsAndClippedFragmentDedup(t *testing.T) {
+	a := newOutputAnalyzer()
+	_, _, _ = a.feed([]byte("> /voice live\r\n● Live 00:00 · listening · f6 mute\r\n"))
+
+	// Simulate real patterns observed in iv-1b03ede4d9411671:
+	// 1. "To synthesize ..., I'll record ..." and "To ensure ..., I'll dig deeper ..."
+	// 2. Clipped fragment "In Go, concurrent gorout" after full question
+	// 3. Queued-message UI chrome ("▸ Please ask...", "(alt+m to send immediately)", "Press up to edit queued messages")
+	_, _, _ = a.feed([]byte("\x1b[?1049h\x1b[2J\x1b[1;1H" +
+		"To synthesize your WebSocket and RESP parsing explanation, I'll record the architecture details.\r\n" +
+		"In Go, concurrent goroutines reading and writing a plain map will panic without synchronization. How did you synchronize access?\r\n"))
+	_, _, _ = a.feed([]byte("\x1b[2J\x1b[1;1H" +
+		"In Go, concurrent goroutines reading and writing a plain map will panic without synchronization. How did you synchronize access?\r\n" +
+		"In Go, concurrent gorout\r\n" +
+		"> I used sync.RWMutex.\r\n" +
+		"▸ Please ask your next follow-up question. (alt+m to send immediately)\r\n" +
+		"Press up to edit queued messages                                                         auto · Gemini Hydrogen · high\r\n" +
+		"To ensure zero data loss on restart, I'll dig deeper into your graceful shutdown handlers.\r\n" +
+		"How did you handle connection limits? ▸ next\r\n" +
+		"Note: ????\r\n"))
+
+	turns, _ := a.transcript.snapshot()
+	var ints []string
+	for _, tr := range turns {
+		if tr.Speaker == "interviewer" {
+			ints = append(ints, tr.Text)
+		}
+	}
+	if len(ints) != 2 {
+		t.Fatalf("expected exactly 2 clean interviewer turns, got %d: %#v", len(ints), ints)
+	}
+	if ints[0] != "In Go, concurrent goroutines reading and writing a plain map will panic without synchronization. How did you synchronize access?" {
+		t.Fatalf("unexpected turn 1: %q", ints[0])
+	}
+	if ints[1] != "How did you handle connection limits?" {
+		t.Fatalf("unexpected turn 2: %q", ints[1])
+	}
+}
+
 

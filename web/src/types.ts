@@ -355,7 +355,7 @@ export interface InterviewSetupRequest {
   include_report: boolean;
   include_memory?: boolean;
   interview_focus: string;
-  mode?: 'voice' | 'text';
+  mode?: 'voice' | 'recorded' | 'text';
   custom_company?: string;
   custom_role?: string;
   pasted_context?: string;
@@ -367,7 +367,7 @@ export interface InterviewSetupRequest {
 export interface InterviewSessionResponse {
   session_id: string;
   state: InterviewState;
-  mode?: 'voice' | 'text';
+  mode?: 'voice' | 'recorded' | 'text';
 }
 
 export interface InterviewTurn {
@@ -383,7 +383,7 @@ export interface MockInterviewRecord {
   company_name: string;
   role: string;
   interview_focus: string;
-  mode?: 'voice' | 'text';
+  mode?: 'voice' | 'recorded' | 'text';
   status: string;
   end_reason: string;
   started_at: string;

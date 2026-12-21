@@ -12,13 +12,17 @@ import (
 const endInterviewMarker = "[END_INTERVIEW]"
 
 var (
-	slashMenuLineRe  = regexp.MustCompile(`^/[a-zA-Z0-9:_-]+(?:\s{2,}.+|[─━═]{4,}.*)$`)
-	moreItemsLineRe  = regexp.MustCompile(`^[↓↑]\s+\d+\s+more$`)
-	resumeCmdLineRe  = regexp.MustCompile(`(?i)agy\s+--conversation=[a-z0-9-]+`)
-	thinkingTimerRe  = regexp.MustCompile(`^.+\.\.\.\s+\d+s$`)
-	leadingRuleRe    = regexp.MustCompile(`^[─━═│┃┌┐└┘ ]{3,}([>❯]\s.*)$`)
-	voiceNarrationRe     = regexp.MustCompile(`(?i)^(?:to\s+[a-z0-9 ,'"/-]+,\s*(?:i'll|i will)\s+(?:analyze|evaluate|examine|look|review|note|check|explore|verify|investigate|assess|consider|discuss)\b|(?:i'll|i will)\s+(?:analyze|evaluate|examine|look\s+(?:deeper\s+)?(?:into|at)|review|note|check|explore|verify|investigate|assess|consider|discuss)\s+(?:the|your|this|how)\b)`)
-	voiceAssistantMetaRe = regexp.MustCompile(`(?i)^i\s+see\s+your\s+message\b`)
+	slashMenuLineRe               = regexp.MustCompile(`^/[a-zA-Z0-9:_-]+(?:\s{2,}.+|[─━═]{4,}.*)$`)
+	moreItemsLineRe               = regexp.MustCompile(`^[↓↑]\s+\d+\s+more$`)
+	resumeCmdLineRe               = regexp.MustCompile(`(?i)agy\s+--conversation=[a-z0-9-]+`)
+	thinkingTimerRe               = regexp.MustCompile(`^.+\.\.\.\s+\d+s$`)
+	leadingRuleRe                 = regexp.MustCompile(`^[─━═│┃┌┐└┘ ]{3,}([>❯]\s.*)$`)
+	splitEndMarkerRe              = regexp.MustCompile(`(?i)\[\s*E\s*N\s*D\s*_\s*I\s*N\s*T\s*E\s*R\s*V\s*I\s*E\s*W\s*\]`)
+	clippedEndMarkerRe            = regexp.MustCompile(`(?i)\[END_INTER(?:V(?:I(?:E(?:W\]?)?)?)?)?\s*$`)
+	leadingVoiceNarrationPrefixRe = regexp.MustCompile(`(?i)^(?:now,?\s+)?to\s+(?:analyze|analyse|assess|check|consult|delve|dig|ensure|evaluate|examine|explore|inspect|investigate|note|probe|protect|read|recall|record|review|synchronize|sync|synthesize|synthesise|verify)\b[^.?!,]{1,80},\s+((?-i:[A-Z]))`)
+	voiceNarrationRe              = regexp.MustCompile(`(?i)^(?:(?:now,?\s+)?to\s+[a-z0-9 ,'"/-]+,\s*(?:i'll|i will|let me|i'm going to|i need to|i should|i want to)\s+(?:analyze|analyse|ask|assess|check|commit|consult|consider|delve|dig|discuss|dive|ensure|evaluate|examine|explore|inspect|investigate|look|note|probe|protect|read|recall|record|review|synchronize|sync|synthesize|synthesise|transition|verify)\b|(?:now,?\s+)?to\s+(?:analyze|analyse|assess|check|consult|deepen|delve|dig|dive|drill|ensure|evaluate|examine|explore|gauge|identify|inspect|investigate|look|measure|monitor|note|probe|protect|read|recall|record|review|synchronize|sync|synthesize|synthesise|track|transition|understand|unpack|verify)\b[^.?!]*[,…]?\s*$|(?:i'll|i will|let me|i'm going to|i need to|i should|i want to)\s+(?:now\s+)?(?:analyze|analyse|ask|assess|check|commit(?:\s+to)?|consult|delve|dig|evaluate|examine|explore|inspect|investigate|look\s+(?:deeper\s+)?(?:into|at)|note|probe|read|recall|record|review|synchronize|sync|synthesize|synthesise|verify)\b|(?:synchronizing|exploring|analyzing|analysing|evaluating|examining|checking|consulting|inspecting|investigating|reading|recording|reviewing|synthesizing|synthesising|verifying)\s+[a-z0-9 _.,'"/-]+$)`)
+	voiceAssistantMetaRe          = regexp.MustCompile(`(?i)^(?:i\s+see\s+your\s+message\b|hello\s+there!?\s*i(?:'m|\s+am)\s+ready\s+to\s+help\b|i(?:'m|\s+am)\s+ready\s+to\s+help\b|how\s+can\s+i\s+help\s+you\b|sure,?\s+i\s+can\s+help\s+with\s+that\b)`)
+	candidateEndRequestRe         = regexp.MustCompile(`(?i)^(?:please\s+)?(?:can\s+we\s+|could\s+we\s+|let(?:'s|\s+us)\s+|i\s+(?:want|would\s+like|'d\s+like)\s+to\s+)?(?:end|stop|finish|wrap\s+up|quit|exit|terminate)\s+(?:the\s+|this\s+)?(?:mock\s+)?interview(?:\s+(?:now|please|right\s+now))?$`)
 )
 
 // transcriptParser extracts deduplicated candidate ("You") and interviewer turns
@@ -72,7 +76,8 @@ func (p *transcriptParser) setActive(active bool) {
 }
 
 func (p *transcriptParser) appendExplicit(turn models.InterviewTurn) models.InterviewTurn {
-	turn.Text = strings.TrimSpace(strings.ReplaceAll(turn.Text, endInterviewMarker, ""))
+	cleaned, _, _ := stripAndDetectEndMarker(turn.Text)
+	turn.Text = cleaned
 	if turn.Text == "" {
 		return turn
 	}
@@ -116,7 +121,11 @@ func (p *transcriptParser) feedRaw(raw []byte) (emitted []models.InterviewTurn, 
 	supersededIntro := false
 	for i := range parsed {
 		if parsed[i].Speaker == "interviewer" {
-			cleaned, sup := dedupInterviewerText(parsed[i].Text)
+			cleanedText, _, foundTurnEnd := stripAndDetectEndMarker(parsed[i].Text)
+			if foundTurnEnd {
+				endRequested = true
+			}
+			cleaned, sup := dedupInterviewerText(cleanedText)
 			parsed[i].Text = cleaned
 			if sup && i == len(parsed)-1 {
 				supersededIntro = true
@@ -133,7 +142,8 @@ func (p *transcriptParser) feedRaw(raw []byte) (emitted []models.InterviewTurn, 
 	parsed = filtered
 
 	for _, l := range contentLines {
-		cleaned := cleanLineText(strings.ReplaceAll(l, endInterviewMarker, ""))
+		noMarker, _, _ := stripAndDetectEndMarker(l)
+		cleaned := cleanLineText(noMarker)
 		if cleaned != "" && !p.rawSeen[cleaned] {
 			p.rawSeen[cleaned] = true
 			p.rawLines = append(p.rawLines, cleaned)
@@ -157,6 +167,12 @@ func (p *transcriptParser) reconcileDialog(parsed []models.InterviewTurn, supers
 
 	if len(p.dialog) == 0 {
 		for _, pt := range collapseDuplicateParsedPrefix(parsed) {
+			if pt.Speaker == "interviewer" {
+				pt.Text = p.dedupAgainstRecentInterviewer(pt.Text, -1)
+				if strings.TrimSpace(pt.Text) == "" {
+					continue
+				}
+			}
 			pt.Timestamp = now
 			emitted = append(emitted, p.appendExplicit(pt))
 		}
@@ -165,15 +181,13 @@ func (p *transcriptParser) reconcileDialog(parsed []models.InterviewTurn, supers
 
 	parsed = collapseDuplicateParsedPrefix(parsed)
 
-	startSearch := 0
-	if len(p.dialog) > 20 {
-		startSearch = len(p.dialog) - 20
-	}
-
-	// Prefer the latest contiguous alignment in p.dialog so repeated phrases
-	// from scrollback/redraws never anchor on an earlier occurrence and re-emit history.
+	// Search all committed dialog entries so scrollback/redraws past 20 turns
+	// still align cleanly instead of re-emitting historical turns from scratch.
 	alignedAt := -1
-	for dIdx := len(p.dialog) - 1; dIdx >= startSearch; dIdx-- {
+	for dIdx := len(p.dialog) - 1; dIdx >= 0; dIdx-- {
+		if dIdx+len(parsed) < len(p.dialog) && len(parsed) == 1 && len(parsed[0].Text) < 40 {
+			continue
+		}
 		if turnsMatchForAlign(p.dialog[dIdx].turn, parsed[0]) {
 			ok := true
 			overlap := len(p.dialog) - dIdx
@@ -205,19 +219,25 @@ func (p *transcriptParser) reconcileDialog(parsed []models.InterviewTurn, supers
 			p.committed[p.dialog[dIdx].committedIdx] = updated
 			emitted = append(emitted, updated)
 			for _, pt := range parsed[1:] {
+				if pt.Speaker == "interviewer" {
+					pt.Text = p.dedupAgainstRecentInterviewer(pt.Text, -1)
+					if strings.TrimSpace(pt.Text) == "" {
+						continue
+					}
+				}
 				pt.Timestamp = now
 				emitted = append(emitted, p.appendExplicit(pt))
 			}
 			return emitted
 		}
 
-		// Anchor on the latest matching turn in parsed against recent p.dialog
+		// Anchor on the latest matching turn in parsed against p.dialog
 		// (scanning backward) so a vanished/edited intermediate turn never causes
 		// the entire visible conversation history to be re-appended.
 		anchorPIdx := -1
 		anchorDIdx := -1
 		for pIdx := len(parsed) - 1; pIdx >= 0; pIdx-- {
-			for dIdx := len(p.dialog) - 1; dIdx >= startSearch; dIdx-- {
+			for dIdx := len(p.dialog) - 1; dIdx >= 0; dIdx-- {
 				if !turnsMatchForAlign(p.dialog[dIdx].turn, parsed[pIdx]) {
 					continue
 				}
@@ -237,8 +257,11 @@ func (p *transcriptParser) reconcileDialog(parsed []models.InterviewTurn, supers
 			existing := p.dialog[anchorDIdx].turn
 			pt := parsed[anchorPIdx]
 			if !isSameNoteTurn(existing, pt) && pt.Text != existing.Text && pt.Speaker == existing.Speaker {
+				if pt.Speaker == "interviewer" {
+					pt.Text = p.dedupAgainstRecentInterviewer(pt.Text, anchorDIdx)
+				}
 				allowReplace := supersededLast && anchorDIdx == len(p.dialog)-1 && existing.Speaker == "interviewer"
-				if allowReplace || len(pt.Text) >= len(existing.Text) {
+				if strings.TrimSpace(pt.Text) != "" && (allowReplace || len(pt.Text) >= len(existing.Text)) {
 					updated := existing
 					updated.Text = pt.Text
 					updated.Timestamp = now
@@ -248,6 +271,12 @@ func (p *transcriptParser) reconcileDialog(parsed []models.InterviewTurn, supers
 				}
 			}
 			for _, nextPt := range parsed[anchorPIdx+1:] {
+				if nextPt.Speaker == "interviewer" {
+					nextPt.Text = p.dedupAgainstRecentInterviewer(nextPt.Text, -1)
+					if strings.TrimSpace(nextPt.Text) == "" {
+						continue
+					}
+				}
 				nextPt.Timestamp = now
 				emitted = append(emitted, p.appendExplicit(nextPt))
 			}
@@ -255,6 +284,12 @@ func (p *transcriptParser) reconcileDialog(parsed []models.InterviewTurn, supers
 		}
 
 		for _, pt := range parsed {
+			if pt.Speaker == "interviewer" {
+				pt.Text = p.dedupAgainstRecentInterviewer(pt.Text, -1)
+				if strings.TrimSpace(pt.Text) == "" {
+					continue
+				}
+			}
 			pt.Timestamp = now
 			emitted = append(emitted, p.appendExplicit(pt))
 		}
@@ -267,6 +302,12 @@ func (p *transcriptParser) reconcileDialog(parsed []models.InterviewTurn, supers
 			existing := p.dialog[dIdx].turn
 			if isSameNoteTurn(existing, pt) {
 				continue
+			}
+			if pt.Speaker == "interviewer" {
+				pt.Text = p.dedupAgainstRecentInterviewer(pt.Text, dIdx)
+				if strings.TrimSpace(pt.Text) == "" {
+					continue
+				}
 			}
 			allowReplace := supersededLast && dIdx == len(p.dialog)-1 &&
 				existing.Speaker == "interviewer" && pt.Speaker == "interviewer"
@@ -282,11 +323,75 @@ func (p *transcriptParser) reconcileDialog(parsed []models.InterviewTurn, supers
 			}
 			continue
 		}
+		if pt.Speaker == "interviewer" {
+			pt.Text = p.dedupAgainstRecentInterviewer(pt.Text, -1)
+			if strings.TrimSpace(pt.Text) == "" {
+				continue
+			}
+		}
 		pt.Timestamp = now
 		emitted = append(emitted, p.appendExplicit(pt))
 	}
 
 	return emitted
+}
+
+// dedupAgainstRecentInterviewer removes sentences from a candidate interviewer turn
+// that repeat the immediately preceding interviewer turn (e.g., when agy's voice layer
+// re-speaks a previous question or splits a trailing prefix onto a second bubble).
+func (p *transcriptParser) dedupAgainstRecentInterviewer(text string, selfDialogIdx int) string {
+	var prevTexts []string
+	limit := len(p.dialog)
+	if selfDialogIdx >= 0 && selfDialogIdx < limit {
+		limit = selfDialogIdx
+	}
+	for i := limit - 1; i >= 0 && len(prevTexts) < 2; i-- {
+		if p.dialog[i].turn.Speaker == "interviewer" {
+			prevTexts = append(prevTexts, p.dialog[i].turn.Text)
+		}
+	}
+	if len(prevTexts) == 0 {
+		return text
+	}
+	prevJoined := strings.Join(prevTexts, " ")
+	prevWords := normalizeDedupWords(prevJoined)
+	if len(prevWords) == 0 {
+		return text
+	}
+
+	sentences := splitSentences(text)
+	var kept []string
+	for _, sent := range sentences {
+		nw := normalizeDedupWords(sent)
+		if len(nw) == 0 {
+			continue
+		}
+		if (len(nw) >= 5 && containsWindowOverlap(prevWords, nw, 0.80)) ||
+			isCompactTextDuplicate(prevJoined, sent, 0.70) ||
+			isClippedFragmentInTexts(prevTexts, sent) {
+			continue
+		}
+		kept = append(kept, sent)
+	}
+	return strings.Join(kept, " ")
+}
+
+func isClippedFragmentInTexts(priors []string, sent string) bool {
+	trimmed := strings.TrimSpace(sent)
+	if trimmed == "" || endsSentence(trimmed) {
+		return false
+	}
+	low := strings.ToLower(collapseSpaces(trimmed))
+	if len(low) < 10 || len(low) > 80 {
+		return false
+	}
+	for _, p := range priors {
+		pLow := strings.ToLower(collapseSpaces(p))
+		if len(pLow) > len(low) && strings.Contains(pLow, low) {
+			return true
+		}
+	}
+	return false
 }
 
 func collapseDuplicateParsedPrefix(parsed []models.InterviewTurn) []models.InterviewTurn {
@@ -311,11 +416,56 @@ func isSameNoteTurn(existing, parsed models.InterviewTurn) bool {
 	if existing.Speaker != "candidate" || parsed.Speaker != "candidate" {
 		return false
 	}
-	if !strings.HasPrefix(existing.Text, "[Note] ") {
+	parsedBody := collapseSpaces(parsed.Text)
+	if parsedBody == "" {
 		return false
 	}
-	noteBody := strings.TrimPrefix(existing.Text, "[Note] ")
-	return parsed.Text == noteBody || (parsed.Text != "" && strings.HasPrefix(noteBody, parsed.Text))
+	if strings.HasPrefix(existing.Text, "[Note] ") {
+		noteBody := collapseSpaces(strings.TrimPrefix(existing.Text, "[Note] "))
+		if parsedBody == noteBody || strings.HasPrefix(noteBody, parsedBody) {
+			return true
+		}
+		// SendNote prepends "Note: " on the PTY when the note starts with '?' or '/'.
+		escapedBody := "Note: " + noteBody
+		if parsedBody == escapedBody || strings.HasPrefix(escapedBody, parsedBody) {
+			return true
+		}
+		if strings.HasPrefix(parsedBody, "Note: ") {
+			stripped := strings.TrimPrefix(parsedBody, "Note: ")
+			if stripped == noteBody || strings.HasPrefix(noteBody, stripped) {
+				return true
+			}
+		}
+		// SendWorkspaceSnapshot records "[Note] [<lang> scratchpad]\n<raw>" and writes
+		// "[Candidate Code / Scratchpad (<lang>)]: <compact>" to the PTY.
+		if strings.HasPrefix(noteBody, "[") && strings.Contains(noteBody, "scratchpad]") &&
+			strings.HasPrefix(parsedBody, "[Candidate Code / Scratchpad (") {
+			if idx := strings.Index(parsedBody, "]: "); idx >= 0 {
+				ptyContent := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(parsedBody[idx+3:]), "...[truncated]"))
+				if ptyContent == "" {
+					return true
+				}
+				if spIdx := strings.Index(noteBody, "scratchpad]"); spIdx >= 0 {
+					rawNorm := collapseSpaces(strings.ReplaceAll(strings.TrimSpace(noteBody[spIdx+len("scratchpad]"):]), "\n", " ; "))
+					if strings.HasPrefix(rawNorm, ptyContent) || strings.HasPrefix(ptyContent, rawNorm) {
+						return true
+					}
+				}
+			}
+		}
+		return false
+	}
+	if strings.HasPrefix(existing.Text, "[Memory Anchor] ") {
+		anchorBody := collapseSpaces(strings.TrimPrefix(existing.Text, "[Memory Anchor] "))
+		const prefix = "[Candidate Context Anchor — Remember and probe deeper on this]: "
+		fullPTY := prefix + anchorBody
+		if parsedBody == anchorBody || strings.HasPrefix(anchorBody, parsedBody) ||
+			parsedBody == fullPTY || strings.HasPrefix(fullPTY, parsedBody) ||
+			strings.HasPrefix(parsedBody, "[Candidate Context Anchor") {
+			return true
+		}
+	}
+	return false
 }
 
 func turnsMatchForAlign(a, b models.InterviewTurn) bool {
@@ -365,7 +515,9 @@ func (p *transcriptParser) extractConversationLines(lines []string) []string {
 				low := strings.ToLower(strings.TrimSpace(lines[j]))
 				if low == ">" || low == "❯" || strings.HasPrefix(low, "> auto mode:") ||
 					strings.Contains(low, "? for shortcuts") || strings.Contains(low, "● live ") ||
-					strings.Contains(low, "esc to cancel") || strings.HasPrefix(low, "> /") {
+					strings.Contains(low, "esc to cancel") || strings.HasPrefix(low, "> /") ||
+					strings.Contains(low, "press up to edit queued messages") ||
+					strings.Contains(low, "(alt+m to send immediately)") {
 					hasFooter = true
 					break
 				}
@@ -396,6 +548,13 @@ func (p *transcriptParser) extractConversationLines(lines []string) []string {
 			appendBlankBoundary()
 			continue
 		}
+		if idx := strings.Index(line, "▸ "); idx >= 0 {
+			line = strings.TrimSpace(line[:idx])
+			if line == "" {
+				appendBlankBoundary()
+				continue
+			}
+		}
 		// Skip lines that were already on screen before voice_live started
 		// (only relevant once the "started voice chat" anchor scrolls off the top).
 		if startIdx == 0 && p.preVoiceLines[line] {
@@ -424,16 +583,32 @@ func parseScreenTurns(lines []string, screenCols int) (turns []models.InterviewT
 	}
 	inCandidate := false
 	prevCandidateRawLen := 0
+	pendingEndSuffix := ""
 
 	for _, line := range lines {
 		if strings.TrimSpace(line) == "" {
 			inCandidate = false
 			prevCandidateRawLen = 0
+			pendingEndSuffix = ""
 			continue
 		}
-		if strings.Contains(line, endInterviewMarker) {
+		if pendingEndSuffix != "" {
+			trimmedSuf := strings.TrimLeft(strings.TrimSpace(line), "●◆• ")
+			if strings.HasPrefix(strings.ToUpper(trimmedSuf), pendingEndSuffix) {
+				line = strings.TrimSpace(trimmedSuf[len(pendingEndSuffix):])
+			}
+			pendingEndSuffix = ""
+			if line == "" {
+				inCandidate = false
+				prevCandidateRawLen = 0
+				continue
+			}
+		}
+		cleanedMarkerLine, missingSuffix, foundEnd := stripAndDetectEndMarker(line)
+		if foundEnd {
 			endRequested = true
-			line = strings.TrimSpace(strings.ReplaceAll(line, endInterviewMarker, ""))
+			pendingEndSuffix = missingSuffix
+			line = cleanedMarkerLine
 			if line == "" {
 				inCandidate = false
 				prevCandidateRawLen = 0
@@ -475,7 +650,7 @@ func parseScreenTurns(lines []string, screenCols int) (turns []models.InterviewT
 			inCandidate = false
 			prevCandidateRawLen = 0
 			body := collapseSpaces(trimmed[12:])
-			if body != "" {
+			if body != "" && !isVoiceNarrationSentence(body) {
 				turns = append(turns, models.InterviewTurn{Speaker: "interviewer", Text: body})
 			}
 			continue
@@ -500,7 +675,17 @@ func parseScreenTurns(lines []string, screenCols int) (turns []models.InterviewT
 		inCandidate = false
 		prevCandidateRawLen = 0
 
+		if isVoiceNarrationSentence(cleaned) {
+			continue
+		}
+		if strings.HasPrefix(cleaned, "Note: ") {
+			continue
+		}
+
 		if len(turns) > 0 && turns[len(turns)-1].Speaker == "interviewer" {
+			if isClippedFragmentInTexts([]string{turns[len(turns)-1].Text}, cleaned) {
+				continue
+			}
 			turns[len(turns)-1].Text += " " + cleaned
 		} else {
 			turns = append(turns, models.InterviewTurn{Speaker: "interviewer", Text: cleaned})
@@ -628,6 +813,11 @@ func isTUIChromeLine(line string) bool {
 		"direct voice execution rule",
 		"voice mode handoff rule",
 		"non-answer / refusal escalation",
+		"no internal thoughts or narration aloud",
+		"voice interview opening, stt patience",
+		"press up to edit queued messages",
+		"(alt+m to send immediately)",
+		"auto · gemini",
 		"--- setup context ---",
 		"authorized exact file paths",
 		"for this setup turn only, reply with",
@@ -645,6 +835,7 @@ func isTUIChromeLine(line string) bool {
 	}
 	if strings.HasPrefix(lower, "/voi") || strings.HasPrefix(lower, "> /voice") ||
 		strings.HasPrefix(lower, "/voice") || strings.HasPrefix(lower, "> /exit") ||
+		strings.HasPrefix(lower, "▸") ||
 		strings.HasPrefix(lower, "⎿") || strings.HasPrefix(lower, "└") ||
 		strings.HasPrefix(lower, "listening ·") {
 		return true
@@ -733,13 +924,66 @@ var contractionReplacements = map[string]string{
 	"won't":     "will not",
 }
 
+func stripAndDetectEndMarker(s string) (cleaned string, missingSuffix string, found bool) {
+	cleaned = s
+	if strings.Contains(cleaned, endInterviewMarker) {
+		found = true
+		cleaned = strings.ReplaceAll(cleaned, endInterviewMarker, "")
+	}
+	if splitEndMarkerRe.MatchString(cleaned) {
+		found = true
+		cleaned = splitEndMarkerRe.ReplaceAllString(cleaned, "")
+	}
+	if loc := clippedEndMarkerRe.FindStringIndex(cleaned); loc != nil {
+		found = true
+		frag := strings.TrimSpace(cleaned[loc[0]:loc[1]])
+		upperFrag := strings.ToUpper(frag)
+		if strings.HasPrefix(endInterviewMarker, upperFrag) && len(upperFrag) < len(endInterviewMarker) {
+			missingSuffix = endInterviewMarker[len(upperFrag):]
+		}
+		cleaned = cleaned[:loc[0]]
+	}
+	return strings.TrimSpace(cleaned), missingSuffix, found
+}
+
+// IsExplicitCandidateEndRequest reports whether a candidate turn is a direct,
+// unambiguous instruction to end/stop the mock interview session.
+func IsExplicitCandidateEndRequest(text string) bool {
+	cleaned := strings.TrimSpace(text)
+	cleaned = strings.TrimPrefix(cleaned, "[Note] ")
+	cleaned = strings.TrimSpace(cleaned)
+	if cleaned == "" || len(strings.Fields(cleaned)) > 10 {
+		return false
+	}
+	hasQ := strings.HasSuffix(cleaned, "?")
+	cleaned = strings.TrimRight(cleaned, ".!?,;:")
+	cleaned = collapseSpaces(cleaned)
+	if cleaned == "" {
+		return false
+	}
+	if hasQ {
+		low := strings.ToLower(cleaned)
+		if !strings.HasPrefix(low, "can we ") &&
+			!strings.HasPrefix(low, "could we ") &&
+			!strings.HasPrefix(low, "please can we ") &&
+			!strings.HasPrefix(low, "please could we ") {
+			return false
+		}
+	}
+	return candidateEndRequestRe.MatchString(cleaned)
+}
+
 // dedupInterviewerText strips spoken TTS repetitions emitted by agy's voice layer
 // directly after the main agent's response while preserving unique sentences.
 func dedupInterviewerText(text string) (string, bool) {
 	sentences := splitSentences(text)
 	if len(sentences) <= 1 {
-		if len(sentences) == 1 && isVoiceNarrationSentence(sentences[0]) {
-			return "", false
+		if len(sentences) == 1 {
+			s0 := leadingVoiceNarrationPrefixRe.ReplaceAllString(strings.TrimSpace(sentences[0]), "$1")
+			if isVoiceNarrationSentence(s0) {
+				return "", false
+			}
+			return s0, false
 		}
 		return text, false
 	}
@@ -752,6 +996,7 @@ func dedupInterviewerText(text string) (string, bool) {
 	superseded := false
 
 	for idx, sent := range sentences {
+		sent = leadingVoiceNarrationPrefixRe.ReplaceAllString(strings.TrimSpace(sent), "$1")
 		if isVoiceNarrationSentence(sent) {
 			continue
 		}
@@ -774,6 +1019,8 @@ func dedupInterviewerText(text string) (string, bool) {
 				isDup = true
 			} else if len(normWords) >= 3 && matchesPriorSentenceOpener(keptSentencesWords, normWords) {
 				isDup = true
+			} else if isClippedFragmentInTexts(kept, sent) {
+				isDup = true
 			}
 		} else {
 			threshold := 5
@@ -791,10 +1038,10 @@ func dedupInterviewerText(text string) (string, bool) {
 			continue
 		}
 
-		// If Voice Live spoke a preliminary question before the main agent's formal
-		// interview welcome ("Hello <name>, welcome to your ... interview"), supersede
+		// If Voice Live spoke a preliminary filler or question before the main agent's formal
+		// interview welcome ("Hello <name>, welcome to the/your ... interview"), supersede
 		// the preliminary filler so only one cohesive opening remains.
-		if sawQuestion && isFreshInterviewWelcome(sent) {
+		if (sawQuestion || len(kept) > 0) && isFreshInterviewWelcome(sent) {
 			kept = nil
 			keptWords = nil
 			keptSentencesWords = nil

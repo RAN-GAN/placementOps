@@ -21,6 +21,7 @@ import {
   Paperclip,
   Play,
   Plus,
+  Radio,
   RefreshCw,
   Send,
   Settings2,
@@ -29,6 +30,8 @@ import {
   Trash2,
   TrendingUp,
   User,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import {
   CandidateProfile,
@@ -58,9 +61,17 @@ import {
   setInterviewMuted,
   stopInterviewSession,
   streamInterviewTurn,
+  submitInterviewAudioTurn,
   uploadFiles,
 } from '../lib/api';
-import { useVoiceControls } from '../lib/useVoiceControls';
+import {
+  AudioCaptureSession,
+  isSpeechSynthesisSupported,
+  speakTextAloud,
+  startAudioCapture,
+  stopSpeechAloud,
+} from '../lib/audioRecorder';
+import { isEditableTarget, useVoiceControls } from '../lib/useVoiceControls';
 import { HoldToTalkButton, MicMuteButton, VoiceInputModeToggle } from './VoiceMicControls';
 import { AttachmentPills } from './AttachmentPills';
 import { defaultWorkspaceTemplate, InterviewCodePad } from './InterviewCodePad';
@@ -503,7 +514,7 @@ export const MockInterviewView: React.FC<MockInterviewViewProps> = ({
 
   const [selectedDriveId, setSelectedDriveId] = useState<number>(requestedDriveId || 0);
   const [interviewFocus, setInterviewFocus] = useState<string>(FOCUS_OPTIONS[0]);
-  const [sessionMode, setSessionMode] = useState<'voice' | 'text'>('voice');
+  const [sessionMode, setSessionMode] = useState<'voice' | 'recorded' | 'text'>('voice');
   const [customCompany, setCustomCompany] = useState('');
   const [customRole, setCustomRole] = useState('');
   const [includeProfile, setIncludeProfile] = useState<boolean>(Boolean(profile));
@@ -519,10 +530,15 @@ export const MockInterviewView: React.FC<MockInterviewViewProps> = ({
   const [authorizedPathsText, setAuthorizedPathsText] = useState('');
 
   const [sessionId, setSessionId] = useState<string | null>(null);
-  const [activeMode, setActiveMode] = useState<'voice' | 'text'>('voice');
+  const [activeMode, setActiveMode] = useState<'voice' | 'recorded' | 'text'>('voice');
   const [sessionState, setSessionState] = useState<InterviewState>('stopped');
   const [turnState, setTurnState] = useState<InterviewTurnState>('');
   const [micMuted, setMicMuted] = useState(false);
+  const [isRecordingAnswer, setIsRecordingAnswer] = useState(false);
+  const [uploadingAudio, setUploadingAudio] = useState(false);
+  const [recElapsed, setRecElapsed] = useState(0);
+  const [recLevel, setRecLevel] = useState(0);
+  const [speakReplies, setSpeakReplies] = useState(true);
   const [voiceUnavailableWarn, setVoiceUnavailableWarn] = useState(false);
   const [turns, setTurns] = useState<InterviewTurn[]>([]);
   const [streamingText, setStreamingText] = useState('');
@@ -550,10 +566,12 @@ export const MockInterviewView: React.FC<MockInterviewViewProps> = ({
   const transcriptEndRef = useRef<HTMLDivElement | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const abortTextRef = useRef<AbortController | null>(null);
+  const captureRef = useRef<AudioCaptureSession | null>(null);
+  const speakRepliesRef = useRef(true);
   const sessionIdRef = useRef<string | null>(null);
   const micMutedRef = useRef(false);
   const appliedInitialPttRef = useRef(false);
-  const inputModeRef = useRef<'open_mic' | 'push_to_talk'>('open_mic');
+  const inputModeRef = useRef<'open_mic' | 'push_to_talk'>('push_to_talk');
 
   useEffect(() => {
     sessionIdRef.current = sessionId;
@@ -562,6 +580,13 @@ export const MockInterviewView: React.FC<MockInterviewViewProps> = ({
   useEffect(() => {
     micMutedRef.current = micMuted;
   }, [micMuted]);
+
+  useEffect(() => {
+    speakRepliesRef.current = speakReplies;
+    if (!speakReplies) {
+      stopSpeechAloud();
+    }
+  }, [speakReplies]);
 
   const sendMuteState = useCallback((nextMuted: boolean) => {
     const id = sessionIdRef.current;
@@ -578,6 +603,7 @@ export const MockInterviewView: React.FC<MockInterviewViewProps> = ({
 
   const voiceControls = useVoiceControls({
     enabled: isLiveVoiceActive,
+    defaultInputMode: 'push_to_talk',
     spacePttPolicy: 'ptt_or_muted',
     isMuted: micMuted,
     onPttStart: () => {
@@ -637,7 +663,7 @@ export const MockInterviewView: React.FC<MockInterviewViewProps> = ({
         setSessionId(next.active_session_id);
       }
       if (!next.pty_supported || !next.available) {
-        setSessionMode((prev) => (prev === 'voice' ? 'text' : prev));
+        setSessionMode((prev) => (prev === 'voice' ? 'recorded' : prev));
       }
       if (refresh) {
         if (!next.available) {
@@ -859,12 +885,26 @@ export const MockInterviewView: React.FC<MockInterviewViewProps> = ({
     return () => {
       window.removeEventListener('beforeunload', onBeforeUnload);
       abortTextRef.current?.abort();
+      captureRef.current?.cancel();
+      stopSpeechAloud();
     };
   }, []);
 
+  useEffect(() => {
+    if (!isRecordingAnswer) {
+      setRecElapsed(0);
+      setRecLevel(0);
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setRecElapsed((s) => s + 1);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [isRecordingAnswer]);
+
   const runTextTurn = async (
     targetSessionId: string,
-    opts: { message?: string; start?: boolean; includeWorkspace?: boolean },
+    opts: { message?: string; start?: boolean; includeWorkspace?: boolean; speakReply?: boolean },
   ) => {
     setStreamingTurn(true);
     setStreamingText('');
@@ -887,8 +927,12 @@ export const MockInterviewView: React.FC<MockInterviewViewProps> = ({
             if (event === 'text' && data?.text) {
               setStreamingText((prev) => prev + String(data.text));
             } else if (event === 'turn' && data?.turn) {
-              setTurns((prev) => mergeTranscriptTurn(prev, data.turn as InterviewTurn));
+              const turn = data.turn as InterviewTurn;
+              setTurns((prev) => mergeTranscriptTurn(prev, turn));
               setStreamingText('');
+              if (opts.speakReply && speakRepliesRef.current && turn.speaker === 'interviewer' && turn.text) {
+                speakTextAloud(turn.text);
+              }
             } else if (event === 'error' && data?.message) {
               setBanner({ kind: 'error', text: String(data.message) });
             } else if (event === 'done' && data?.ended) {
@@ -909,6 +953,96 @@ export const MockInterviewView: React.FC<MockInterviewViewProps> = ({
       setTurnState((prev) => (prev === 'thinking' ? 'listening' : prev));
     }
   };
+
+  const startRecordedAnswer = useCallback(async () => {
+    if (isRecordingAnswer || uploadingAudio || streamingTurn || sessionState === 'stopping') return;
+    setBanner(null);
+    stopSpeechAloud();
+    try {
+      const capture = await startAudioCapture({ onLevel: setRecLevel });
+      captureRef.current = capture;
+      setRecElapsed(0);
+      setIsRecordingAnswer(true);
+    } catch (err: unknown) {
+      setBanner({
+        kind: 'error',
+        text: err instanceof Error ? err.message : 'Could not access microphone.',
+      });
+    }
+  }, [isRecordingAnswer, uploadingAudio, streamingTurn, sessionState]);
+
+  const cancelRecordedAnswer = useCallback(() => {
+    captureRef.current?.cancel();
+    captureRef.current = null;
+    setIsRecordingAnswer(false);
+    setRecElapsed(0);
+    setRecLevel(0);
+  }, []);
+
+  const stopAndSendRecordedAnswer = useCallback(async () => {
+    const capture = captureRef.current;
+    const id = sessionIdRef.current;
+    if (!capture || !id) return;
+    captureRef.current = null;
+    setIsRecordingAnswer(false);
+    setRecLevel(0);
+    setUploadingAudio(true);
+    setTurnState('thinking');
+    try {
+      const captured = await capture.stop();
+      URL.revokeObjectURL(captured.previewUrl);
+      const res = await submitInterviewAudioTurn(
+        id,
+        captured.blob,
+        captured.filename,
+        captured.durationSec,
+        workspaceOpen ? workspaceText : undefined,
+        workspaceLang,
+      );
+      setTurns((prev) => {
+        let next = mergeTranscriptTurn(prev, res.candidate_turn);
+        if (res.interviewer_turn) {
+          next = mergeTranscriptTurn(next, res.interviewer_turn);
+        }
+        return next;
+      });
+      if (speakRepliesRef.current && res.interviewer_turn?.text) {
+        speakTextAloud(res.interviewer_turn.text);
+      }
+      if (res.ended) {
+        setSessionState('stopped');
+        setTurnState('');
+      } else {
+        setTurnState('listening');
+      }
+    } catch (err: unknown) {
+      setBanner({
+        kind: 'error',
+        text: err instanceof Error ? err.message : 'Could not transcribe recorded answer.',
+      });
+      setTurnState('listening');
+    } finally {
+      setUploadingAudio(false);
+    }
+  }, [workspaceOpen, workspaceText, workspaceLang]);
+
+  useEffect(() => {
+    if (!isActiveSession || activeMode !== 'recorded') return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+      if (isEditableTarget(e.target)) return;
+      if (e.code === 'Space' || e.key === ' ') {
+        e.preventDefault();
+        if (isRecordingAnswer) {
+          void stopAndSendRecordedAnswer();
+        } else {
+          void startRecordedAnswer();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isActiveSession, activeMode, isRecordingAnswer, startRecordedAnswer, stopAndSendRecordedAnswer]);
 
   const handleUpload = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
@@ -972,9 +1106,12 @@ export const MockInterviewView: React.FC<MockInterviewViewProps> = ({
       setActiveMode(chosenMode);
       setSessionState(res.state);
       setSessionId(res.session_id);
-      if (chosenMode === 'text') {
+      if (chosenMode === 'text' || chosenMode === 'recorded') {
+        const shouldSpeak = chosenMode === 'recorded';
+        setSpeakReplies(shouldSpeak);
+        speakRepliesRef.current = shouldSpeak;
         setLiveStartedAt(Date.now());
-        void runTextTurn(res.session_id, { start: true });
+        void runTextTurn(res.session_id, { start: true, speakReply: shouldSpeak });
       }
       void loadStatus(false);
     } catch (err: unknown) {
@@ -989,13 +1126,15 @@ export const MockInterviewView: React.FC<MockInterviewViewProps> = ({
     if (!sessionId || stopping) return;
     setStopping(true);
     setSessionState('stopping');
+    cancelRecordedAnswer();
+    stopSpeechAloud();
     try {
       if (activeMode === 'voice' && wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
         wsRef.current.send(JSON.stringify({ type: 'stop' }));
       } else {
         abortTextRef.current?.abort();
         await stopInterviewSession(sessionId);
-        if (activeMode === 'text') {
+        if (activeMode === 'text' || activeMode === 'recorded') {
           setSessionState('stopped');
           setStopping(false);
         }
@@ -1011,16 +1150,20 @@ export const MockInterviewView: React.FC<MockInterviewViewProps> = ({
   const handleSendNote = async (e?: React.FormEvent) => {
     e?.preventDefault();
     const text = noteInput.trim();
-    if (!text || !sessionId || sendingNote || streamingTurn) return;
+    if (!text || !sessionId || sendingNote || streamingTurn || uploadingAudio) return;
     setNoteInput('');
-    if (activeMode === 'text') {
+    if (activeMode === 'text' || activeMode === 'recorded') {
       const optimistic: InterviewTurn = {
         speaker: 'candidate',
         text,
         timestamp: Date.now(),
       };
       setTurns((prev) => [...prev, optimistic]);
-      await runTextTurn(sessionId, { message: text, includeWorkspace: workspaceOpen });
+      await runTextTurn(sessionId, {
+        message: text,
+        includeWorkspace: workspaceOpen,
+        speakReply: activeMode === 'recorded',
+      });
       return;
     }
 
@@ -1039,14 +1182,18 @@ export const MockInterviewView: React.FC<MockInterviewViewProps> = ({
   };
 
   const handleSendWorkspace = async () => {
-    if (!sessionId || !workspaceText.trim() || sendingWorkspace || streamingTurn) return;
-    if (activeMode === 'text') {
+    if (!sessionId || !workspaceText.trim() || sendingWorkspace || streamingTurn || uploadingAudio) return;
+    if (activeMode === 'text' || activeMode === 'recorded') {
       const msg = `Shared updated ${workspaceLang} scratchpad for review.`;
       setTurns((prev) => [
         ...prev,
         { speaker: 'candidate', text: `[Note] [${workspaceLang} scratchpad]\n${workspaceText.trim()}`, timestamp: Date.now() },
       ]);
-      await runTextTurn(sessionId, { message: msg, includeWorkspace: true });
+      await runTextTurn(sessionId, {
+        message: msg,
+        includeWorkspace: true,
+        speakReply: activeMode === 'recorded',
+      });
       return;
     }
 
@@ -1167,7 +1314,7 @@ export const MockInterviewView: React.FC<MockInterviewViewProps> = ({
   });
 
   const voiceAvailable = Boolean(status?.available && status?.pty_supported);
-  const canStart = Boolean(!starting && !isActiveSession && (sessionMode === 'text' || voiceAvailable));
+  const canStart = Boolean(!starting && !isActiveSession && (sessionMode === 'text' || sessionMode === 'recorded' || voiceAvailable));
   const defaultResume = status?.default_resume;
 
   const activeTargetTitle = selectedDrive
@@ -1206,7 +1353,7 @@ export const MockInterviewView: React.FC<MockInterviewViewProps> = ({
                 <span>Interview Evaluation</span>
                 <span>·</span>
                 <span className="normal-case tracking-normal text-ink-3">
-                  {rec?.mode === 'text' ? 'Text + Code' : 'Live Voice'}
+                  {rec?.mode === 'recorded' ? 'Voice (Turn-Based)' : rec?.mode === 'text' ? 'Text + Code' : 'Live Voice'}
                 </span>
                 {rec?.started_at && (
                   <>
@@ -1584,17 +1731,23 @@ export const MockInterviewView: React.FC<MockInterviewViewProps> = ({
                           : 'bg-ok'
                       }`}
                     />
-                    {turnState === 'thinking'
-                      ? 'Interviewer Thinking…'
+                    {turnState === 'thinking' || uploadingAudio
+                      ? uploadingAudio
+                        ? 'Transcribing & Thinking…'
+                        : 'Interviewer Thinking…'
                       : turnState === 'speaking'
                         ? 'Interviewer Speaking'
-                        : activeMode === 'voice' && sessionState === 'voice_live' && micMuted
-                          ? voiceControls.inputMode === 'push_to_talk'
-                            ? 'Hold Space to Speak'
-                            : 'Mic Muted'
-                          : voiceControls.pttActive
-                            ? 'Push-to-Talk Live'
-                            : activeMeta.label}
+                        : activeMode === 'recorded' && isRecordingAnswer
+                          ? `Recording ${formatDuration(recElapsed)}`
+                          : activeMode === 'voice' && sessionState === 'voice_live' && micMuted
+                            ? voiceControls.inputMode === 'push_to_talk'
+                              ? 'Hold Space to Speak'
+                              : 'Mic Muted'
+                            : voiceControls.pttActive
+                              ? 'Push-to-Talk Live'
+                              : activeMode === 'recorded'
+                                ? 'Voice (Turn-Based)'
+                                : activeMeta.label}
                   </span>
                 ) : (
                   <span className="inline-flex items-center gap-1.5 rounded-control border border-hair-strong bg-card px-2 py-0.5 text-[11px] font-medium text-ink-2">
@@ -1611,15 +1764,33 @@ export const MockInterviewView: React.FC<MockInterviewViewProps> = ({
                 <span className="text-[12px] text-ink-3 hidden sm:inline">· {interviewFocus}</span>
               </div>
               <p className="text-[12px] text-ink-2 truncate">
-                {activeMode === 'voice' && sessionState === 'voice_live' && voiceControls.inputMode === 'push_to_talk'
-                  ? 'Push to Talk active — hold Spacebar (when not typing) or Hold to Talk to speak.'
-                  : activeMode === 'voice' && sessionState === 'voice_live' && micMuted
-                    ? 'Microphone muted — click Mute (M) or hold Spacebar to speak.'
-                    : activeMeta.sub}
+                {activeMode === 'recorded'
+                  ? isRecordingAnswer
+                    ? 'Recording full answer (no 1s cutoff) — press Space or Stop & Send when finished.'
+                    : 'Click Record Answer or press Spacebar to speak uninterrupted — pause to think anytime.'
+                  : activeMode === 'voice' && sessionState === 'voice_live' && voiceControls.inputMode === 'push_to_talk'
+                    ? 'Push to Talk active — hold Spacebar (when not typing) or Hold to Talk to speak.'
+                    : activeMode === 'voice' && sessionState === 'voice_live' && micMuted
+                      ? 'Microphone muted — click Mute (M) or hold Spacebar to speak.'
+                      : activeMode === 'voice' && sessionState === 'voice_live' && voiceControls.inputMode === 'open_mic'
+                        ? 'Open Mic active — switch to Push to Talk (Space) if Gemini Live interrupts short pauses.'
+                        : activeMeta.sub}
               </p>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              {activeMode === 'recorded' && isSpeechSynthesisSupported() && (
+                <Button
+                  type="button"
+                  variant={speakReplies ? 'secondary' : 'ghost'}
+                  size="sm"
+                  onClick={() => setSpeakReplies((v) => !v)}
+                  title={speakReplies ? 'Mute spoken interviewer replies' : 'Read interviewer replies aloud'}
+                >
+                  {speakReplies ? <Volume2 className="h-3.5 w-3.5 text-ok" /> : <VolumeX className="h-3.5 w-3.5" />}
+                  {speakReplies ? 'Voice On' : 'Voice Off'}
+                </Button>
+              )}
               {activeMode === 'voice' && (
                 <>
                   <MicMuteButton
@@ -1739,6 +1910,50 @@ export const MockInterviewView: React.FC<MockInterviewViewProps> = ({
               </div>
 
               <form onSubmit={handleSendNote} className="flex-none border-t border-hair bg-panel px-3.5 py-2.5 flex flex-wrap items-end gap-2">
+                {activeMode === 'recorded' && (
+                  <div className="flex items-center gap-2">
+                    {isRecordingAnswer ? (
+                      <>
+                        <Button
+                          type="button"
+                          variant="danger"
+                          size="lg"
+                          onClick={() => void stopAndSendRecordedAnswer()}
+                          title="Finish recording and send answer (Space)"
+                        >
+                          <Square className="h-3 w-3 fill-current" />
+                          <span>Stop &amp; Send ({formatDuration(recElapsed)})</span>
+                          <span
+                            className="ml-1 inline-block h-2 w-2 rounded-full bg-current transition-transform"
+                            style={{ transform: `scale(${1 + recLevel * 0.6})` }}
+                          />
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="lg"
+                          onClick={cancelRecordedAnswer}
+                          title="Discard recording"
+                        >
+                          Cancel
+                        </Button>
+                      </>
+                    ) : (
+                      <Button
+                        type="button"
+                        variant="primary"
+                        size="lg"
+                        loading={uploadingAudio}
+                        disabled={streamingTurn || sessionState === 'stopping'}
+                        onClick={() => void startRecordedAnswer()}
+                        title="Record your full spoken answer without 1s cutoff (Space)"
+                      >
+                        <Mic className="h-3.5 w-3.5" />
+                        <span>{uploadingAudio ? 'Transcribing…' : 'Record Answer'}</span>
+                      </Button>
+                    )}
+                  </div>
+                )}
                 {activeMode === 'voice' &&
                   sessionState === 'voice_live' &&
                   (voiceControls.inputMode === 'push_to_talk' || micMuted) && (
@@ -1760,23 +1975,47 @@ export const MockInterviewView: React.FC<MockInterviewViewProps> = ({
                       void handleSendNote();
                     }
                   }}
-                  disabled={sendingNote || streamingTurn || sessionState === 'stopping'}
+                  disabled={sendingNote || streamingTurn || uploadingAudio || sessionState === 'stopping'}
                   placeholder={
                     activeMode === 'text'
                       ? 'Type your answer, complexity analysis, or clarifying question… (Enter to send)'
-                      : 'Send a written clarification or note to the interviewer…'
+                      : activeMode === 'recorded'
+                        ? 'Or type a clarification / note… (Press Space outside box to record voice)'
+                        : 'Send a written clarification or note to the interviewer…'
                   }
                   className="flex-1 min-h-[38px] max-h-28 resize-none px-3 py-2 rounded-control border border-hair bg-canvas text-[12.5px] text-ink placeholder:text-ink-4 outline-none focus:border-hair-strong focus:bg-card disabled:opacity-50"
                 />
                 <Button
                   type="submit"
-                  variant="primary"
+                  variant={activeMode === 'recorded' ? 'secondary' : 'primary'}
                   size="lg"
-                  disabled={!noteInput.trim() || sendingNote || streamingTurn || sessionState === 'stopping'}
+                  disabled={!noteInput.trim() || sendingNote || streamingTurn || uploadingAudio || sessionState === 'stopping'}
                 >
                   <Send className="h-3.5 w-3.5" />
                   Send
                 </Button>
+                {activeMode === 'voice' && sessionState === 'voice_live' && (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="lg"
+                    disabled={sendingNote}
+                    title="Nudge the interviewer to ask the next deep follow-up question if it paused after praise"
+                    onClick={() => {
+                      if (!sessionId) return;
+                      setSendingNote(true);
+                      const nudge = 'Please ask your next follow-up question.';
+                      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+                        wsRef.current.send(JSON.stringify({ type: 'note', text: nudge }));
+                        setSendingNote(false);
+                      } else {
+                        void sendInterviewNote(sessionId, nudge).finally(() => setSendingNote(false));
+                      }
+                    }}
+                  >
+                    Next Q
+                  </Button>
+                )}
               </form>
             </section>
           </div>
@@ -1959,11 +2198,23 @@ export const MockInterviewView: React.FC<MockInterviewViewProps> = ({
                 <section className="rounded-card border border-hair bg-panel p-4 sm:p-5 space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <h2 className="text-[14px] font-semibold tracking-[-0.015em] text-ink">Interview Setup</h2>
-                    <div className="inline-flex items-center rounded-control border border-hair bg-canvas p-0.5">
+                    <div className="inline-flex flex-wrap items-center rounded-control border border-hair bg-canvas p-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setSessionMode('recorded')}
+                        title="Record complete spoken answers without 1-second VAD cutoffs"
+                        className={`h-7 px-3 rounded-[4px] text-[12px] inline-flex items-center gap-1.5 transition-colors ${
+                          sessionMode === 'recorded' ? 'bg-elevated text-ink font-medium' : 'text-ink-3 hover:text-ink'
+                        }`}
+                      >
+                        <Radio className="h-3 w-3" />
+                        Voice (Turn-Based)
+                      </button>
                       <button
                         type="button"
                         onClick={() => setSessionMode('voice')}
                         disabled={!voiceAvailable}
+                        title="Real-time Gemini Live audio via agy /voice live (Push to Talk)"
                         className={`h-7 px-3 rounded-[4px] text-[12px] inline-flex items-center gap-1.5 transition-colors disabled:opacity-40 ${
                           sessionMode === 'voice' ? 'bg-elevated text-ink font-medium' : 'text-ink-3 hover:text-ink'
                         }`}
@@ -2189,9 +2440,11 @@ export const MockInterviewView: React.FC<MockInterviewViewProps> = ({
                       <li className="flex gap-2">
                         <span className="mt-2 h-1 w-1 rounded-full bg-ink-3 shrink-0" />
                         <span>
-                          {sessionMode === 'voice'
-                            ? 'Spoken live interview with written note & code snapshot support.'
-                            : 'Fast text + code round via persistent interviewer context (no mic needed).'}
+                          {sessionMode === 'recorded'
+                            ? 'Turn-based voice recording — speak full answers with zero 1s VAD cutoff, plus spoken replies.'
+                            : sessionMode === 'voice'
+                              ? 'Real-time Gemini Live voice (Push to Talk) with written note & code snapshot support.'
+                              : 'Fast text + code round via persistent interviewer context (no mic needed).'}
                         </span>
                       </li>
                       <li className="flex gap-2">
@@ -2220,7 +2473,13 @@ export const MockInterviewView: React.FC<MockInterviewViewProps> = ({
                     className="w-full h-10"
                   >
                     <Play className="h-4 w-4" />
-                    <span>{sessionMode === 'voice' ? 'Start Live Interview' : 'Start Text + Code Interview'}</span>
+                    <span>
+                      {sessionMode === 'recorded'
+                        ? 'Start Turn-Based Voice Interview'
+                        : sessionMode === 'voice'
+                          ? 'Start Live Interview'
+                          : 'Start Text + Code Interview'}
+                    </span>
                   </Button>
                 </div>
               </div>

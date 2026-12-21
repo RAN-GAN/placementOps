@@ -64,8 +64,9 @@ type outputAnalyzer struct {
 	quotaEmitted  bool
 	voiceStarting bool
 	voiceEmitted  bool
-	voiceStopped  bool
-	lastTurnState string
+	voiceStopped   bool
+	sawQueuedHint  bool
+	lastTurnState  string
 	lastMuted     *bool
 	transcript    *transcriptParser
 }
@@ -108,6 +109,7 @@ func (a *outputAnalyzer) feed(raw []byte) (events []Event, needsTrustConfirm boo
 		a.inLoginMenu = false
 	}
 
+	a.sawQueuedHint = containsAny(chunkLower, "(alt+m to send immediately)", "press up to edit queued messages")
 	if containsAny(chunkLower, "generating", "esc to cancel") {
 		a.sawSignedIn = true
 		a.isGenerating = true
@@ -222,8 +224,16 @@ func (a *outputAnalyzer) feed(raw []byte) (events []Event, needsTrustConfirm boo
 		)
 	}
 
-	if !a.voiceStopped && containsAny(chunkLower, "stopped voice chat") {
+	if !a.voiceStopped && containsAny(chunkLower, "stopped voice chat", "voice chat ended", "live mode disconnected") {
 		a.voiceStopped = true
+		if a.voiceEmitted {
+			events = append(events, Event{
+				Type:      "warning",
+				Code:      "voice_unavailable",
+				Message:   "Live voice connection dropped. Click Reconnect Voice or continue in the thread below.",
+				Timestamp: now,
+			})
+		}
 	}
 
 	if a.transcript == nil {
@@ -286,6 +296,14 @@ func (a *outputAnalyzer) feed(raw []byte) (events []Event, needsTrustConfirm boo
 	}
 
 	return events, needsTrustConfirm, endRequested
+}
+
+// resetVoiceForReconnect clears transient voice-mode flags before re-issuing `/voice live`.
+func (a *outputAnalyzer) resetVoiceForReconnect() {
+	a.voiceStarting = false
+	a.voiceEmitted = false
+	a.voiceStopped = false
+	a.lastTurnState = ""
 }
 
 // readyToTriggerVoice reports whether agy has finished auth/trust/turn-1 and

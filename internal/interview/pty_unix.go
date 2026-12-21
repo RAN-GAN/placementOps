@@ -24,8 +24,8 @@ type unixPTY struct {
 	closeOnce sync.Once
 }
 
-func startPTY(binary, dir string, env []string, cols, rows uint16) (ptyProcess, error) {
-	cmd := exec.Command(binary)
+func startPTY(binary, dir string, env []string, cols, rows uint16, args ...string) (ptyProcess, error) {
+	cmd := exec.Command(binary, args...)
 	cmd.Dir = dir
 	cmd.Env = env
 

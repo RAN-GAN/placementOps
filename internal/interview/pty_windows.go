@@ -54,7 +54,7 @@ func clampCoord(v uint16, def int16) int16 {
 	return int16(v)
 }
 
-func startPTY(binary, dir string, env []string, cols, rows uint16) (ptyProcess, error) {
+func startPTY(binary, dir string, env []string, cols, rows uint16, args ...string) (ptyProcess, error) {
 	if ok, msg := ptySupported(); !ok {
 		return nil, errors.New(msg)
 	}
@@ -118,6 +118,11 @@ func startPTY(binary, dir string, env []string, cols, rows uint16) (ptyProcess, 
 
 	var appNamePtr *uint16
 	var cmdLineStr string
+	var escapedArgs strings.Builder
+	for _, a := range args {
+		escapedArgs.WriteByte(' ')
+		escapedArgs.WriteString(windows.EscapeArg(a))
+	}
 	ext := strings.ToLower(filepath.Ext(binary))
 	if ext == ".cmd" || ext == ".bat" {
 		comspec := strings.TrimSpace(os.Getenv("COMSPEC"))
@@ -125,14 +130,14 @@ func startPTY(binary, dir string, env []string, cols, rows uint16) (ptyProcess, 
 			comspec = "cmd.exe"
 		}
 		// /s strips the outermost quotes and preserves inner quotes around the script path.
-		cmdLineStr = windows.EscapeArg(comspec) + ` /s /c ""` + binary + `""`
+		cmdLineStr = windows.EscapeArg(comspec) + ` /s /c ""` + binary + `"` + escapedArgs.String() + `"`
 	} else {
 		appNamePtr, err = windows.UTF16PtrFromString(binary)
 		if err != nil {
 			cleanupPreLaunch()
 			return nil, fmt.Errorf("invalid binary path: %w", err)
 		}
-		cmdLineStr = windows.EscapeArg(binary)
+		cmdLineStr = windows.EscapeArg(binary) + escapedArgs.String()
 	}
 
 	cmdLinePtr, err := windows.UTF16PtrFromString(cmdLineStr)

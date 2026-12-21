@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -286,10 +287,26 @@ done
 	var muteBody struct {
 		Muted bool `json:"muted"`
 	}
-	_ = json.NewDecoder(muteResp.Body).Decode(&muteBody)
-	muteResp.Body.Close()
+	if err := json.NewDecoder(muteResp.Body).Decode(&muteBody); err != nil {
+		t.Fatalf("decode /mute: %v", err)
+	}
 	if muteResp.StatusCode != http.StatusOK || muteBody.Muted {
 		t.Fatalf("expected 200 muted=false from POST /mute, got status=%d body=%+v", muteResp.StatusCode, muteBody)
+	}
+
+	// Verify read-only GET /logs endpoint works without disturbing the live WebSocket.
+	logsResp, err := http.Get(httpSrv.URL + "/api/interview/sessions/" + created.SessionID + "/logs")
+	if err != nil {
+		t.Fatalf("GET /logs: %v", err)
+	}
+	var logsBody struct {
+		SessionID string `json:"session_id"`
+		RawLog    string `json:"raw_log"`
+	}
+	_ = json.NewDecoder(logsResp.Body).Decode(&logsBody)
+	logsResp.Body.Close()
+	if logsResp.StatusCode != http.StatusOK || logsBody.SessionID != created.SessionID {
+		t.Fatalf("expected 200 from GET /logs, got %d %+v", logsResp.StatusCode, logsBody)
 	}
 
 	// Closing WebSocket must trigger clean /voice stop + persist transcript + generate feedback.
@@ -416,5 +433,93 @@ EOF
 	}
 	if rec == nil || rec.OverallScore != 86 || len(rec.Subscores) != 1 || rec.WorkspaceText == "" {
 		t.Fatalf("expected subscores + workspace persisted, got %+v", rec)
+	}
+}
+
+func TestRecordedInterviewModeAudioTurn(t *testing.T) {
+	// Unit check for parseInterviewAudioTurnResponse
+	tr, rep, ended := parseInterviewAudioTurnResponse("```json\n{\"transcript\":\"I built Rendis using Go.\",\"reply\":\"How did you handle backpressure?\",\"ended\":false}\n```")
+	if tr != "I built Rendis using Go." || rep != "How did you handle backpressure?" || ended {
+		t.Fatalf("unexpected parse result: tr=%q rep=%q ended=%v", tr, rep, ended)
+	}
+
+	srv, dir := newTestServer(t)
+	fakeAgy := filepath.Join(dir, "fake-agy")
+	script := `#!/bin/sh
+if echo "$*" | grep -q -- "--help"; then
+  printf "Usage: agy --output-format stream-json\n"
+  exit 0
+fi
+if echo "$*" | grep -q "evaluating a completed mock placement interview"; then
+  cat <<'EOF'
+{"event":"init","conversation_id":"conv-eval-rec"}
+{"event":"result","result":{"conversation_id":"conv-eval-rec","status":"SUCCESS","response":"` + "\x60\x60\x60" + `json\n{\"overall_score\":82,\"verdict\":\"Hire\",\"subscores\":[]}\n` + "\x60\x60\x60" + `\n### Overall Assessment\nGood."}}
+EOF
+  exit 0
+fi
+cat <<'EOF'
+{"event":"init","conversation_id":"conv-rec-1"}
+{"event":"result","result":{"conversation_id":"conv-rec-1","status":"SUCCESS","response":"{\"transcript\":\"I built Rendis to proxy Redis over WebSockets.\",\"reply\":\"How did you handle TCP framing?\",\"ended\":false}"}}
+EOF
+`
+	if err := os.WriteFile(fakeAgy, []byte(script), 0o755); err != nil {
+		t.Fatalf("write fake agy: %v", err)
+	}
+	t.Setenv("AGY_BIN", fakeAgy)
+	t.Setenv("PLACEMENT_AGENT_MODE", "cold")
+
+	httpSrv := httptest.NewServer(srv.Handler())
+	defer httpSrv.Close()
+
+	createResp, err := http.Post(httpSrv.URL+"/api/interview/sessions", "application/json", bytes.NewBufferString(`{
+		"interview_focus":"Projects & Resume Deep-Dive",
+		"mode":"recorded"
+	}`))
+	if err != nil {
+		t.Fatalf("POST create recorded session: %v", err)
+	}
+	defer createResp.Body.Close()
+	if createResp.StatusCode != http.StatusCreated {
+		t.Fatalf("expected 201, got %d", createResp.StatusCode)
+	}
+	var created struct {
+		SessionID string `json:"session_id"`
+		Mode      string `json:"mode"`
+	}
+	if err := json.NewDecoder(createResp.Body).Decode(&created); err != nil {
+		t.Fatalf("decode created: %v", err)
+	}
+	if created.Mode != "recorded" || created.SessionID == "" {
+		t.Fatalf("unexpected created payload: %+v", created)
+	}
+
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	fw, err := mw.CreateFormFile("audio", "answer.wav")
+	if err != nil {
+		t.Fatalf("CreateFormFile: %v", err)
+	}
+	_, _ = fw.Write([]byte("RIFFfakewavdata"))
+	_ = mw.WriteField("duration_seconds", "5")
+	_ = mw.Close()
+
+	audioResp, err := http.Post(httpSrv.URL+"/api/interview/sessions/"+created.SessionID+"/audio-turn", mw.FormDataContentType(), &body)
+	if err != nil {
+		t.Fatalf("POST audio-turn: %v", err)
+	}
+	defer audioResp.Body.Close()
+	if audioResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 from audio-turn, got %d", audioResp.StatusCode)
+	}
+	var turnRes struct {
+		CandidateTurn   models.InterviewTurn  `json:"candidate_turn"`
+		InterviewerTurn *models.InterviewTurn `json:"interviewer_turn"`
+		Ended           bool                  `json:"ended"`
+	}
+	if err := json.NewDecoder(audioResp.Body).Decode(&turnRes); err != nil {
+		t.Fatalf("decode audio-turn: %v", err)
+	}
+	if !strings.Contains(turnRes.CandidateTurn.Text, "Rendis") || turnRes.InterviewerTurn == nil || !strings.Contains(turnRes.InterviewerTurn.Text, "TCP framing") {
+		t.Fatalf("unexpected audio-turn response: %+v", turnRes)
 	}
 }

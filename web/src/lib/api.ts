@@ -8,6 +8,7 @@ import {
   InterviewSessionResponse,
   InterviewSetupRequest,
   InterviewStatus,
+  InterviewTurn,
   MemoryCategory,
   MemoryDetails,
   MemoryStats,
@@ -431,6 +432,37 @@ export async function streamInterviewTurn(
     signal: handlers.signal,
   });
   await consumeSSEStream(res, handlers);
+}
+
+export interface InterviewAudioTurnResponse {
+  candidate_turn: InterviewTurn;
+  interviewer_turn?: InterviewTurn;
+  ended: boolean;
+}
+
+export async function submitInterviewAudioTurn(
+  sessionId: string,
+  audioBlob: Blob,
+  filename: string,
+  durationSeconds: number,
+  workspaceText?: string,
+  language?: string,
+): Promise<InterviewAudioTurnResponse> {
+  const form = new FormData();
+  form.append('audio', audioBlob, filename);
+  form.append('duration_seconds', String(Math.max(0, Math.round(durationSeconds))));
+  if (workspaceText && workspaceText.trim()) {
+    form.append('workspace_text', workspaceText);
+  }
+  if (language && language.trim()) {
+    form.append('language', language);
+  }
+  const res = await fetch(`/api/interview/sessions/${encodeURIComponent(sessionId)}/audio-turn`, {
+    method: 'POST',
+    body: form,
+  });
+  if (!res.ok) throw await errorFromResponse(res);
+  return (await res.json()) as InterviewAudioTurnResponse;
 }
 
 export async function stopInterviewSession(sessionId: string): Promise<void> {

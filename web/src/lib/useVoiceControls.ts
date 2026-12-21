@@ -5,14 +5,14 @@ import type { VoiceInputMode } from '../types';
 const STORAGE_KEY = 'placement.voice.inputMode';
 const DEFAULT_RELEASE_TAIL_MS = 250;
 
-export function readSavedVoiceInputMode(): VoiceInputMode {
+export function readSavedVoiceInputMode(fallback: VoiceInputMode = 'open_mic'): VoiceInputMode {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (raw === 'push_to_talk' || raw === 'open_mic') return raw;
   } catch {
     // Ignore storage access errors.
   }
-  return 'open_mic';
+  return fallback;
 }
 
 export function saveVoiceInputMode(mode: VoiceInputMode): void {
@@ -40,6 +40,8 @@ export type SpacePttPolicy = 'off' | 'ptt_only' | 'ptt_or_muted' | 'always';
 export interface UseVoiceControlsOptions {
   /** Whether voice keyboard shortcuts (Space PTT & M mute) are active. */
   enabled: boolean;
+  /** Default input mode when no preference has been saved in localStorage. */
+  defaultInputMode?: VoiceInputMode;
   /** When Spacebar should act as Push-to-Talk (default 'ptt_or_muted'). */
   spacePttPolicy?: SpacePttPolicy;
   /** Current microphone mute state (used when spacePttPolicy is 'ptt_or_muted'). */
@@ -68,6 +70,7 @@ export interface UseVoiceControlsResult {
 
 export function useVoiceControls({
   enabled,
+  defaultInputMode = 'open_mic',
   spacePttPolicy = 'ptt_or_muted',
   isMuted = false,
   muteShortcutEnabled,
@@ -76,7 +79,7 @@ export function useVoiceControls({
   onPttEnd,
   onToggleMute,
 }: UseVoiceControlsOptions): UseVoiceControlsResult {
-  const [inputMode, setInputModeState] = useState<VoiceInputMode>(() => readSavedVoiceInputMode());
+  const [inputMode, setInputModeState] = useState<VoiceInputMode>(() => readSavedVoiceInputMode(defaultInputMode));
   const [pttActive, setPttActive] = useState(false);
 
   const spacePttEnabled =

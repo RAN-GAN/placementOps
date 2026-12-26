@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Placement, PracticeModuleID } from '../types';
 
-export type ViewId = 'today' | 'pipeline' | 'table' | 'insights' | 'resumes' | 'mock-interview' | 'soft-skills' | 'onboarding';
+export type ViewId = 'today' | 'pipeline' | 'table' | 'insights' | 'resumes' | 'mock-interview' | 'soft-skills' | 'coding-lab' | 'onboarding';
 export type SortKey = 'recent' | 'deadline' | 'fit' | 'package' | 'company';
 
 export interface Filters {
@@ -38,6 +38,7 @@ function parseHash(): {
   else if (path.includes('resume')) view = 'resumes';
   else if (path.includes('mock-interview') || path.includes('interview')) view = 'mock-interview';
   else if (path.includes('soft-skills') || path.includes('readiness') || path.includes('practice')) view = 'soft-skills';
+  else if (path.includes('coding-lab') || path.includes('codinglab')) view = 'coding-lab';
   else if (path.includes('pipeline') || path === 'kanban' || path === '') view = 'pipeline';
   else if (path.includes('table')) view = 'table';
   else if (path.includes('insights') || path === 'analytics') view = 'insights';

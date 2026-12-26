@@ -13,6 +13,7 @@ import { OnboardingView } from './components/OnboardingView';
 import { ResumeEditorView } from './components/ResumeEditorView';
 import { MockInterviewView } from './components/MockInterviewView';
 import { SoftSkillsView } from './components/practice/SoftSkillsView';
+import { CodingLabView } from './components/codinglab/CodingLabView';
 import { AgentDrawer, AgentRequest } from './components/AgentDrawer';
 import {
   Banner, BottomSheet, Button, ConfirmDialog, InlineActionError, Kbd, Modal, ShortcutsModal, STAGE_LABELS, ToastProvider, useToast, VERDICT_META,
@@ -21,7 +22,7 @@ import { useHashRoute, applyFilters, ViewId } from './lib/useFilters';
 import { applyVersionUpdate, fetchOnboardingStatus, fetchVersionStatus, quitServer, sendTelemetryPing, setPlacementArchived, updateTelemetryPreferences } from './lib/api';
 import {
   Kanban, Table2, BarChart3, Plus, RefreshCw, Sparkles,
-  Target, Search, X, Pencil, Compass, FileCode2, Mic, GraduationCap,
+  Target, Search, X, Pencil, Compass, FileCode2, Mic, GraduationCap, Code2,
   Inbox, MoreHorizontal, Keyboard, ArrowRight, Power, Download, Loader2,
 } from 'lucide-react';
 
@@ -41,6 +42,7 @@ const NAV: NavItem[] = [
   { id: 'resumes', label: 'Resume Studio', shortLabel: 'Resumes', Icon: FileCode2, group: 'studio' },
   { id: 'mock-interview', label: 'Mock Interview', shortLabel: 'Interview', Icon: Mic, group: 'studio' },
   { id: 'soft-skills', label: 'Soft Skills', shortLabel: 'Skills', Icon: GraduationCap, group: 'studio' },
+  { id: 'coding-lab', label: 'Coding Lab', shortLabel: 'Lab', Icon: Code2, group: 'studio' },
 ];
 
 type PaletteItem = {
@@ -1031,6 +1033,9 @@ function AppInner() {
               requestedDriveId={route.driveId}
               onSelectModule={(m) => route.openSoftSkills(m)}
             />
+          )}
+          {route.view === 'coding-lab' && (
+            <CodingLabView />
           )}
         </main>
 

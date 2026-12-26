@@ -1,0 +1,53 @@
+id: node-express-boilerplate
+title: Node Express Boilerplate
+version: 1.0.0
+language: javascript
+difficulty: intermediate
+duration_minutes: 60
+description: >-
+  Debug and fix three real-world backend defects in an Express + MongoDB REST API
+  covering RBAC authorization status codes, Mongoose pagination offsets, and
+  duplicate-email validation during profile updates.
+
+compose_file: docker-compose.yml
+workspace_service: app
+workspace_mount: /workspace
+
+services:
+  app:
+    container_port: 3000
+    health_url: http://127.0.0.1:3000/v1/docs/
+    expose_preview: true
+  mongodb:
+    container_port: 27017
+    expose_preview: false
+
+hide_in_explorer:
+  - "tests/**"
+  - "**/*.test.js"
+  - "**/*.spec.js"
+  - "bug.patch"
+  - "jest.config.js"
+  - ".placementops-test.json"
+
+ignore_paths:
+  - node_modules
+  - .git
+  - coverage
+
+test_runner:
+  command:
+    - npx
+    - cross-env
+    - NODE_ENV=test
+    - jest
+    - --config
+    - /opt/tests/jest.config.js
+    - -i
+    - --detectOpenHandles
+    - --json
+    - --outputFile=/tmp/placementops-test.json
+  format: jest-json
+  report_path: /tmp/placementops-test.json
+  timeout_seconds: 120
+  user: tester

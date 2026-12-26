@@ -50,6 +50,7 @@ docs/
 # Docker / runtime env & data
 .env
 placement-data/
+/codinglab/
 
 # Plans (local/untracked)
 *plan.md

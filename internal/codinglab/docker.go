@@ -630,9 +630,9 @@ func (d *DockerClient) Start(ctx context.Context, sessionID, sessionDir, mountSr
 	}, nil
 }
 
-// Stop tears down a session compose project and removes its networks and anonymous volumes.
+// Stop tears down a session compose project and removes its containers, networks, anonymous volumes, and locally built images.
 func (d *DockerClient) Stop(ctx context.Context, project string, composeFiles []string) error {
-	bin, args := d.composeArgs(project, composeFiles, "down", "-v", "--remove-orphans", "--timeout", "10")
+	bin, args := d.composeArgs(project, composeFiles, "down", "-v", "--remove-orphans", "--rmi", "local", "--timeout", "10")
 	if res, err := runCmd(ctx, "", bin, args, 45*time.Second); err != nil {
 		return fmt.Errorf("compose down %s: %w\n%s", project, err, res.Stderr)
 	}
@@ -699,6 +699,30 @@ func (d *DockerClient) SweepOrphans(ctx context.Context, activeSessionIDs map[st
 			}
 			if nid != "" && !activeSessionIDs[sid] {
 				_, _ = runCmd(ctx, "", d.Binary, []string{"network", "rm", nid}, 15*time.Second)
+			}
+		}
+	}
+
+	// Per-session locally built images (placementops-cl-<id>-*) whose session is no longer active.
+	ires, err := runCmd(ctx, "", d.Binary, []string{
+		"images",
+		"--format", "{{.Repository}}:{{.Tag}}",
+	}, 15*time.Second)
+	if err == nil {
+		for _, line := range strings.Split(ires.Stdout, "\n") {
+			ref := strings.TrimSpace(line)
+			if !strings.HasPrefix(ref, "placementops-cl-") {
+				continue
+			}
+			active := false
+			for sid := range activeSessionIDs {
+				if strings.HasPrefix(ref, ProjectName(sid)+"-") {
+					active = true
+					break
+				}
+			}
+			if !active {
+				_, _ = runCmd(ctx, "", d.Binary, []string{"image", "rm", "-f", ref}, 15*time.Second)
 			}
 		}
 	}

@@ -1,6 +1,8 @@
 package codinglab
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -144,5 +146,38 @@ func TestReaperKillsExpiredAndAbandonedSessions(t *testing.T) {
 	}
 	if active.State != StateRunning {
 		t.Fatalf("expected active session to stay RUNNING, got %s", active.State)
+	}
+}
+
+func TestCleanupSessionArtifactsPreservesAuditTrail(t *testing.T) {
+	dir := t.TempDir()
+	repo := filepath.Join(dir, "repository")
+	if err := os.MkdirAll(repo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "app.js"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, keep := range []string{"session.json", "events.jsonl", "final.patch", "report.md"} {
+		if err := os.WriteFile(filepath.Join(dir, keep), []byte("ok"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "docker-compose.placementops.yml"), []byte("tmp"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cleanupSessionArtifacts(&Session{dir: dir})
+
+	if _, err := os.Stat(repo); !os.IsNotExist(err) {
+		t.Fatalf("expected repository/ deleted, err=%v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "docker-compose.placementops.yml")); !os.IsNotExist(err) {
+		t.Fatalf("expected override compose deleted, err=%v", err)
+	}
+	for _, keep := range []string{"session.json", "events.jsonl", "final.patch", "report.md"} {
+		if _, err := os.Stat(filepath.Join(dir, keep)); err != nil {
+			t.Fatalf("expected %s preserved, err=%v", keep, err)
+		}
 	}
 }

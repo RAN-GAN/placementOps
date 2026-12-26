@@ -296,6 +296,7 @@ func (m *Manager) reapExpiredOrAbandoned(now time.Time) {
 		if env != nil {
 			_ = m.docker.Stop(ctx, env.Project, env.ComposeFiles)
 		}
+		cleanupSessionArtifacts(s)
 		cancel()
 	}
 }
@@ -689,6 +690,7 @@ func (m *Manager) StopSession(ctx context.Context, id string) (*Session, error) 
 	_ = sess.saveJSON()
 	sess.appendEvent("session_stopped", nil)
 	m.syncSessionDB(sess)
+	cleanupSessionArtifacts(sess)
 	return sess, nil
 }
 
@@ -983,6 +985,7 @@ func (m *Manager) SubmitSession(ctx context.Context, id string, runFinalTests bo
 		_ = m.docker.Stop(ctx, sess.env.Project, sess.env.ComposeFiles)
 		sess.env = nil
 	}
+	cleanupSessionArtifacts(sess)
 	return reportMD, patch, nil
 }
 
@@ -1059,12 +1062,26 @@ func (m *Manager) loadSessionsFromDisk() {
 			s.appendEvent("session_auto_stopped", map[string]any{"reason": "server_restart"})
 			m.syncSessionDB(&s)
 		}
+		if s.State == StateSubmitted || s.State == StateCompleted || s.State == StateExpired {
+			cleanupSessionArtifacts(&s)
+		}
 		if manifest, err := m.registry.Get(s.ChallengeID, s.ChallengeVersion); err == nil {
 			s.manifest = manifest
 			s.wfs, _ = NewWorkspaceFS(filepath.Join(dir, "repository"), manifest.HideInExplorer, manifest.IgnorePaths)
 		}
 		m.sessions[s.ID] = &s
 	}
+}
+
+// cleanupSessionArtifacts deletes heavy workspace copies and generated compose overlays
+// while keeping the compact audit trail (session.json, events.jsonl, assistant.jsonl,
+// test-results/, final.patch, report.md).
+func cleanupSessionArtifacts(s *Session) {
+	if s == nil || s.dir == "" {
+		return
+	}
+	_ = os.RemoveAll(filepath.Join(s.dir, "repository"))
+	_ = os.Remove(filepath.Join(s.dir, "docker-compose.placementops.yml"))
 }
 
 func newSessionID() (full, short string, err error) {

@@ -43,7 +43,7 @@ function renderInline(text: string): React.ReactNode[] {
       nodes.push(
         <code
           key={key++}
-          className="rounded border border-hair bg-canvas px-1.5 py-px font-mono text-[11px] text-ink"
+          className="rounded border border-hair bg-panel px-1.5 py-px font-mono text-[12.5px] text-ink"
         >
           {token.slice(1, -1)}
         </code>,
@@ -226,9 +226,9 @@ function parseBlocks(content: string): Block[] {
 function renderBlock(block: Block, key: number): React.ReactNode {
   switch (block.type) {
     case 'heading': {
-      const size = block.level === 1 ? 'text-[14.5px]' : block.level === 2 ? 'text-[13.5px]' : 'text-[12.5px]';
+      const size = block.level === 1 ? 'text-[16px]' : block.level === 2 ? 'text-[15px]' : 'text-[14px]';
       return (
-        <p key={key} className={`${size} font-semibold tracking-[-0.015em] text-ink pt-1`}>
+        <p key={key} className={`${size} font-semibold leading-[1.4] tracking-[-0.01em] text-ink pt-2 first:pt-0`}>
           {renderInline(block.text)}
         </p>
       );
@@ -237,16 +237,16 @@ function renderBlock(block: Block, key: number): React.ReactNode {
       return (
         <pre
           key={key}
-          className="overflow-x-auto rounded-control border border-hair bg-canvas p-3 font-mono text-[11px] leading-relaxed text-ink-2"
+          className="overflow-x-auto rounded-control border border-hair bg-editor p-3.5 font-mono text-[12.5px] leading-[1.6] text-ink-2"
         >
           <code>{block.code}</code>
         </pre>
       );
     case 'ul':
       return (
-        <ul key={key} className="space-y-1.5 pl-4">
+        <ul key={key} className="space-y-2 pl-5">
           {block.items.map((item, i) => (
-            <li key={i} className="list-disc text-ink-2 marker:text-ink-4">
+            <li key={i} className="list-disc leading-[1.62] text-ink-2 marker:text-ink-4">
               {renderInline(item)}
             </li>
           ))}
@@ -254,9 +254,9 @@ function renderBlock(block: Block, key: number): React.ReactNode {
       );
     case 'ol':
       return (
-        <ol key={key} className="space-y-1.5 pl-4">
+        <ol key={key} className="space-y-2 pl-5">
           {block.items.map((item, i) => (
-            <li key={i} className="list-decimal text-ink-2 marker:text-ink-4">
+            <li key={i} className="list-decimal leading-[1.62] text-ink-2 marker:text-ink-4">
               {renderInline(item)}
             </li>
           ))}
@@ -273,11 +273,11 @@ function renderBlock(block: Block, key: number): React.ReactNode {
     case 'table':
       return (
         <div key={key} className="overflow-x-auto rounded-control border border-hair">
-          <table className="w-full border-collapse text-[11.5px]">
+          <table className="w-full border-collapse text-[12.5px] leading-[1.5]">
             <thead>
               <tr className="border-b border-hair bg-card">
                 {block.headers.map((header, i) => (
-                  <th key={i} className="px-2.5 py-2 text-left font-medium text-ink">
+                  <th key={i} className="px-3 py-2 text-left font-medium text-ink">
                     {renderInline(header)}
                   </th>
                 ))}
@@ -287,7 +287,7 @@ function renderBlock(block: Block, key: number): React.ReactNode {
               {block.rows.map((row, rowIndex) => (
                 <tr key={rowIndex} className="border-b border-hair last:border-0">
                   {row.map((cell, cellIndex) => (
-                    <td key={cellIndex} className="px-2.5 py-1.5 text-ink-2">
+                    <td key={cellIndex} className="px-3 py-2 text-ink-2">
                       {renderInline(cell)}
                     </td>
                   ))}
@@ -299,7 +299,7 @@ function renderBlock(block: Block, key: number): React.ReactNode {
       );
     default:
       return (
-        <p key={key} className="whitespace-pre-wrap break-words leading-[1.6] text-ink-2">
+        <p key={key} className="whitespace-pre-wrap break-words leading-[1.62] text-ink-2">
           {renderInline(block.text)}
         </p>
       );
@@ -308,7 +308,11 @@ function renderBlock(block: Block, key: number): React.ReactNode {
 
 const MarkdownContent: React.FC<{ content: string; className?: string }> = ({ content, className }) => {
   const blocks = parseBlocks(content || '');
-  return <div className={`space-y-2.5 text-[12.5px] ${className || ''}`}>{blocks.map(renderBlock)}</div>;
+  return (
+    <div className={`space-y-3 text-[14px] leading-[1.62] tracking-[0.004em] ${className || ''}`}>
+      {blocks.map(renderBlock)}
+    </div>
+  );
 };
 
 export const Markdown = React.memo(MarkdownContent);

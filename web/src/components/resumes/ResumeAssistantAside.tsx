@@ -267,7 +267,7 @@ export const ResumeAssistantAside: React.FC<Props> = ({
                       className={`inline-flex h-7 items-center gap-1 rounded-control px-2.5 text-[11px] font-semibold transition-colors ${
                         m.applied
                           ? 'border border-ok-line bg-ok-bg text-ok'
-                          : 'bg-ink text-canvas hover:bg-white'
+                          : 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)] hover:bg-[var(--btn-primary-hover)]'
                       }`}
                     >
                       <Check className="h-3 w-3" />

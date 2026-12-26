@@ -2,10 +2,10 @@ import React, { useEffect, useRef } from 'react';
 import { basicSetup, EditorView } from 'codemirror';
 import { EditorState, Compartment } from '@codemirror/state';
 import { keymap } from '@codemirror/view';
-import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
+import { syntaxHighlighting } from '@codemirror/language';
 import { indentWithTab } from '@codemirror/commands';
-import { tags } from '@lezer/highlight';
 import { typst_lezer } from 'codemirror-lang-typst/lezer';
+import { softDarkEditorTheme, softDarkHighlight } from '../../lib/editorTheme';
 
 interface Props {
   value: string;
@@ -14,100 +14,6 @@ interface Props {
   readOnly?: boolean;
   className?: string;
 }
-
-const monochromeTheme = EditorView.theme(
-  {
-    '&': {
-      backgroundColor: '#0a0a0b',
-      color: '#f2f2f2',
-      height: '100%',
-      fontSize: '12.5px',
-      fontFamily: '"Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace',
-    },
-    '.cm-content': {
-      caretColor: '#ffffff',
-      padding: '12px 0',
-      lineHeight: '1.6',
-    },
-    '.cm-cursor, .cm-dropCursor': {
-      borderLeftColor: '#ffffff',
-      borderLeftWidth: '1.5px',
-    },
-    '&.cm-focused .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection': {
-      backgroundColor: 'rgba(255, 255, 255, 0.16)',
-    },
-    '.cm-gutters': {
-      backgroundColor: '#0a0a0b',
-      color: '#52525b',
-      borderRight: '1px solid #1c1c20',
-      fontSize: '11px',
-      minWidth: '42px',
-    },
-    '.cm-activeLineGutter': {
-      backgroundColor: '#111113',
-      color: '#b4b4b4',
-    },
-    '.cm-activeLine': {
-      backgroundColor: '#111113',
-    },
-    '.cm-foldPlaceholder': {
-      backgroundColor: '#17171a',
-      border: '1px solid #2f2f36',
-      color: '#a1a1aa',
-    },
-    '.cm-panels': {
-      backgroundColor: '#0c0c0e',
-      color: '#f2f2f2',
-      borderTop: '1px solid #1c1c20',
-      borderBottom: '1px solid #1c1c20',
-    },
-    '.cm-panels input': {
-      backgroundColor: '#000000',
-      color: '#f2f2f2',
-      border: '1px solid #2f2f36',
-      borderRadius: '4px',
-      padding: '2px 6px',
-    },
-    '.cm-panels button': {
-      backgroundColor: '#141416',
-      color: '#f2f2f2',
-      border: '1px solid #2f2f36',
-      borderRadius: '4px',
-      padding: '2px 8px',
-    },
-    '.cm-tooltip': {
-      backgroundColor: '#121214',
-      border: '1px solid #2f2f36',
-      color: '#f2f2f2',
-    },
-    '.cm-tooltip-autocomplete > ul > li[aria-selected]': {
-      backgroundColor: '#27272a',
-      color: '#ffffff',
-    },
-    '.cm-matchingBracket': {
-      backgroundColor: 'rgba(255, 255, 255, 0.14)',
-      outline: '1px solid #52525b',
-    },
-  },
-  { dark: true },
-);
-
-const monochromeHighlight = HighlightStyle.define([
-  { tag: tags.comment, color: '#6b6b6b', fontStyle: 'italic' },
-  { tag: tags.heading, color: '#ffffff', fontWeight: '600' },
-  { tag: tags.strong, color: '#f2f2f2', fontWeight: '600' },
-  { tag: tags.emphasis, color: '#d4d4d8', fontStyle: 'italic' },
-  { tag: tags.keyword, color: '#e4e4e7', fontWeight: '600' },
-  { tag: tags.function(tags.variableName), color: '#93b4ff' },
-  { tag: tags.string, color: '#86efac' },
-  { tag: tags.number, color: '#fbbf24' },
-  { tag: tags.operator, color: '#a1a1aa' },
-  { tag: tags.punctuation, color: '#71717a' },
-  { tag: tags.link, color: '#93b4ff', textDecoration: 'underline' },
-  { tag: tags.escape, color: '#c4b5fd' },
-  { tag: tags.monospace, color: '#d4d4d8' },
-  { tag: tags.invalid, color: '#f87171' },
-]);
 
 export const ResumeCodeEditor: React.FC<Props> = ({
   value,
@@ -134,8 +40,8 @@ export const ResumeCodeEditor: React.FC<Props> = ({
       extensions: [
         basicSetup,
         typst_lezer(),
-        monochromeTheme,
-        syntaxHighlighting(monochromeHighlight),
+        softDarkEditorTheme,
+        syntaxHighlighting(softDarkHighlight),
         EditorView.lineWrapping,
         readOnlyCompRef.current.of(EditorState.readOnly.of(readOnly)),
         keymap.of([
@@ -191,7 +97,7 @@ export const ResumeCodeEditor: React.FC<Props> = ({
     <div
       ref={containerRef}
       data-testid="resume-code-editor"
-      className={`h-full w-full overflow-hidden bg-[#0a0a0b] ${className}`}
+      className={`h-full w-full overflow-hidden bg-editor ${className}`}
     />
   );
 };

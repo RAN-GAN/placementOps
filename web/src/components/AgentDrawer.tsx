@@ -850,8 +850,8 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, request, onClose
                         <ActivityLine activity={item.activity} streaming={item.streaming} tools={item.tools} />
                       )}
                       {item.content && (
-                        <div className="rounded-card border border-hair bg-canvas px-3.5 py-3">
-                          <Markdown content={item.content} />
+                        <div className="rounded-card border border-hair bg-panel px-4 py-3.5">
+                          <Markdown content={item.content} className="max-w-[70ch]" />
                           {item.streaming && (
                             <span className="ml-1 inline-block h-3.5 w-1.5 animate-pulse bg-ink-2 align-middle" />
                           )}

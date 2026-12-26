@@ -811,7 +811,7 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
                   disabled={telemetrySaving}
                   onClick={() => void handleToggleTelemetry()}
                   className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border transition-colors ${
-                    telemetryEnabled ? 'border-white/25 bg-ink' : 'border-hair-strong bg-card'
+                    telemetryEnabled ? 'border-transparent bg-[var(--btn-primary-bg)]' : 'border-hair-strong bg-card'
                   }`}
                   title="Toggle anonymous usage telemetry"
                 >

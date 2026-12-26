@@ -452,7 +452,7 @@ export const CodingLabView: React.FC = () => {
                 onSaveTab={(p) => void handleSaveTab(p)}
               />
             </div>
-            <div className="flex-[35] min-h-[170px] flex flex-col border-t border-hair bg-[#050506]">
+            <div className="flex-[35] min-h-[170px] flex flex-col border-t border-hair bg-editor">
               <div className="h-8 px-1.5 border-b border-hair bg-panel flex items-center gap-1 shrink-0">
                 <button
                   type="button"

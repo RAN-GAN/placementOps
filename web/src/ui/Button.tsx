@@ -14,7 +14,7 @@ interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
 
 const VARIANT: Record<ButtonVariant, string> = {
   primary:
-    'border border-white/15 bg-ink text-canvas font-semibold hover:bg-white active:bg-ink/90',
+    'border border-transparent bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)] font-semibold hover:bg-[var(--btn-primary-hover)] active:opacity-90',
   secondary:
     'border border-hair-strong bg-card text-ink font-medium hover:bg-card-hover hover:border-ink-4',
   ghost:

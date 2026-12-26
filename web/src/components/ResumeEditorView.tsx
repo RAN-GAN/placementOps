@@ -680,7 +680,7 @@ export const ResumeEditorView: React.FC<Props> = ({
                 type="button"
                 disabled={importing}
                 onClick={() => void handleImportWithAgy({ setAsMaster: true })}
-                className="sm:col-span-2 flex items-center justify-between rounded-card border border-white/15 bg-ink px-4 py-3 text-left text-canvas transition-colors hover:bg-white disabled:opacity-50"
+                className="sm:col-span-2 flex items-center justify-between rounded-card border border-transparent bg-[var(--btn-primary-bg)] px-4 py-3 text-left text-[var(--btn-primary-fg)] transition-colors hover:bg-[var(--btn-primary-hover)] disabled:opacity-50"
               >
                 <div>
                   <div className="text-[13px] font-semibold">Import from Uploaded Resume PDF (Pops)</div>

@@ -821,12 +821,12 @@ export const CodingLabSpawnLoader: React.FC<CodingLabSpawnLoaderProps> = ({
           </div>
 
           {/* Interactive Pixel Diorama Canvas */}
-          <div className="p-3 bg-[#09090c]">
+          <div className="p-3 bg-canvas">
             <button
               type="button"
               onClick={handleCanvasPoke}
               title="Click to poke the pixels & jump to the next scene"
-              className="group relative block w-full aspect-[3/2] rounded-control border border-hair bg-[#0a0a0c] overflow-hidden cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
+              className="group relative block w-full aspect-[3/2] rounded-control border border-hair bg-editor overflow-hidden cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
             >
               <canvas
                 ref={canvasRef}

@@ -1471,7 +1471,7 @@ export const MockInterviewView: React.FC<MockInterviewViewProps> = ({
                     <Sparkles className="h-4 w-4 text-ink-2" />
                     <h3>Overall Assessment</h3>
                   </div>
-                  <Markdown content={parsedFeedback.assessment} />
+                  <Markdown content={parsedFeedback.assessment} className="max-w-[72ch]" />
                 </div>
               )}
 

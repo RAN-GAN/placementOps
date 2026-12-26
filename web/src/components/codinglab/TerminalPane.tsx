@@ -4,6 +4,7 @@ import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
 import { RotateCcw, TerminalSquare } from 'lucide-react';
 import { buildWSURL } from './api';
+import { softDarkTerminalTheme } from '../../lib/editorTheme';
 
 interface TerminalPaneProps {
   sessionId: string;
@@ -33,14 +34,10 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({ sessionId, token, se
 
     const term = new Terminal({
       cursorBlink: true,
-      fontSize: 12.5,
-      fontFamily: '"Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace',
-      theme: {
-        background: '#050506',
-        foreground: '#f4f4f6',
-        cursor: '#8ab4ff',
-        selectionBackground: 'rgba(138, 180, 255, 0.25)',
-      },
+      fontSize: 13,
+      lineHeight: 1.45,
+      fontFamily: '"JetBrains Mono", "JetBrainsMono Nerd Font", "Adwaita Mono", ui-monospace, SFMono-Regular, Menlo, monospace',
+      theme: softDarkTerminalTheme,
     });
     const fitAddon = new FitAddon();
     term.loadAddon(fitAddon);
@@ -112,7 +109,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({ sessionId, token, se
   }, [sessionId, token, running, service, reconnectTick]);
 
   return (
-    <div className="flex flex-col h-full bg-[#050506] border-t border-hair">
+    <div className="flex flex-col h-full bg-editor border-t border-hair">
       <div className="h-8 px-3 border-b border-hair bg-panel flex items-center justify-between shrink-0">
         <div className="flex items-center gap-2 text-[11px] font-medium text-ink-2">
           <TerminalSquare className="w-3.5 h-3.5 text-ink-3" />

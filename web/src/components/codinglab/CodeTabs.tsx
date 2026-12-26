@@ -3,10 +3,12 @@ import { basicSetup, EditorView } from 'codemirror';
 import { EditorState } from '@codemirror/state';
 import { keymap } from '@codemirror/view';
 import { indentWithTab } from '@codemirror/commands';
+import { syntaxHighlighting } from '@codemirror/language';
 import { javascript } from '@codemirror/lang-javascript';
 import { json } from '@codemirror/lang-json';
 import { Save, X, FileCode2 } from 'lucide-react';
 import { Button } from '../../ui';
+import { softDarkEditorTheme, softDarkHighlight } from '../../lib/editorTheme';
 
 export interface OpenTab {
   path: string;
@@ -23,48 +25,6 @@ interface CodeTabsProps {
   onChangeContent: (path: string, content: string) => void;
   onSaveTab: (path: string) => void;
 }
-
-const labEditorTheme = EditorView.theme(
-  {
-    '&': {
-      backgroundColor: '#070709',
-      color: '#f4f4f6',
-      height: '100%',
-      fontSize: '12.5px',
-      fontFamily: '"Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace',
-    },
-    '.cm-scroller': {
-      overflow: 'auto',
-    },
-    '.cm-content': {
-      caretColor: '#8ab4ff',
-      padding: '10px 0',
-      lineHeight: '1.6',
-    },
-    '.cm-cursor, .cm-dropCursor': {
-      borderLeftColor: '#8ab4ff',
-      borderLeftWidth: '1.5px',
-    },
-    '&.cm-focused .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection': {
-      backgroundColor: 'rgba(138, 180, 255, 0.22)',
-    },
-    '.cm-gutters': {
-      backgroundColor: '#0a0a0c',
-      color: '#60606b',
-      borderRight: '1px solid #1e1e24',
-      fontSize: '11px',
-      minWidth: '42px',
-    },
-    '.cm-activeLineGutter': {
-      backgroundColor: '#111114',
-      color: '#b8b8c2',
-    },
-    '.cm-activeLine': {
-      backgroundColor: 'rgba(255, 255, 255, 0.03)',
-    },
-  },
-  { dark: true },
-);
 
 function langExtensionFor(filePath: string) {
   const low = filePath.toLowerCase();
@@ -113,7 +73,8 @@ export const CodeTabs: React.FC<CodeTabsProps> = ({
       doc: activeTab.content,
       extensions: [
         basicSetup,
-        labEditorTheme,
+        softDarkEditorTheme,
+        syntaxHighlighting(softDarkHighlight),
         langExtensionFor(activeTab.path),
         keymap.of([
           indentWithTab,
@@ -164,7 +125,7 @@ export const CodeTabs: React.FC<CodeTabsProps> = ({
   }, [activeTab?.content]);
 
   return (
-    <div className="flex flex-col h-full min-w-0 bg-[#070709]">
+    <div className="flex flex-col h-full min-w-0 bg-editor">
       {/* Tab bar */}
       <div className="h-9 flex items-center border-b border-hair bg-panel overflow-x-auto shrink-0">
         <div className="flex items-center flex-1 min-w-0">
@@ -187,7 +148,7 @@ export const CodeTabs: React.FC<CodeTabsProps> = ({
                 }}
                 className={`h-9 px-3 flex items-center gap-2 border-r border-hair text-[11.5px] font-mono shrink-0 cursor-pointer transition-colors ${
                   active
-                    ? 'bg-[#070709] text-ink border-b-2 border-b-accent'
+                    ? 'bg-editor text-ink border-b-2 border-b-accent'
                     : 'bg-panel text-ink-3 hover:bg-card-hover hover:text-ink-2'
                 }`}
               >

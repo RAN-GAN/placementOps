@@ -16,6 +16,8 @@ export default {
         },
         overlay: 'var(--overlay)',
         elevated: 'var(--elevated)',
+        editor: 'var(--editor-bg)',
+        accent: 'var(--accent)',
         hair: {
           DEFAULT: 'var(--line)',
           strong: 'var(--line-strong)',
@@ -48,8 +50,8 @@ export default {
         },
       },
       fontFamily: {
-        sans: ['"Geist"', '-apple-system', 'BlinkMacSystemFont', '"SF Pro Text"', '"Inter"', 'system-ui', 'sans-serif'],
-        mono: ['"Geist Mono"', '"SF Mono"', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'monospace'],
+        sans: ['"Adwaita Sans"', '"Inter"', '"Instrument Sans"', '"Noto Sans"', '-apple-system', 'BlinkMacSystemFont', '"SF Pro Text"', 'system-ui', 'sans-serif'],
+        mono: ['"JetBrains Mono"', '"JetBrainsMono Nerd Font"', '"Adwaita Mono"', '"Liberation Mono"', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'monospace'],
       },
       borderRadius: {
         control: '6px',

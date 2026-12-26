@@ -632,7 +632,7 @@ const PlacementDetailContent: React.FC<ContentProps> = ({
                 href={placement.apply_url}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-control border border-white/15 bg-ink text-[11.5px] font-semibold text-canvas hover:bg-white transition-colors"
+                className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-control border border-transparent bg-[var(--btn-primary-bg)] text-[11.5px] font-semibold text-[var(--btn-primary-fg)] hover:bg-[var(--btn-primary-hover)] transition-colors"
               >
                 Apply <ExternalLink className="w-3 h-3" />
               </a>
@@ -972,7 +972,7 @@ const PlacementDetailContent: React.FC<ContentProps> = ({
                                 <a
                                   href={`/api/resumes/${tailoredResume.id}/pdf?download=1&t=${Date.now()}`}
                                   download
-                                  className="inline-flex h-7 items-center gap-1.5 rounded-control border border-white/15 bg-ink px-2.5 text-[11.5px] font-semibold text-canvas hover:bg-white transition-colors"
+                                  className="inline-flex h-7 items-center gap-1.5 rounded-control border border-transparent bg-[var(--btn-primary-bg)] px-2.5 text-[11.5px] font-semibold text-[var(--btn-primary-fg)] hover:bg-[var(--btn-primary-hover)] transition-colors"
                                 >
                                   <Download className="w-3 h-3" />
                                   Download PDF
@@ -1162,8 +1162,8 @@ const PlacementDetailContent: React.FC<ContentProps> = ({
                       Loading report…
                     </div>
                   ) : (
-                    <div className="p-4">
-                      <Markdown content={reportMarkdown} />
+                    <div className="px-5 py-5 sm:px-6">
+                      <Markdown content={reportMarkdown} className="max-w-[72ch]" />
                     </div>
                   )}
                 </Section>

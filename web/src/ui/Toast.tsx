@@ -53,7 +53,7 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                     t.action?.onClick();
                     setItems((p) => p.filter((x) => x.id !== t.id));
                   }}
-                  className="shrink-0 text-[11.5px] font-medium text-ink underline decoration-hair-strong underline-offset-2 hover:text-white"
+                  className="shrink-0 text-[11.5px] font-medium text-ink underline decoration-hair-strong underline-offset-2 hover:text-info"
                 >
                   {t.action.label}
                 </button>

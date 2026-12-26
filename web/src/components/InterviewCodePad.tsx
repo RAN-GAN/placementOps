@@ -3,8 +3,10 @@ import { basicSetup, EditorView } from 'codemirror';
 import { EditorState } from '@codemirror/state';
 import { keymap } from '@codemirror/view';
 import { indentWithTab } from '@codemirror/commands';
+import { syntaxHighlighting } from '@codemirror/language';
 import { Code2, Send, Trash2 } from 'lucide-react';
 import { Button, Select } from '../ui';
+import { softDarkEditorTheme, softDarkHighlight } from '../lib/editorTheme';
 
 export const CODE_PAD_LANGUAGES = [
   { id: 'python', label: 'Python' },
@@ -59,45 +61,6 @@ interface InterviewCodePadProps {
   onSendSnapshot?: () => void;
 }
 
-const padTheme = EditorView.theme(
-  {
-    '&': {
-      backgroundColor: '#0a0a0b',
-      color: '#f2f2f2',
-      height: '100%',
-      fontSize: '12.5px',
-      fontFamily: '"Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace',
-    },
-    '.cm-content': {
-      caretColor: '#ffffff',
-      padding: '10px 0',
-      lineHeight: '1.6',
-    },
-    '.cm-cursor, .cm-dropCursor': {
-      borderLeftColor: '#ffffff',
-      borderLeftWidth: '1.5px',
-    },
-    '&.cm-focused .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection': {
-      backgroundColor: 'rgba(255, 255, 255, 0.16)',
-    },
-    '.cm-gutters': {
-      backgroundColor: '#0a0a0b',
-      color: '#52525b',
-      borderRight: '1px solid #1c1c20',
-      fontSize: '11px',
-      minWidth: '38px',
-    },
-    '.cm-activeLineGutter': {
-      backgroundColor: '#111113',
-      color: '#b4b4b4',
-    },
-    '.cm-activeLine': {
-      backgroundColor: '#111113',
-    },
-  },
-  { dark: true },
-);
-
 export const InterviewCodePad: React.FC<InterviewCodePadProps> = ({
   focus,
   language,
@@ -129,7 +92,8 @@ export const InterviewCodePad: React.FC<InterviewCodePadProps> = ({
       doc: value,
       extensions: [
         basicSetup,
-        padTheme,
+        softDarkEditorTheme,
+        syntaxHighlighting(softDarkHighlight),
         EditorView.lineWrapping,
         keymap.of([
           indentWithTab,
@@ -172,7 +136,7 @@ export const InterviewCodePad: React.FC<InterviewCodePadProps> = ({
   const lineCount = value ? value.split('\n').length : 0;
 
   return (
-    <section className="flex flex-col min-h-0 h-full rounded-card border border-hair-strong bg-canvas overflow-hidden">
+    <section className="flex flex-col min-h-0 h-full rounded-card border border-hair-strong bg-editor overflow-hidden">
       <div className="flex-none border-b border-hair bg-panel px-3 py-2 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <Code2 className="h-3.5 w-3.5 text-ink-2" />

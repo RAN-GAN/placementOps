@@ -88,7 +88,7 @@ export const LogsPane: React.FC<LogsPaneProps> = ({ sessionId, token, services, 
   };
 
   return (
-    <div className="flex flex-col h-full bg-[#050506] min-h-0">
+    <div className="flex flex-col h-full bg-editor min-h-0">
       <div className="h-8 px-2.5 border-b border-hair bg-panel flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2 text-[11px] text-ink-2 min-w-0">
           {services.length > 1 ? (

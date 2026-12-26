@@ -304,7 +304,7 @@ export const Modal: React.FC<OverlayProps & { align?: 'center' | 'top' }> = ({
         onClick={() => {
           if (!isExit && closeOnBackdrop) onClose();
         }}
-        className={`absolute inset-0 bg-black/75 ${
+        className={`absolute inset-0 bg-[var(--scrim)] ${
           isExit ? 'motion-backdrop-exit' : 'motion-backdrop-enter'
         } ${backdropClassName}`}
       />
@@ -364,7 +364,7 @@ export const Drawer: React.FC<OverlayProps> = ({
         onClick={() => {
           if (!isExit && closeOnBackdrop) onClose();
         }}
-        className={`absolute inset-0 bg-black/75 ${
+        className={`absolute inset-0 bg-[var(--scrim)] ${
           isExit ? 'motion-backdrop-exit' : 'motion-backdrop-enter'
         } ${backdropClassName}`}
       />
@@ -427,7 +427,7 @@ export const BottomSheet: React.FC<OverlayProps & { wrapperClassName?: string }>
         onClick={() => {
           if (!isExit && closeOnBackdrop) onClose();
         }}
-        className={`absolute inset-0 bg-black/75 ${
+        className={`absolute inset-0 bg-[var(--scrim)] ${
           isExit ? 'motion-backdrop-exit' : 'motion-backdrop-enter'
         } ${backdropClassName}`}
       />

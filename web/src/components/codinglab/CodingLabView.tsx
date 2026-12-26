@@ -49,6 +49,7 @@ import { TestPanel } from './TestPanel';
 import { PreviewPane } from './PreviewPane';
 import { AssistantPane } from './AssistantPane';
 import { SessionBar } from './SessionBar';
+import { CodingLabSpawnLoader, SpawnPhase } from './CodingLabSpawnLoader';
 
 type RightTab = 'tests' | 'preview' | 'coach';
 type BottomTab = 'terminal' | 'logs';
@@ -60,6 +61,8 @@ export const CodingLabView: React.FC = () => {
   const [challenges, setChallenges] = useState<ChallengeManifest[]>([]);
   const [loading, setLoading] = useState(true);
   const [startingId, setStartingId] = useState<string | null>(null);
+  const [spawningChallenge, setSpawningChallenge] = useState<ChallengeManifest | null>(null);
+  const [spawnPhase, setSpawnPhase] = useState<SpawnPhase>('creating');
 
   const [session, setSession] = useState<CodingSession | null>(null);
   const [token, setToken] = useState<string>('');
@@ -170,6 +173,8 @@ export const CodingLabView: React.FC = () => {
 
   const handleLaunch = async (ch: ChallengeManifest) => {
     setStartingId(`${ch.id}@${ch.version}`);
+    setSpawningChallenge(ch);
+    setSpawnPhase('creating');
     setReportMD(null);
     setFinalPatch('');
     setTabs([]);
@@ -179,17 +184,19 @@ export const CodingLabView: React.FC = () => {
       const created = await createSession(ch.id, ch.version);
       setSession(created.session);
       setToken(created.token);
-      push(`Starting ${ch.title} (building Docker stack if needed)…`, 'info');
+      setSpawnPhase('booting');
       const started = await startSession(created.session.id, created.token);
-      setSession(started);
+      setSpawnPhase('indexing');
       await refreshTree(started.id, created.token);
       const hist = await fetchTests(started.id, created.token).catch(() => []);
       setAttempts(hist);
+      setSession(started);
       push(`${ch.title} is ready!`, 'success');
     } catch (err) {
       push(err instanceof Error ? err.message : 'Failed to start Coding Lab session', 'error');
     } finally {
       setStartingId(null);
+      setSpawningChallenge(null);
     }
   };
 
@@ -392,6 +399,16 @@ export const CodingLabView: React.FC = () => {
           </div>
         </div>
       </div>
+    );
+  }
+
+  // Creative pixel diorama loader while a lab is spawning
+  if (spawningChallenge) {
+    return (
+      <CodingLabSpawnLoader
+        challenge={spawningChallenge}
+        phase={spawnPhase}
+      />
     );
   }
 

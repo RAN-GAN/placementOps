@@ -262,6 +262,41 @@ func (d *DB) migrate() error {
 	CREATE INDEX IF NOT EXISTS idx_memories_category ON candidate_memories(category);
 	CREATE INDEX IF NOT EXISTS idx_memories_subject ON candidate_memories(normalized_subject);
 	CREATE INDEX IF NOT EXISTS idx_memories_updated ON candidate_memories(pinned DESC, updated_at DESC);
+
+	CREATE TABLE IF NOT EXISTS coding_sessions (
+		id TEXT PRIMARY KEY,
+		challenge_id TEXT NOT NULL,
+		challenge_version TEXT NOT NULL,
+		state TEXT NOT NULL,
+		base_sha TEXT NOT NULL DEFAULT '',
+		duration_minutes INTEGER NOT NULL DEFAULT 60,
+		started_at DATETIME,
+		expires_at DATETIME,
+		submitted_at DATETIME,
+		passed_tests INTEGER NOT NULL DEFAULT 0,
+		failed_tests INTEGER NOT NULL DEFAULT 0,
+		total_tests INTEGER NOT NULL DEFAULT 0,
+		test_attempts INTEGER NOT NULL DEFAULT 0,
+		report_path TEXT NOT NULL DEFAULT '',
+		patch_path TEXT NOT NULL DEFAULT '',
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+		updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+	);
+	CREATE INDEX IF NOT EXISTS idx_coding_sessions_created ON coding_sessions(created_at DESC);
+
+	CREATE TABLE IF NOT EXISTS coding_test_runs (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		session_id TEXT NOT NULL REFERENCES coding_sessions(id) ON DELETE CASCADE,
+		attempt INTEGER NOT NULL,
+		passed INTEGER NOT NULL DEFAULT 0,
+		failed INTEGER NOT NULL DEFAULT 0,
+		skipped INTEGER NOT NULL DEFAULT 0,
+		duration_ms INTEGER NOT NULL DEFAULT 0,
+		regressions_json TEXT NOT NULL DEFAULT '[]',
+		raw_path TEXT NOT NULL DEFAULT '',
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+	);
+	CREATE INDEX IF NOT EXISTS idx_coding_test_runs_session ON coding_test_runs(session_id, attempt);
 	`
 	if _, err := d.Exec(schema); err != nil {
 		return err

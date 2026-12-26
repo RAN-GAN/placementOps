@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"placement-tracker/internal/agent"
+	"placement-tracker/internal/codinglab"
 	"placement-tracker/internal/db"
 	"placement-tracker/internal/interview"
 	"placement-tracker/internal/models"
@@ -44,6 +45,8 @@ type Server struct {
 	agentCancels      map[string]context.CancelFunc
 	agentPool         *agent.Pool
 	interviewMgr      *interview.Manager
+	codingLabMgr      *codinglab.Manager
+	previewProxy      *codinglab.PreviewProxy
 	textInterviews    map[string]*textInterviewSession
 	disconnectTimers  map[string]*time.Timer
 	wsDisconnectGrace time.Duration
@@ -143,6 +146,13 @@ func NewServer(repo *db.Repository, profilePath string, host string, port int) *
 		ExtraEnv:              extraEnv,
 		EnableAutoStartSignal: true,
 	})
+	codingLabMgr := codinglab.NewManager(codinglab.ManagerConfig{
+		DataDir:    rootDir,
+		ServerPort: port,
+		Repo:       repo,
+	})
+	codingLabMgr.SweepOrphansAsync()
+	previewProxy := codinglab.NewPreviewProxy(codingLabMgr.ResolvePreview)
 	return &Server{
 		repo:          repo,
 		profilePath:   profilePath,
@@ -151,6 +161,8 @@ func NewServer(repo *db.Repository, profilePath string, host string, port int) *
 		agentCancels:  map[string]context.CancelFunc{},
 		agentPool:     pool,
 		interviewMgr:  interviewMgr,
+		codingLabMgr:  codingLabMgr,
+		previewProxy:  previewProxy,
 		resumeConvIDs: map[int64]string{},
 	}
 }
@@ -168,6 +180,9 @@ func (s *Server) Close() {
 	}
 	if s.interviewMgr != nil {
 		s.interviewMgr.Close()
+	}
+	if s.codingLabMgr != nil {
+		s.codingLabMgr.Close()
 	}
 	if s.agentPool != nil {
 		s.agentPool.Close()
@@ -254,7 +269,21 @@ func (s *Server) Handler() http.Handler {
 		})
 	}
 
-	return corsMiddleware(mux)
+	codingLab := s.codingLabHandler()
+	spaCORS := corsMiddleware(mux)
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Route *.localhost preview subdomains before SPA/CORS handlers.
+		if s.previewProxy != nil && s.previewProxy.ServeIfPreview(w, r) {
+			return
+		}
+		// Keep /api/codinglab/ outside wildcard CORS middleware.
+		if strings.HasPrefix(r.URL.Path, "/api/codinglab/") || r.URL.Path == "/api/codinglab" {
+			codingLab.ServeHTTP(w, r)
+			return
+		}
+		spaCORS.ServeHTTP(w, r)
+	})
 }
 
 func (s *Server) Start() error {

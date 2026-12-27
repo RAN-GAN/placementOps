@@ -1,0 +1,63 @@
+id: react-shopping-cart
+title: React Shopping Cart — Warmup
+version: 1.0.0
+language: typescript
+difficulty: beginner
+duration_minutes: 30
+description: >-
+  Debug and fix two UI/state defects in a React + Redux Toolkit shopping cart
+  covering item removal updates and discount display formatting.
+brief: |
+  ### Goal
+  Fix two defects in the React + Redux Toolkit shopping cart so cart interactions and summary displays behave correctly.
+
+  ### Reported Symptoms
+  1. **Decrementing quantity:** Clicking `-` (or dispatching remove) on an item in the cart moves its quantity in the wrong direction.
+  2. **Discount formatting:** Discount amounts in the summary panel do not display as negative values deducted from the order.
+
+  ### Where to Explore
+  - `src/app/store/`
+  - `src/app/components/summary/`
+
+  ### Done When
+  - Open **Preview** to click `+`/`-` and verify the cart summary visually.
+  - Run the **Tests** tab until every suite passes.
+
+compose_file: docker-compose.yml
+workspace_service: app
+workspace_mount: /workspace
+
+services:
+  app:
+    container_port: 9000
+    health_url: http://127.0.0.1:9000/
+    expose_preview: true
+
+hide_in_explorer:
+  - "**/*.spec.*"
+  - "**/*.test.*"
+  - "**/__tests__/**"
+  - "bug.patch"
+  - "jest.config.js"
+  - ".placementops-test.json"
+
+ignore_paths:
+  - node_modules
+  - .git
+  - coverage
+  - dist
+  - .cache
+
+test_runner:
+  command:
+    - npx
+    - jest
+    - --config
+    - /opt/tests/jest.config.js
+    - --runInBand
+    - --json
+    - --outputFile=/tmp/placementops-test.json
+  format: jest-json
+  report_path: /tmp/placementops-test.json
+  timeout_seconds: 120
+  user: tester

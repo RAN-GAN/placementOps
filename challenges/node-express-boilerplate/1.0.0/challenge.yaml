@@ -8,6 +8,23 @@ description: >-
   Debug and fix three real-world backend defects in an Express + MongoDB REST API
   covering RBAC authorization status codes, Mongoose pagination offsets, and
   duplicate-email validation during profile updates.
+brief: |
+  ### Goal
+  Restore expected behavior in this Express + MongoDB REST API so the full locked test suite passes.
+
+  ### Reported Symptoms
+  1. **Authorization responses:** Users without the required rights are receiving the wrong HTTP error status when blocked from a protected route.
+  2. **Pagination results:** Listing users with default or explicit page options skips the wrong number of records.
+  3. **Updating own email:** Updating a user profile with the user's *own* existing email address is incorrectly rejected as already taken.
+
+  ### Where to Explore
+  - `src/middlewares/`
+  - `src/models/plugins/`
+  - `src/services/`
+
+  ### Done When
+  - Run the **Tests** tab until all suites pass with zero regressions.
+  - Check **Preview** (`/v1/docs/`) if you want to verify routes interactively.
 
 compose_file: docker-compose.yml
 workspace_service: app

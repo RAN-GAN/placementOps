@@ -1,0 +1,24 @@
+diff --git a/src/controllers/user.controller.js b/src/controllers/user.controller.js
+--- a/src/controllers/user.controller.js
++++ b/src/controllers/user.controller.js
+@@ -6,7 +6,7 @@ const { userService } = require('../services');
+ 
+ const createUser = catchAsync(async (req, res) => {
+   const user = await userService.createUser(req.body);
+-  res.status(httpStatus.CREATED).send(user);
++  res.status(httpStatus.OK).send(user);
+ });
+ 
+ const getUsers = catchAsync(async (req, res) => {
+diff --git a/src/controllers/auth.controller.js b/src/controllers/auth.controller.js
+--- a/src/controllers/auth.controller.js
++++ b/src/controllers/auth.controller.js
+@@ -17,7 +17,7 @@ const login = catchAsync(async (req, res) => {
+ 
+ const logout = catchAsync(async (req, res) => {
+   await authService.logout(req.body.refreshToken);
+-  res.status(httpStatus.NO_CONTENT).send();
++  res.status(httpStatus.OK).send();
+ });
+ 
+ const refreshTokens = catchAsync(async (req, res) => {

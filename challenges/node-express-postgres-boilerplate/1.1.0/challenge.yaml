@@ -1,0 +1,67 @@
+id: node-express-postgres-boilerplate
+title: Node Express Postgres — Pagination & Access
+version: 1.1.0
+language: typescript
+difficulty: intermediate
+duration_minutes: 45
+description: >-
+  Debug and fix three defects in a TypeScript Express + PostgreSQL API covering
+  SQL pagination offsets, sort direction ordering, and RBAC self-access checks.
+brief: |
+  ### Goal
+  Restore accurate pagination, sorting, and access-control behavior across the Express + PostgreSQL API.
+
+  ### Reported Symptoms
+  1. **Pagination offset:** Fetching pages returns the wrong slice of rows for the requested page and limit.
+  2. **Sort ordering:** Passing `sortBy` orders rows in the opposite direction than requested.
+  3. **Self-access denied:** Standard users cannot access or manage their own user record under `/v1/users/:userId`.
+
+  ### Where to Explore
+  - `src/utils/`
+  - `src/middlewares/`
+
+  ### Done When
+  - Run the **Tests** tab until all unit and integration suites pass with zero regressions.
+
+compose_file: docker-compose.yml
+workspace_service: app
+workspace_mount: /workspace
+
+services:
+  app:
+    container_port: 3000
+    health_url: http://127.0.0.1:3000/v1/docs/
+    expose_preview: true
+  db-test:
+    container_port: 5432
+    expose_preview: false
+
+hide_in_explorer:
+  - "tests/**"
+  - "**/*.test.ts"
+  - "**/*.spec.ts"
+  - "bug.patch"
+  - "jest.config.js"
+  - ".placementops-test.json"
+
+ignore_paths:
+  - node_modules
+  - .git
+  - coverage
+  - dist
+
+test_runner:
+  command:
+    - npx
+    - cross-env
+    - NODE_ENV=test
+    - jest
+    - --config
+    - /opt/tests/jest.config.js
+    - --runInBand
+    - --json
+    - --outputFile=/tmp/placementops-test.json
+  format: jest-json
+  report_path: /tmp/placementops-test.json
+  timeout_seconds: 120
+  user: tester

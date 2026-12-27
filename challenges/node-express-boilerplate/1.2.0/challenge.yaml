@@ -1,0 +1,69 @@
+id: node-express-boilerplate
+title: Node Express Boilerplate — Auth & Access
+version: 1.2.0
+language: javascript
+difficulty: intermediate
+duration_minutes: 45
+description: >-
+  Investigate and fix three authentication and authorization defects involving
+  JWT token-type enforcement, blacklisted token verification, and RBAC
+  self-access rules.
+brief: |
+  ### Goal
+  Fix three security and access-control defects in the authentication and authorization layer.
+
+  ### Reported Symptoms
+  1. **Token-type confusion:** Non-access JWTs are being accepted as Bearer tokens on protected endpoints.
+  2. **Revoked tokens still accepted:** Blacklisted tokens pass verification during auth flows that should reject them.
+  3. **Self-access broken:** Standard users are denied access when trying to view, update, or delete their own user record under `/v1/users/:userId`.
+
+  ### Where to Explore
+  - `src/config/`
+  - `src/services/`
+  - `src/middlewares/`
+
+  ### Done When
+  - All locked tests pass in the **Tests** tab with zero regressions.
+
+compose_file: docker-compose.yml
+workspace_service: app
+workspace_mount: /workspace
+
+services:
+  app:
+    container_port: 3000
+    health_url: http://127.0.0.1:3000/v1/docs/
+    expose_preview: true
+  mongodb:
+    container_port: 27017
+    expose_preview: false
+
+hide_in_explorer:
+  - "tests/**"
+  - "**/*.test.js"
+  - "**/*.spec.js"
+  - "bug.patch"
+  - "jest.config.js"
+  - ".placementops-test.json"
+
+ignore_paths:
+  - node_modules
+  - .git
+  - coverage
+
+test_runner:
+  command:
+    - npx
+    - cross-env
+    - NODE_ENV=test
+    - jest
+    - --config
+    - /opt/tests/jest.config.js
+    - -i
+    - --detectOpenHandles
+    - --json
+    - --outputFile=/tmp/placementops-test.json
+  format: jest-json
+  report_path: /tmp/placementops-test.json
+  timeout_seconds: 120
+  user: tester

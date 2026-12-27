@@ -18,6 +18,7 @@ type Manifest struct {
 	Difficulty       string             `yaml:"difficulty" json:"difficulty"`
 	DurationMinutes  int                `yaml:"duration_minutes" json:"duration_minutes"`
 	Description      string             `yaml:"description,omitempty" json:"description,omitempty"`
+	Brief            string             `yaml:"brief,omitempty" json:"brief,omitempty"`
 	ComposeFile      string             `yaml:"compose_file" json:"compose_file"`
 	WorkspaceService string             `yaml:"workspace_service" json:"workspace_service"`
 	WorkspaceMount   string             `yaml:"workspace_mount" json:"workspace_mount"`

@@ -1,0 +1,66 @@
+id: node-express-boilerplate
+title: Node Express Boilerplate — Warmup
+version: 1.1.0
+language: javascript
+difficulty: beginner
+duration_minutes: 30
+description: >-
+  Debug and fix two REST API HTTP status code defects in an Express + MongoDB
+  service covering user creation responses and logout responses.
+brief: |
+  ### Goal
+  Fix two HTTP status code mismatches in the REST API so responses follow standard REST conventions and all tests pass.
+
+  ### Reported Symptoms
+  1. **Creating a user:** `POST /v1/users` succeeds and returns the created user, but sends the wrong `2xx` status code.
+  2. **Logging out:** `POST /v1/auth/logout` invalidates the refresh token properly, but sends the wrong `2xx` status code.
+
+  ### Where to Explore
+  - `src/controllers/`
+  - `src/routes/v1/` (Swagger docs show the expected status codes)
+
+  ### Done When
+  - Run the **Tests** tab until all tests pass with zero failures.
+
+compose_file: docker-compose.yml
+workspace_service: app
+workspace_mount: /workspace
+
+services:
+  app:
+    container_port: 3000
+    health_url: http://127.0.0.1:3000/v1/docs/
+    expose_preview: true
+  mongodb:
+    container_port: 27017
+    expose_preview: false
+
+hide_in_explorer:
+  - "tests/**"
+  - "**/*.test.js"
+  - "**/*.spec.js"
+  - "bug.patch"
+  - "jest.config.js"
+  - ".placementops-test.json"
+
+ignore_paths:
+  - node_modules
+  - .git
+  - coverage
+
+test_runner:
+  command:
+    - npx
+    - cross-env
+    - NODE_ENV=test
+    - jest
+    - --config
+    - /opt/tests/jest.config.js
+    - -i
+    - --detectOpenHandles
+    - --json
+    - --outputFile=/tmp/placementops-test.json
+  format: jest-json
+  report_path: /tmp/placementops-test.json
+  timeout_seconds: 120
+  user: tester

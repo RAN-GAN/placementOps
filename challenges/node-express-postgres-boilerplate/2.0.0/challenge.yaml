@@ -1,0 +1,71 @@
+id: node-express-postgres-boilerplate
+title: Node Express Postgres — Deep Debug
+version: 2.0.0
+language: typescript
+difficulty: advanced
+duration_minutes: 60
+description: >-
+  Diagnose and fix five subtle defects across Sequelize joined-row nesting, JWT
+  token-type confusion in refresh and password-reset flows, error conversion,
+  and concurrent duplicate-email handling.
+brief: |
+  ### Goal
+  Track down and fix five subtle backend defects spanning Sequelize ORM queries, JWT security checks, error middleware, and concurrency handling.
+
+  ### Reported Symptoms
+  1. **Flattened role objects:** Listing users returns dotted keys (e.g., `role.id`, `role.name`) instead of a nested `role` object.
+  2. **Refresh token confusion:** Non-refresh JWTs can be exchanged on the refresh endpoint to mint new auth tokens.
+  3. **Password reset token confusion:** Non-reset JWTs are accepted by the password reset endpoint.
+  4. **JWT auth errors turned into 500s:** Middleware errors exposing `.status` instead of `.statusCode` are mapped to the wrong HTTP error code.
+  5. **Race condition on duplicate email:** Concurrent user creates hitting the database unique constraint crash with `500` instead of returning `409 Conflict`.
+
+  ### Where to Explore
+  - `src/services/`
+  - `src/controllers/`
+  - `src/middlewares/`
+
+  ### Done When
+  - Run the **Tests** tab until all unit and integration suites pass with zero regressions.
+
+compose_file: docker-compose.yml
+workspace_service: app
+workspace_mount: /workspace
+
+services:
+  app:
+    container_port: 3000
+    health_url: http://127.0.0.1:3000/v1/docs/
+    expose_preview: true
+  db-test:
+    container_port: 5432
+    expose_preview: false
+
+hide_in_explorer:
+  - "tests/**"
+  - "**/*.test.ts"
+  - "**/*.spec.ts"
+  - "bug.patch"
+  - "jest.config.js"
+  - ".placementops-test.json"
+
+ignore_paths:
+  - node_modules
+  - .git
+  - coverage
+  - dist
+
+test_runner:
+  command:
+    - npx
+    - cross-env
+    - NODE_ENV=test
+    - jest
+    - --config
+    - /opt/tests/jest.config.js
+    - --runInBand
+    - --json
+    - --outputFile=/tmp/placementops-test.json
+  format: jest-json
+  report_path: /tmp/placementops-test.json
+  timeout_seconds: 120
+  user: tester

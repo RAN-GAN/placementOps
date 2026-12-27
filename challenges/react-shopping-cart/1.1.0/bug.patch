@@ -1,0 +1,31 @@
+diff --git a/src/app/services/discounts-service.ts b/src/app/services/discounts-service.ts
+--- a/src/app/services/discounts-service.ts
++++ b/src/app/services/discounts-service.ts
+@@ -4,7 +4,7 @@
+ const getDiscountItemByRule = (cartItem: CatalogueItem, discountRule: DiscountRule): DiscountItem => {
+   switch (discountRule.type) {
+     case DiscountType['2x1']: {
+-      const subTotal = Math.floor(cartItem.quantity / 2) * cartItem.price;
++      const subTotal = Math.ceil(cartItem.quantity / 2) * cartItem.price;
+       return composeDiscountItem(discountRule, cartItem, subTotal);
+     }
+ 
+diff --git a/src/app/store/cartSlice.ts b/src/app/store/cartSlice.ts
+--- a/src/app/store/cartSlice.ts
++++ b/src/app/store/cartSlice.ts
+@@ -81,13 +81,13 @@
+ };
+ export const selectCartSubtotal = createSelector(
+   selectCartItems,
+-  (cartItems) => cartItems.reduce((subTotal, cartItem) => subTotal + (cartItem.quantity * cartItem.price), 0)
++  (cartItems) => cartItems.reduce((subTotal, cartItem) => subTotal + cartItem.price, 0)
+ );
+ export const selectCartTotal = createSelector(
+   selectDiscountItems,
+   selectCartSubtotal,
+   (discountItems: DiscountItem[], subTotal: number) => 
+-    discountItems.reduce((total, discountItem) => total - discountItem.subTotal, subTotal),
++    discountItems.reduce((total, discountItem) => total + discountItem.subTotal, subTotal),
+ );
+ 
+ // Exported Reducer

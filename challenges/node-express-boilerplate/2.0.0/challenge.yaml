@@ -1,0 +1,71 @@
+id: node-express-boilerplate
+title: Node Express Boilerplate — Deep Debug
+version: 2.0.0
+language: javascript
+difficulty: advanced
+duration_minutes: 60
+description: >-
+  Diagnose and fix five subtle defects across error conversion middleware,
+  Mongoose toJSON private-field redaction, pagination sort ordering, refresh
+  token rotation, and email uniqueness exclusion queries.
+brief: |
+  ### Goal
+  Track down and fix five subtle backend defects spanning middleware, Mongoose plugins, auth flows, and user queries.
+
+  ### Reported Symptoms
+  1. **Error conversion:** Non-`ApiError` errors with a `statusCode` or Mongoose errors are being mapped to the wrong HTTP status code.
+  2. **Sensitive fields leaking:** Private schema fields (like `password`) are not being stripped during JSON serialization.
+  3. **Sorting inverted:** Requests using `sortBy` return results in the opposite order than requested.
+  4. **Refresh token reuse:** Refreshing tokens issues a new pair without invalidating the previous refresh token.
+  5. **Email uniqueness broken:** Email collision checks behave incorrectly both when registering new users and when updating an existing user's email.
+
+  ### Where to Explore
+  - `src/middlewares/`
+  - `src/models/` and `src/models/plugins/`
+  - `src/services/`
+
+  ### Done When
+  - Run the **Tests** tab until every unit and integration test passes.
+
+compose_file: docker-compose.yml
+workspace_service: app
+workspace_mount: /workspace
+
+services:
+  app:
+    container_port: 3000
+    health_url: http://127.0.0.1:3000/v1/docs/
+    expose_preview: true
+  mongodb:
+    container_port: 27017
+    expose_preview: false
+
+hide_in_explorer:
+  - "tests/**"
+  - "**/*.test.js"
+  - "**/*.spec.js"
+  - "bug.patch"
+  - "jest.config.js"
+  - ".placementops-test.json"
+
+ignore_paths:
+  - node_modules
+  - .git
+  - coverage
+
+test_runner:
+  command:
+    - npx
+    - cross-env
+    - NODE_ENV=test
+    - jest
+    - --config
+    - /opt/tests/jest.config.js
+    - -i
+    - --detectOpenHandles
+    - --json
+    - --outputFile=/tmp/placementops-test.json
+  format: jest-json
+  report_path: /tmp/placementops-test.json
+  timeout_seconds: 120
+  user: tester

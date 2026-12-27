@@ -1,0 +1,59 @@
+diff --git a/src/middlewares/error.js b/src/middlewares/error.js
+--- a/src/middlewares/error.js
++++ b/src/middlewares/error.js
+@@ -8,7 +8,7 @@ const errorConverter = (err, req, res, next) => {
+   let error = err;
+   if (!(error instanceof ApiError)) {
+     const statusCode =
+-      error.statusCode || error instanceof mongoose.Error ? httpStatus.BAD_REQUEST : httpStatus.INTERNAL_SERVER_ERROR;
++      error.statusCode && error instanceof mongoose.Error ? httpStatus.BAD_REQUEST : httpStatus.INTERNAL_SERVER_ERROR;
+     const message = error.message || httpStatus[statusCode];
+     error = new ApiError(statusCode, message, false, err.stack);
+   }
+diff --git a/src/models/plugins/toJSON.plugin.js b/src/models/plugins/toJSON.plugin.js
+--- a/src/models/plugins/toJSON.plugin.js
++++ b/src/models/plugins/toJSON.plugin.js
+@@ -23,7 +23,7 @@ const toJSON = (schema) => {
+   schema.options.toJSON = Object.assign(schema.options.toJSON || {}, {
+     transform(doc, ret, options) {
+       Object.keys(schema.paths).forEach((path) => {
+-        if (schema.paths[path].options && schema.paths[path].options.private) {
++        if (schema.paths[path].options && schema.paths[path].private) {
+           deleteAtPath(ret, path.split('.'), 0);
+         }
+       });
+diff --git a/src/models/plugins/paginate.plugin.js b/src/models/plugins/paginate.plugin.js
+--- a/src/models/plugins/paginate.plugin.js
++++ b/src/models/plugins/paginate.plugin.js
+@@ -25,7 +25,7 @@ const paginate = (schema) => {
+       const sortingCriteria = [];
+       options.sortBy.split(',').forEach((sortOption) => {
+         const [key, order] = sortOption.split(':');
+-        sortingCriteria.push((order === 'desc' ? '-' : '') + key);
++        sortingCriteria.push((order === 'asc' ? '-' : '') + key);
+       });
+       sort = sortingCriteria.join(' ');
+     } else {
+diff --git a/src/services/auth.service.js b/src/services/auth.service.js
+--- a/src/services/auth.service.js
++++ b/src/services/auth.service.js
+@@ -44,7 +44,6 @@ const refreshAuth = async (refreshToken) => {
+     if (!user) {
+       throw new Error();
+     }
+-    await refreshTokenDoc.remove();
+     return tokenService.generateAuthTokens(user);
+   } catch (error) {
+     throw new ApiError(httpStatus.UNAUTHORIZED, 'Please authenticate');
+diff --git a/src/models/user.model.js b/src/models/user.model.js
+--- a/src/models/user.model.js
++++ b/src/models/user.model.js
+@@ -61,7 +61,7 @@ userSchema.plugin(paginate);
+  * @returns {Promise<boolean>}
+  */
+ userSchema.statics.isEmailTaken = async function (email, excludeUserId) {
+-  const user = await this.findOne({ email, _id: { $ne: excludeUserId } });
++  const user = await this.findOne({ email, _id: excludeUserId });
+   return !!user;
+ };
+ 

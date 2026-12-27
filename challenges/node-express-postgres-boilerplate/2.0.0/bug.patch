@@ -1,0 +1,91 @@
+diff --git a/src/services/user.service.ts b/src/services/user.service.ts
+--- a/src/services/user.service.ts
++++ b/src/services/user.service.ts
+@@ -1,5 +1,4 @@
+ import httpStatus from 'http-status';
+-import { UniqueConstraintError } from 'sequelize';
+ import type { InferAttributes } from 'sequelize';
+ import { getOffset, getSortOrder } from '../utils/query';
+ import ApiError from '../utils/ApiError';
+@@ -76,22 +75,13 @@
+ 		throw new ApiError(httpStatus.NOT_FOUND, 'Role not found');
+ 	}
+ 
+-	let createdUser;
+-	try {
+-		const created = await User.create({
+-			name,
+-			email,
+-			role_id: roleId,
+-			password: hashedPassword,
+-		});
+-		createdUser = created.get({ plain: true });
+-	} catch (error) {
+-		// Lost a race with a concurrent create of the same email.
+-		if (error instanceof UniqueConstraintError) {
+-			throw new ApiError(httpStatus.CONFLICT, 'This email already exits');
+-		}
+-		throw error;
+-	}
++	const created = await User.create({
++		name,
++		email,
++		role_id: roleId,
++		password: hashedPassword,
++	});
++	const createdUser = created.get({ plain: true });
+ 
+ 	return createdUser as Omit<typeof createdUser, 'password'> & {
+ 		password?: string;
+@@ -140,7 +130,6 @@
+ 		offset,
+ 		limit,
+ 		raw: true,
+-		nest: true,
+ 	});
+ 
+ 	return users;
+diff --git a/src/services/auth.service.ts b/src/services/auth.service.ts
+--- a/src/services/auth.service.ts
++++ b/src/services/auth.service.ts
+@@ -34,12 +34,6 @@
+ 		throw new ApiError(httpStatus.UNAUTHORIZED, 'Invalid refresh token');
+ 	}
+ 
+-	// Access and reset-password tokens share the secret; only refresh tokens
+-	// carry a bare userId, so anything else must not mint new tokens.
+-	if (!payload.userId || payload.roleId !== undefined) {
+-		throw new ApiError(httpStatus.UNAUTHORIZED, 'Invalid refresh token');
+-	}
+-
+ 	const user = await userService.getUserById(payload.userId);
+ 	if (!user) {
+ 		throw new ApiError(httpStatus.UNAUTHORIZED, 'Invalid refresh token');
+diff --git a/src/controllers/auth.controller.ts b/src/controllers/auth.controller.ts
+--- a/src/controllers/auth.controller.ts
++++ b/src/controllers/auth.controller.ts
+@@ -100,13 +100,6 @@
+ 				'Password reset failed'
+ 			);
+ 		}
+-		// Reset tokens carry `id`; access/refresh tokens carry `userId` and must not reset passwords.
+-		if (!payload.id) {
+-			throw new ApiError(
+-				httpStatus.UNAUTHORIZED,
+-				'Password reset failed'
+-			);
+-		}
+ 		req.body.id = payload.id;
+ 		await userService.updateUser(req);
+ 		res.send({ success: true });
+diff --git a/src/middlewares/error.ts b/src/middlewares/error.ts
+--- a/src/middlewares/error.ts
++++ b/src/middlewares/error.ts
+@@ -25,7 +25,6 @@
+ 		// express-jwt errors expose `status`, not `statusCode`.
+ 		const statusCode =
+ 			error.statusCode ||
+-			error.status ||
+ 			httpStatus.INTERNAL_SERVER_ERROR;
+ 		const message =
+ 			error.message ||

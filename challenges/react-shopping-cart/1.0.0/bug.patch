@@ -1,0 +1,24 @@
+diff --git a/src/app/store/cartSlice.ts b/src/app/store/cartSlice.ts
+--- a/src/app/store/cartSlice.ts
++++ b/src/app/store/cartSlice.ts
+@@ -35,7 +35,7 @@ const cartSlice = createSlice({
+     remove: (state: CartState, action: PayloadAction<string>) => {
+       const cartItem = state.cartItems.find((item) => item.id === action.payload);
+       if (cartItem && cartItem.quantity > 0) {
+-        cartItem.quantity =  cartItem.quantity - 1; 
++        cartItem.quantity =  cartItem.quantity + 1; 
+       } else {
+         state.cartItems.push({ id: action.payload, quantity: 0 });
+       }
+diff --git a/src/app/components/summary/SummaryDiscounts.tsx b/src/app/components/summary/SummaryDiscounts.tsx
+--- a/src/app/components/summary/SummaryDiscounts.tsx
++++ b/src/app/components/summary/SummaryDiscounts.tsx
+@@ -11,7 +11,7 @@ export const SummaryDiscounts: React.FunctionComponent<SummaryDiscountsProps> =
+   const discountsItems = items!.map((item, index) => (
+     <li key={index} role="listitem">
+       <span>{item.name}</span>
+-      <span>-{item.subTotal} €</span>
++      <span>{item.subTotal} €</span>
+     </li>
+   ));
+ 

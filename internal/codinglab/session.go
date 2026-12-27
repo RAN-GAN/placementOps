@@ -77,6 +77,7 @@ type Session struct {
 	ChallengeVersion string              `json:"challenge_version"`
 	Language         string              `json:"language"`
 	Difficulty       string              `json:"difficulty"`
+	Brief            string              `json:"brief,omitempty"`
 	State            SessionState        `json:"state"`
 	BaseSHA          string              `json:"base_sha,omitempty"`
 	Token            string              `json:"token,omitempty"`
@@ -115,6 +116,12 @@ func (s *Session) PublicCopy() Session {
 	defer s.mu.Unlock()
 	cp := *s
 	cp.Token = ""
+	if cp.Brief == "" && s.manifest != nil {
+		cp.Brief = s.manifest.Brief
+		if cp.Brief == "" {
+			cp.Brief = s.manifest.Description
+		}
+	}
 	if s.Endpoints != nil {
 		cp.Endpoints = make(map[string]Endpoint, len(s.Endpoints))
 		for k, v := range s.Endpoints {
@@ -461,6 +468,7 @@ func (m *Manager) CreateSession(challengeID, version string) (*Session, error) {
 		ChallengeVersion: manifest.Version,
 		Language:         manifest.Language,
 		Difficulty:       manifest.Difficulty,
+		Brief:            manifest.Brief,
 		State:            StateCreated,
 		Token:            token,
 		DurationMinutes:  manifest.DurationMinutes,

@@ -1,0 +1,65 @@
+id: react-shopping-cart
+title: React Shopping Cart — Deep Debug
+version: 2.0.0
+language: typescript
+difficulty: advanced
+duration_minutes: 60
+description: >-
+  Track down four subtle defects across Redux cart state transitions, discount
+  eligibility matching, minimum-quantity thresholds, and final total reduction.
+brief: |
+  ### Goal
+  Diagnose and fix four defects affecting cart item updates, discount eligibility, threshold boundaries, and total calculation.
+
+  ### Reported Symptoms
+  1. **Incrementing existing items:** Adding an item that is already in the cart fails to increment its quantity properly.
+  2. **First eligible product skipped:** Discount rules fail to match the first product listed as eligible.
+  3. **Threshold boundary off-by-one:** Reaching the exact minimum quantity required for an offer does not trigger the discount.
+  4. **Final total mismatch:** Discounts are not subtracted from the subtotal when computing the final order total.
+
+  ### Where to Explore
+  - `src/app/store/`
+  - `src/app/services/`
+
+  ### Done When
+  - Verify edge cases in **Preview** (e.g., exactly 2 mugs, exactly 3 shirts).
+  - Run the **Tests** tab until all suites pass with zero regressions.
+
+compose_file: docker-compose.yml
+workspace_service: app
+workspace_mount: /workspace
+
+services:
+  app:
+    container_port: 9000
+    health_url: http://127.0.0.1:9000/
+    expose_preview: true
+
+hide_in_explorer:
+  - "**/*.spec.*"
+  - "**/*.test.*"
+  - "**/__tests__/**"
+  - "bug.patch"
+  - "jest.config.js"
+  - ".placementops-test.json"
+
+ignore_paths:
+  - node_modules
+  - .git
+  - coverage
+  - dist
+  - .cache
+
+test_runner:
+  command:
+    - npx
+    - jest
+    - --config
+    - /opt/tests/jest.config.js
+    - --runInBand
+    - --json
+    - --outputFile=/tmp/placementops-test.json
+  format: jest-json
+  report_path: /tmp/placementops-test.json
+  timeout_seconds: 120
+  user: tester

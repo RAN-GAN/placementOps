@@ -1,0 +1,36 @@
+diff --git a/src/utils/query.ts b/src/utils/query.ts
+--- a/src/utils/query.ts
++++ b/src/utils/query.ts
+@@ -16,7 +16,7 @@ async function generateQuery(req: Pick<Request, 'postgres'>, query: string) {
+ function getSortOrder(sortBy: string): [string, 'ASC' | 'DESC'][] {
+ 	const [field, direction] = sortBy.split(':');
+ 	return [
+-		[field, direction === 'desc' ? 'DESC' : 'ASC'],
++		[field, direction === 'desc' ? 'ASC' : 'DESC'],
+ 		['id', 'ASC'],
+ 	];
+ }
+@@ -25,7 +25,7 @@ function getOffset(
+ 	page = config.pagination.page,
+ 	limit = config.pagination.limit
+ ) {
+-	return (page - 1) * limit;
++	return page * limit;
+ }
+ 
+ export { generateQuery, getOffset, getSortOrder };
+diff --git a/src/middlewares/validateAccessControl.ts b/src/middlewares/validateAccessControl.ts
+--- a/src/middlewares/validateAccessControl.ts
++++ b/src/middlewares/validateAccessControl.ts
+@@ -20,10 +20,7 @@ function grantAccess(action: Action, resource: string) {
+ 		next: NextFunction
+ 	) => {
+ 		try {
+-			const isOwnedUser = req.user!.userId === Number(req.params.userId);
+-			const modifiedAction = isOwnedUser
+-				? (action.replace('Any', 'Own') as Action)
+-				: action;
++			const modifiedAction = action;
+ 
+ 			const permission = roles
+ 				.can(JSON.stringify(req.user!.roleId))

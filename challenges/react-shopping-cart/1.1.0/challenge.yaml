@@ -1,0 +1,65 @@
+id: react-shopping-cart
+title: React Shopping Cart — Discounts & State
+version: 1.1.0
+language: typescript
+difficulty: intermediate
+duration_minutes: 45
+description: >-
+  Fix three pricing and Redux selector defects in a React + Redux Toolkit
+  shopping cart involving 2x1 discount math, subtotal calculation, and final
+  total reduction.
+brief: |
+  ### Goal
+  Restore accurate pricing, discount calculation, and summary totals across the shopping cart.
+
+  ### Reported Symptoms
+  1. **2x1 offer math:** Odd quantities of 2x1-eligible items receive the wrong discount amount.
+  2. **Cart subtotal:** The subtotal ignores how many units of each product are in the cart.
+  3. **Final total:** Applying discounts moves the final total in the wrong direction.
+
+  ### Where to Explore
+  - `src/app/services/`
+  - `src/app/store/`
+
+  ### Done When
+  - Verify live calculations in **Preview** by adding multiple shirts and mugs.
+  - Run the **Tests** tab until all 14 suites pass.
+
+compose_file: docker-compose.yml
+workspace_service: app
+workspace_mount: /workspace
+
+services:
+  app:
+    container_port: 9000
+    health_url: http://127.0.0.1:9000/
+    expose_preview: true
+
+hide_in_explorer:
+  - "**/*.spec.*"
+  - "**/*.test.*"
+  - "**/__tests__/**"
+  - "bug.patch"
+  - "jest.config.js"
+  - ".placementops-test.json"
+
+ignore_paths:
+  - node_modules
+  - .git
+  - coverage
+  - dist
+  - .cache
+
+test_runner:
+  command:
+    - npx
+    - jest
+    - --config
+    - /opt/tests/jest.config.js
+    - --runInBand
+    - --json
+    - --outputFile=/tmp/placementops-test.json
+  format: jest-json
+  report_path: /tmp/placementops-test.json
+  timeout_seconds: 120
+  user: tester

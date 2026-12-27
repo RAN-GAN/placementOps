@@ -1,0 +1,35 @@
+diff --git a/src/app/store/cartSlice.ts b/src/app/store/cartSlice.ts
+--- a/src/app/store/cartSlice.ts
++++ b/src/app/store/cartSlice.ts
+@@ -25,9 +25,7 @@ const cartSlice = createSlice({
+     add: (state: CartState, action: PayloadAction<{ id: string; quantity?: number }>) => {
+       const cartItem = state.cartItems.find((item) => item.id === action.payload.id);
+       if (cartItem) {
+-        cartItem.quantity = action.payload.quantity !== undefined ? 
+-          action.payload.quantity : 
+-          cartItem.quantity + 1;
++        cartItem.quantity = action.payload.quantity || 1;
+       } else {
+         state.cartItems.push({ id: action.payload.id, quantity: action.payload.quantity || 1 });
+       }
+@@ -87,7 +87,7 @@ export const selectCartTotal = createSelector(
+   selectDiscountItems,
+   selectCartSubtotal,
+   (discountItems: DiscountItem[], subTotal: number) => 
+-    discountItems.reduce((total, discountItem) => total - discountItem.subTotal, subTotal),
++    discountItems.reduce((total, discountItem) => total + discountItem.subTotal, subTotal),
+ );
+ 
+ // Exported Reducer
+diff --git a/src/app/services/discounts-service.ts b/src/app/services/discounts-service.ts
+--- a/src/app/services/discounts-service.ts
++++ b/src/app/services/discounts-service.ts
+@@ -54,7 +54,7 @@ export const getDiscountsByCartItem = (cartItem: CatalogueItem, discountRules: D
+ 
+  discountRules.forEach((discountRule) => {
+    const minimumItems = discountRule.type === DiscountType['2x1'] ? 2 : discountRule.minimumItems || 0;
+-   if (discountRule.eligibleItems.indexOf(cartItem.id) >= 0 && cartItem.quantity >= minimumItems) {
++   if (discountRule.eligibleItems.indexOf(cartItem.id) > 0 && cartItem.quantity > minimumItems) {
+      const discountItem = getDiscountItemByRule(cartItem, discountRule);
+      if (discountItem.subTotal > 0) {
+        discountItems.push(discountItem);

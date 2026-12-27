@@ -1,0 +1,24 @@
+diff --git a/src/controllers/user.controller.ts b/src/controllers/user.controller.ts
+--- a/src/controllers/user.controller.ts
++++ b/src/controllers/user.controller.ts
+@@ -24,7 +24,7 @@ const createUser = catchAsync(
+ 	) => {
+ 		const user = await userService.createUser(req);
+ 		delete user.password;
+-		res.status(httpStatus.CREATED).send({ user });
++		res.status(httpStatus.OK).send({ user });
+ 	}
+ );
+ 
+diff --git a/src/controllers/auth.controller.ts b/src/controllers/auth.controller.ts
+--- a/src/controllers/auth.controller.ts
++++ b/src/controllers/auth.controller.ts
+@@ -30,7 +30,7 @@ const register = catchAsync(
+ 			roleId: user.role_id,
+ 		});
+ 		delete user.password;
+-		res.status(httpStatus.CREATED).send({ user, tokens });
++		res.status(httpStatus.OK).send({ user, tokens });
+ 	}
+ );
+ 

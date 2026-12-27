@@ -1,0 +1,66 @@
+id: node-express-postgres-boilerplate
+title: Node Express Postgres — Warmup
+version: 1.0.0
+language: typescript
+difficulty: beginner
+duration_minutes: 30
+description: >-
+  Debug and fix two HTTP response status code defects in a TypeScript Express +
+  PostgreSQL + Sequelize REST API covering user creation and self-registration.
+brief: |
+  ### Goal
+  Fix two REST status code mismatches in the TypeScript Express + PostgreSQL API so responses follow standard REST conventions.
+
+  ### Reported Symptoms
+  1. **Creating a user (admin):** `POST /v1/users` persists the user but returns the wrong `2xx` HTTP status code.
+  2. **Registering a user:** `POST /v1/auth/register` creates the account and tokens but returns the wrong `2xx` HTTP status code.
+
+  ### Where to Explore
+  - `src/controllers/`
+
+  ### Done When
+  - Run the **Tests** tab until all unit and integration suites pass.
+  - Check **Preview** (`/v1/docs/`) to inspect the API contract.
+
+compose_file: docker-compose.yml
+workspace_service: app
+workspace_mount: /workspace
+
+services:
+  app:
+    container_port: 3000
+    health_url: http://127.0.0.1:3000/v1/docs/
+    expose_preview: true
+  db-test:
+    container_port: 5432
+    expose_preview: false
+
+hide_in_explorer:
+  - "tests/**"
+  - "**/*.test.ts"
+  - "**/*.spec.ts"
+  - "bug.patch"
+  - "jest.config.js"
+  - ".placementops-test.json"
+
+ignore_paths:
+  - node_modules
+  - .git
+  - coverage
+  - dist
+
+test_runner:
+  command:
+    - npx
+    - cross-env
+    - NODE_ENV=test
+    - jest
+    - --config
+    - /opt/tests/jest.config.js
+    - --runInBand
+    - --json
+    - --outputFile=/tmp/placementops-test.json
+  format: jest-json
+  report_path: /tmp/placementops-test.json
+  timeout_seconds: 120
+  user: tester

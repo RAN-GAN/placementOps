@@ -46,6 +46,7 @@ export interface ChallengeManifest {
   difficulty: string;
   duration_minutes: number;
   description?: string;
+  brief?: string;
   services: Record<string, ChallengeService>;
   hide_in_explorer?: string[];
 }
@@ -58,6 +59,7 @@ export interface CodingSession {
   challenge_version: string;
   language: string;
   difficulty: string;
+  brief?: string;
   state: 'CREATED' | 'PREFLIGHT' | 'READY' | 'RUNNING' | 'SUBMITTED' | 'EXPIRED' | 'COMPLETED';
   duration_minutes: number;
   started_at?: string;

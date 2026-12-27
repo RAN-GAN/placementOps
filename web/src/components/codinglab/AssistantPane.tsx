@@ -66,7 +66,7 @@ export const AssistantPane: React.FC<AssistantPaneProps> = ({ sessionId, token, 
     } catch (err) {
       setMessages((prev) => prev.slice(0, -1));
       if (raw === undefined) setInput(text);
-      push(err instanceof Error ? err.message : 'Coach is unavailable right now', 'error');
+      push(err instanceof Error ? err.message : 'Pops is unavailable right now', 'error');
     } finally {
       setSending(false);
     }
@@ -78,7 +78,7 @@ export const AssistantPane: React.FC<AssistantPaneProps> = ({ sessionId, token, 
       <div className="px-3 py-2 border-b border-hair bg-card flex items-start gap-2 shrink-0">
         <ShieldAlert className="w-3.5 h-3.5 text-accent shrink-0 mt-0.5" />
         <div className="text-[11px] text-ink-3 leading-snug">
-          <span className="text-ink-2 font-medium">Hint-only coach.</span>{' '}
+          <span className="text-ink-2 font-medium">Hint-only Pops.</span>{' '}
           Guides you with questions and nudges — won&apos;t edit code or reveal answers.
         </div>
       </div>
@@ -86,7 +86,7 @@ export const AssistantPane: React.FC<AssistantPaneProps> = ({ sessionId, token, 
       {/* Chat body */}
       <div className="flex-1 overflow-y-auto p-3 space-y-2.5">
         {loading ? (
-          <div className="text-[11.5px] text-ink-4 py-4 text-center">Loading coach…</div>
+          <div className="text-[11.5px] text-ink-4 py-4 text-center">Loading Pops…</div>
         ) : messages.length === 0 ? (
           <div className="space-y-3 py-2">
             <div className="text-center space-y-1">
@@ -127,7 +127,7 @@ export const AssistantPane: React.FC<AssistantPaneProps> = ({ sessionId, token, 
               {msg.role === 'assistant' && (
                 <div className="flex items-center gap-1 text-[10px] font-mono uppercase tracking-[0.06em] text-accent mb-1">
                   <Sparkles className="w-2.5 h-2.5" />
-                  Coach
+                  Pops
                 </div>
               )}
               {msg.content}

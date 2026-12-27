@@ -23,7 +23,7 @@ import { applyVersionUpdate, fetchOnboardingStatus, fetchVersionStatus, quitServ
 import {
   Kanban, Table2, BarChart3, Plus, RefreshCw, Sparkles,
   Target, Search, X, Pencil, Compass, FileCode2, Mic, GraduationCap, Code2,
-  Inbox, MoreHorizontal, Keyboard, ArrowRight, Power, Download, Loader2,
+  Inbox, MoreHorizontal, Keyboard, ArrowRight, Power, Download, Loader2, PanelLeftClose, PanelLeftOpen,
 } from 'lucide-react';
 
 interface NavItem {
@@ -88,6 +88,14 @@ function AppInner() {
   const [quitError, setQuitError] = useState('');
   const [quitDone, setQuitDone] = useState(false);
   const [quitStoppedPaused, setQuitStoppedPaused] = useState(true);
+  const [codingLabActive, setCodingLabActive] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('placementops.sidebarCollapsed') === '1';
+    } catch {
+      return false;
+    }
+  });
   const didAutoRouteRef = useRef(false);
   const paletteListRef = useRef<HTMLDivElement | null>(null);
   const paletteInputRef = useRef<HTMLInputElement | null>(null);
@@ -651,6 +659,27 @@ function AppInner() {
     );
   }
 
+  const inFocusLab = route.view === 'coding-lab' && codingLabActive;
+  const effectiveSidebarCollapsed = inFocusLab ? true : sidebarCollapsed;
+
+  const toggleSidebar = () => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('placementops.sidebarCollapsed', next ? '1' : '0');
+      } catch {
+        // Ignore storage errors.
+      }
+      return next;
+    });
+  };
+
+  useEffect(() => {
+    if (route.view !== 'coding-lab' && codingLabActive) {
+      setCodingLabActive(false);
+    }
+  }, [route.view, codingLabActive]);
+
   const renderNavItem = (item: NavItem) => {
     const active = route.view === item.id;
     const count =
@@ -666,23 +695,31 @@ function AppInner() {
         key={item.id}
         type="button"
         onClick={() => route.navigate(item.id)}
+        title={effectiveSidebarCollapsed ? item.label : undefined}
+        aria-label={effectiveSidebarCollapsed ? item.label : undefined}
         aria-current={active ? 'page' : undefined}
-        className={`w-full h-8 px-2.5 rounded-control flex items-center gap-2.5 text-[12.5px] transition-colors ${
+        className={`w-full h-8 rounded-control flex items-center text-[12.5px] transition-colors ${
+          effectiveSidebarCollapsed ? 'justify-center px-0' : 'px-2.5 gap-2.5'
+        } ${
           active
             ? 'bg-elevated text-ink font-medium border border-hair-strong'
             : 'text-ink-2 hover:bg-card-hover hover:text-ink border border-transparent'
         }`}
       >
         <item.Icon className={`w-3.5 h-3.5 shrink-0 ${active ? 'text-ink' : 'text-ink-3'}`} />
-        <span className="flex-1 text-left truncate">{item.label}</span>
-        {count !== null && (
-          <span
-            className={`font-mono text-[10.5px] ${
-              item.id === 'today' && urgentCount > 0 ? 'text-warn font-medium' : active ? 'text-ink-2' : 'text-ink-4'
-            }`}
-          >
-            {count}
-          </span>
+        {!effectiveSidebarCollapsed && (
+          <>
+            <span className="flex-1 text-left truncate">{item.label}</span>
+            {count !== null && (
+              <span
+                className={`font-mono text-[10.5px] ${
+                  item.id === 'today' && urgentCount > 0 ? 'text-warn font-medium' : active ? 'text-ink-2' : 'text-ink-4'
+                }`}
+              >
+                {count}
+              </span>
+            )}
+          </>
         )}
       </button>
     );
@@ -691,129 +728,182 @@ function AppInner() {
   return (
     <div className="h-[100dvh] w-screen bg-canvas text-ink flex overflow-hidden">
       {/* Desktop Sidebar */}
-      <aside className="hidden lg:flex w-[216px] shrink-0 flex-col border-r border-hair bg-panel">
-        <div className="h-[52px] flex items-center gap-2.5 px-4 border-b border-hair">
-          <div className="w-[22px] h-[22px] rounded-control border border-hair-strong bg-card grid place-items-center text-ink">
-            <Target className="w-3 h-3" />
-          </div>
-          <span className="text-[13px] font-semibold tracking-[-0.02em] text-ink truncate">
-            PlacementOps
-          </span>
+      <aside
+        className={`hidden lg:flex shrink-0 flex-col border-r border-hair bg-panel transition-[width] duration-150 ${
+          effectiveSidebarCollapsed ? 'w-[56px]' : 'w-[216px]'
+        }`}
+      >
+        <div
+          className={`h-[52px] flex items-center border-b border-hair ${
+            effectiveSidebarCollapsed ? 'justify-center px-2' : 'justify-between gap-2 px-3'
+          }`}
+        >
+          {!effectiveSidebarCollapsed && (
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-[22px] h-[22px] rounded-control border border-hair-strong bg-card grid place-items-center text-ink shrink-0">
+                <Target className="w-3 h-3" />
+              </div>
+              <span className="text-[13px] font-semibold tracking-[-0.02em] text-ink truncate">
+                PlacementOps
+              </span>
+            </div>
+          )}
+          {!inFocusLab && (
+            <button
+              type="button"
+              onClick={toggleSidebar}
+              title={effectiveSidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              aria-label={effectiveSidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              className="h-7 w-7 rounded-control grid place-items-center text-ink-3 hover:text-ink hover:bg-card-hover transition-colors shrink-0"
+            >
+              {effectiveSidebarCollapsed ? (
+                <PanelLeftOpen className="w-3.5 h-3.5" />
+              ) : (
+                <PanelLeftClose className="w-3.5 h-3.5" />
+              )}
+            </button>
+          )}
+          {inFocusLab && (
+            <div
+              className="w-[22px] h-[22px] rounded-control border border-hair-strong bg-card grid place-items-center text-ink shrink-0"
+              title="PlacementOps"
+            >
+              <Target className="w-3 h-3" />
+            </div>
+          )}
         </div>
 
-        <nav className="flex-1 overflow-y-auto p-2.5 space-y-5" aria-label="Primary">
+        <nav className={`flex-1 overflow-y-auto space-y-5 ${effectiveSidebarCollapsed ? 'p-2' : 'p-2.5'}`} aria-label="Primary">
           <div className="space-y-0.5">
-            <div className="px-2.5 pb-1 text-[10px] font-medium uppercase tracking-[0.07em] text-ink-4">
-              Workspace
-            </div>
+            {!effectiveSidebarCollapsed && (
+              <div className="px-2.5 pb-1 text-[10px] font-medium uppercase tracking-[0.07em] text-ink-4">
+                Workspace
+              </div>
+            )}
             {NAV.filter((n) => n.group === 'tracker').map(renderNavItem)}
           </div>
 
           <div className="space-y-0.5">
-            <div className="px-2.5 pb-1 text-[10px] font-medium uppercase tracking-[0.07em] text-ink-4">
-              Studio
-            </div>
+            {!effectiveSidebarCollapsed && (
+              <div className="px-2.5 pb-1 text-[10px] font-medium uppercase tracking-[0.07em] text-ink-4">
+                Studio
+              </div>
+            )}
             {NAV.filter((n) => n.group === 'studio').map(renderNavItem)}
           </div>
         </nav>
 
-        <div className="mt-auto p-2.5 border-t border-hair space-y-2">
+        <div className={`mt-auto border-t border-hair space-y-2 ${effectiveSidebarCollapsed ? 'p-2' : 'p-2.5'}`}>
           <button
             type="button"
             onClick={() => route.navigate('onboarding')}
-            className="w-full h-8 px-2.5 rounded-control flex items-center gap-2.5 text-[12px] text-ink-3 hover:bg-card-hover hover:text-ink transition-colors"
+            title={effectiveSidebarCollapsed ? 'Setup & import' : undefined}
+            aria-label="Setup & import"
+            className={`w-full h-8 rounded-control flex items-center text-[12px] text-ink-3 hover:bg-card-hover hover:text-ink transition-colors ${
+              effectiveSidebarCollapsed ? 'justify-center px-0' : 'px-2.5 gap-2.5'
+            }`}
           >
             <Compass className="w-3.5 h-3.5 shrink-0" />
-            <span className="flex-1 text-left">Setup &amp; import</span>
+            {!effectiveSidebarCollapsed && <span className="flex-1 text-left">Setup &amp; import</span>}
           </button>
 
-          {profile ? (
-            <button
-              type="button"
-              onClick={() => setProfileOpen(true)}
-              title="Edit profile.json"
-              aria-label="Edit profile"
-              className="group w-full rounded-card border border-hair bg-card px-2.5 py-2 text-left transition-colors hover:border-hair-strong hover:bg-card-hover"
-            >
-              <div className="flex items-center gap-1.5">
-                <div className="min-w-0 flex-1 text-[12px] font-medium text-ink truncate">{profile.name}</div>
-                <Pencil className="h-3 w-3 shrink-0 text-ink-4 opacity-0 transition-opacity group-hover:opacity-100" />
-              </div>
-              <div className="mt-0.5 font-mono text-[10.5px] text-ink-3 truncate">
-                {profile.education.branch_code || 'CSE'} · {profile.education.cgpa.toFixed(2)} · {profile.education.graduation_year}
-              </div>
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => route.navigate('onboarding')}
-              className="w-full rounded-card border border-warn-line bg-warn-bg px-2.5 py-2 text-left transition-colors hover:border-warn"
-            >
-              <div className="text-[12px] font-medium text-ink">Complete setup</div>
-              <div className="mt-0.5 font-mono text-[10.5px] text-warn truncate">
-                Create profile.json →
-              </div>
-            </button>
-          )}
+          {!effectiveSidebarCollapsed && (
+            <>
+              {profile ? (
+                <button
+                  type="button"
+                  onClick={() => setProfileOpen(true)}
+                  title="Edit profile.json"
+                  aria-label="Edit profile"
+                  className="group w-full rounded-card border border-hair bg-card px-2.5 py-2 text-left transition-colors hover:border-hair-strong hover:bg-card-hover"
+                >
+                  <div className="flex items-center gap-1.5">
+                    <div className="min-w-0 flex-1 text-[12px] font-medium text-ink truncate">{profile.name}</div>
+                    <Pencil className="h-3 w-3 shrink-0 text-ink-4 opacity-0 transition-opacity group-hover:opacity-100" />
+                  </div>
+                  <div className="mt-0.5 font-mono text-[10.5px] text-ink-3 truncate">
+                    {profile.education.branch_code || 'CSE'} · {profile.education.cgpa.toFixed(2)} · {profile.education.graduation_year}
+                  </div>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => route.navigate('onboarding')}
+                  className="w-full rounded-card border border-warn-line bg-warn-bg px-2.5 py-2 text-left transition-colors hover:border-warn"
+                >
+                  <div className="text-[12px] font-medium text-ink">Complete setup</div>
+                  <div className="mt-0.5 font-mono text-[10.5px] text-warn truncate">
+                    Create profile.json →
+                  </div>
+                </button>
+              )}
 
-          <div className="flex items-center justify-between gap-2 px-1 pt-0.5 text-[10.5px] text-ink-3">
-            <div className="min-w-0 flex items-center gap-1.5 truncate" title={health.message}>
-              <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${health.ok ? 'bg-ok' : 'bg-bad'}`} />
-              <span className="truncate font-mono">{health.message}</span>
-            </div>
-            {versionInfo && (
-              <div className="flex items-center gap-1.5 shrink-0">
-                {versionInfo.update_available && versionInfo.latest_version ? (
-                  <>
-                    <a
-                      href={versionInfo.release_url || 'https://github.com/RAN-GAN/placementOps/releases'}
-                      target="_blank"
-                      rel="noreferrer"
-                      title={`View release ${versionInfo.latest_version} notes`}
-                      className="font-mono text-[10px] text-ink-3 hover:text-ink hover:underline underline-offset-2"
-                    >
-                      {versionInfo.latest_version}
-                    </a>
-                    <button
-                      type="button"
-                      onClick={() => void handleSelfUpdate()}
-                      disabled={versionUpdating}
-                      title={`Update ${versionInfo.current_version} → ${versionInfo.latest_version}`}
-                      aria-label={`Update to ${versionInfo.latest_version}`}
-                      className="inline-flex h-5 items-center gap-1 rounded border border-warn-line bg-warn-bg px-1.5 font-mono text-[10px] font-medium text-warn hover:border-warn disabled:opacity-50"
-                    >
-                      {versionUpdating ? (
-                        <Loader2 className="h-2.5 w-2.5 animate-spin" />
-                      ) : (
-                        <Download className="h-2.5 w-2.5" />
-                      )}
-                      <span>{versionUpdating ? 'Updating…' : 'Update'}</span>
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    <span className="font-mono text-ink-4">{versionInfo.current_version || 'dev'}</span>
-                    <button
-                      type="button"
-                      onClick={() => void checkVersion(true)}
-                      disabled={versionChecking}
-                      title="Check for updates"
-                      aria-label="Check for updates"
-                      className="grid h-5 w-5 place-items-center rounded text-ink-4 hover:text-ink disabled:opacity-50"
-                    >
-                      <RefreshCw className={`h-2.5 w-2.5 ${versionChecking ? 'animate-spin' : ''}`} />
-                    </button>
-                  </>
+              <div className="flex items-center justify-between gap-2 px-1 pt-0.5 text-[10.5px] text-ink-3">
+                <div className="min-w-0 flex items-center gap-1.5 truncate" title={health.message}>
+                  <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${health.ok ? 'bg-ok' : 'bg-bad'}`} />
+                  <span className="truncate font-mono">{health.message}</span>
+                </div>
+                {versionInfo && (
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {versionInfo.update_available && versionInfo.latest_version ? (
+                      <>
+                        <a
+                          href={versionInfo.release_url || 'https://github.com/RAN-GAN/placementOps/releases'}
+                          target="_blank"
+                          rel="noreferrer"
+                          title={`View release ${versionInfo.latest_version} notes`}
+                          className="font-mono text-[10px] text-ink-3 hover:text-ink hover:underline underline-offset-2"
+                        >
+                          {versionInfo.latest_version}
+                        </a>
+                        <button
+                          type="button"
+                          onClick={() => void handleSelfUpdate()}
+                          disabled={versionUpdating}
+                          title={`Update ${versionInfo.current_version} → ${versionInfo.latest_version}`}
+                          aria-label={`Update to ${versionInfo.latest_version}`}
+                          className="inline-flex h-5 items-center gap-1 rounded border border-warn-line bg-warn-bg px-1.5 font-mono text-[10px] font-medium text-warn hover:border-warn disabled:opacity-50"
+                        >
+                          {versionUpdating ? (
+                            <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                          ) : (
+                            <Download className="h-2.5 w-2.5" />
+                          )}
+                          <span>{versionUpdating ? 'Updating…' : 'Update'}</span>
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <span className="font-mono text-ink-4">{versionInfo.current_version || 'dev'}</span>
+                        <button
+                          type="button"
+                          onClick={() => void checkVersion(true)}
+                          disabled={versionChecking}
+                          title="Check for updates"
+                          aria-label="Check for updates"
+                          className="grid h-5 w-5 place-items-center rounded text-ink-4 hover:text-ink disabled:opacity-50"
+                        >
+                          <RefreshCw className={`h-2.5 w-2.5 ${versionChecking ? 'animate-spin' : ''}`} />
+                        </button>
+                      </>
+                    )}
+                  </div>
                 )}
               </div>
-            )}
-          </div>
+            </>
+          )}
+          {effectiveSidebarCollapsed && (
+            <div className="flex justify-center pt-0.5" title={health.message}>
+              <span className={`w-2 h-2 rounded-full ${health.ok ? 'bg-ok' : 'bg-bad'}`} />
+            </div>
+          )}
         </div>
       </aside>
 
       {/* Main workspace */}
       <div className="flex-1 min-w-0 flex flex-col">
-        {/* Global Header */}
+        {/* Global Header (hidden while a Coding Lab session is active) */}
+        {!inFocusLab && (
         <header className="h-[52px] flex-none flex items-center gap-2.5 px-3 sm:px-5 border-b border-hair bg-canvas">
           <div className="lg:hidden flex items-center gap-2 shrink-0">
             <div className="w-[22px] h-[22px] rounded-control border border-hair-strong bg-card grid place-items-center text-ink">
@@ -916,6 +1006,7 @@ function AppInner() {
             </Button>
           </div>
         </header>
+        )}
 
         {/* Server offline banner */}
         {!health.ok && !isLoading && (
@@ -935,7 +1026,7 @@ function AppInner() {
         )}
 
         {/* One-time telemetry transparency notice */}
-        {onboardingStatus?.telemetry?.configured && onboardingStatus.telemetry.enabled && !onboardingStatus.telemetry.notice_seen && (
+        {!inFocusLab && onboardingStatus?.telemetry?.configured && onboardingStatus.telemetry.enabled && !onboardingStatus.telemetry.notice_seen && (
           <div className="flex-none border-b border-hair bg-panel px-4 py-2 text-[12px] flex flex-wrap items-center justify-between gap-2">
             <span className="text-ink-2">
               PlacementOps sends anonymous feature &amp; OS/version counts to improve the tool — never your profile, resumes, or company data.
@@ -1035,11 +1126,12 @@ function AppInner() {
             />
           )}
           {route.view === 'coding-lab' && (
-            <CodingLabView />
+            <CodingLabView onSessionActiveChange={setCodingLabActive} />
           )}
         </main>
 
         {/* Mobile Bottom Navigation */}
+        {!inFocusLab && (
         <nav
           className="lg:hidden flex-none border-t border-hair bg-panel grid grid-cols-5 pb-[env(safe-area-inset-bottom)]"
           aria-label="Primary"
@@ -1078,6 +1170,7 @@ function AppInner() {
             <span>More</span>
           </button>
         </nav>
+        )}
       </div>
 
       {/* Mobile More Sheet */}

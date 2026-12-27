@@ -16,8 +16,9 @@ import {
   TerminalSquare,
   ScrollText,
   Sparkles,
+  BookOpen,
 } from 'lucide-react';
-import { Button, useToast } from '../../ui';
+import { Button, Modal, useToast } from '../../ui';
 import {
   ChallengeManifest,
   CodingLabStatus,
@@ -48,13 +49,18 @@ import { LogsPane } from './LogsPane';
 import { TestPanel } from './TestPanel';
 import { PreviewPane } from './PreviewPane';
 import { AssistantPane } from './AssistantPane';
+import { BriefPane } from './BriefPane';
 import { SessionBar } from './SessionBar';
 import { CodingLabSpawnLoader, SpawnPhase } from './CodingLabSpawnLoader';
 
-type RightTab = 'tests' | 'preview' | 'coach';
+type RightTab = 'brief' | 'tests' | 'preview' | 'pops';
 type BottomTab = 'terminal' | 'logs';
 
-export const CodingLabView: React.FC = () => {
+interface CodingLabViewProps {
+  onSessionActiveChange?: (active: boolean) => void;
+}
+
+export const CodingLabView: React.FC<CodingLabViewProps> = ({ onSessionActiveChange }) => {
   const { push } = useToast();
 
   const [status, setStatus] = useState<CodingLabStatus | null>(null);
@@ -78,11 +84,26 @@ export const CodingLabView: React.FC = () => {
   const [stopping, setStopping] = useState(false);
   const [rightTab, setRightTab] = useState<RightTab>('tests');
   const [bottomTab, setBottomTab] = useState<BottomTab>('logs');
+  const [explorerOpen, setExplorerOpen] = useState(true);
 
   const [reportMD, setReportMD] = useState<string | null>(null);
   const [finalPatch, setFinalPatch] = useState<string>('');
+  const [briefChallenge, setBriefChallenge] = useState<ChallengeManifest | null>(null);
   const [copiedCmd, setCopiedCmd] = useState<string | null>(null);
   const [settingUpDocker, setSettingUpDocker] = useState(false);
+
+  const isLabActive =
+    reportMD === null && (spawningChallenge !== null || (session !== null && session.state === 'RUNNING'));
+
+  useEffect(() => {
+    onSessionActiveChange?.(isLabActive);
+  }, [isLabActive, onSessionActiveChange]);
+
+  useEffect(() => {
+    return () => {
+      onSessionActiveChange?.(false);
+    };
+  }, [onSessionActiveChange]);
 
   const handleCopyCommand = (cmd: string) => {
     void navigator.clipboard?.writeText(cmd).then(() => {
@@ -177,10 +198,12 @@ export const CodingLabView: React.FC = () => {
     setSpawnPhase('creating');
     setReportMD(null);
     setFinalPatch('');
-    setTabs([]);
-    setActivePath(null);
-    setAttempts([]);
-    try {
+      setTabs([]);
+      setActivePath(null);
+      setAttempts([]);
+      setRightTab('brief');
+      setBriefChallenge(null);
+      try {
       const created = await createSession(ch.id, ch.version);
       setSession(created.session);
       setToken(created.token);
@@ -420,24 +443,28 @@ export const CodingLabView: React.FC = () => {
           session={session}
           submitting={submitting}
           stopping={stopping}
+          explorerOpen={explorerOpen}
+          onToggleExplorer={() => setExplorerOpen((prev) => !prev)}
           onSubmit={() => void handleSubmit()}
           onStop={() => void handleStop()}
         />
 
         <div className="flex-1 min-h-0 flex overflow-hidden">
           {/* Left: File Explorer */}
-          <div className="w-[220px] shrink-0 min-h-0">
-            <FileExplorer
-              files={tree}
-              activePath={activePath}
-              onSelectFile={(p) => void handleSelectFile(p)}
-              onCreateFile={handleCreateFile}
-              onCreateFolder={handleCreateFolder}
-              onRename={handleRename}
-              onDelete={handleDelete}
-              onRefresh={() => void refreshTree(session.id, token)}
-            />
-          </div>
+          {explorerOpen && (
+            <div className="w-[220px] shrink-0 min-h-0">
+              <FileExplorer
+                files={tree}
+                activePath={activePath}
+                onSelectFile={(p) => void handleSelectFile(p)}
+                onCreateFile={handleCreateFile}
+                onCreateFolder={handleCreateFolder}
+                onRename={handleRename}
+                onDelete={handleDelete}
+                onRefresh={() => void refreshTree(session.id, token)}
+              />
+            </div>
+          )}
 
           {/* Center: CodeMirror 6 Tabs + xterm.js Terminal */}
           <div className="flex-1 min-w-0 flex flex-col overflow-hidden border-r border-hair">
@@ -498,13 +525,25 @@ export const CodingLabView: React.FC = () => {
             </div>
           </div>
 
-          {/* Right: Tests / Preview */}
-          <div className="w-[340px] shrink-0 flex flex-col min-h-0 bg-panel">
+          {/* Right: Brief / Tests / Preview / Pops */}
+          <div className="w-[360px] shrink-0 flex flex-col min-h-0 bg-panel">
             <div className="h-9 flex border-b border-hair shrink-0">
               <button
                 type="button"
+                onClick={() => setRightTab('brief')}
+                className={`flex-1 flex items-center justify-center gap-1 text-[11px] font-medium border-b-2 transition-colors ${
+                  rightTab === 'brief'
+                    ? 'border-accent text-ink bg-card'
+                    : 'border-transparent text-ink-3 hover:text-ink'
+                }`}
+              >
+                <BookOpen className="w-3.5 h-3.5" />
+                Brief
+              </button>
+              <button
+                type="button"
                 onClick={() => setRightTab('tests')}
-                className={`flex-1 flex items-center justify-center gap-1.5 text-[11.5px] font-medium border-b-2 transition-colors ${
+                className={`flex-1 flex items-center justify-center gap-1 text-[11px] font-medium border-b-2 transition-colors ${
                   rightTab === 'tests'
                     ? 'border-accent text-ink bg-card'
                     : 'border-transparent text-ink-3 hover:text-ink'
@@ -516,7 +555,7 @@ export const CodingLabView: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setRightTab('preview')}
-                className={`flex-1 flex items-center justify-center gap-1.5 text-[11.5px] font-medium border-b-2 transition-colors ${
+                className={`flex-1 flex items-center justify-center gap-1 text-[11px] font-medium border-b-2 transition-colors ${
                   rightTab === 'preview'
                     ? 'border-accent text-ink bg-card'
                     : 'border-transparent text-ink-3 hover:text-ink'
@@ -527,19 +566,28 @@ export const CodingLabView: React.FC = () => {
               </button>
               <button
                 type="button"
-                onClick={() => setRightTab('coach')}
-                className={`flex-1 flex items-center justify-center gap-1.5 text-[11.5px] font-medium border-b-2 transition-colors ${
-                  rightTab === 'coach'
+                onClick={() => setRightTab('pops')}
+                className={`flex-1 flex items-center justify-center gap-1 text-[11px] font-medium border-b-2 transition-colors ${
+                  rightTab === 'pops'
                     ? 'border-accent text-ink bg-card'
                     : 'border-transparent text-ink-3 hover:text-ink'
                 }`}
               >
                 <Sparkles className="w-3.5 h-3.5" />
-                Coach
+                Pops
               </button>
             </div>
             <div className="flex-1 min-h-0 overflow-hidden">
-              {rightTab === 'tests' ? (
+              {rightTab === 'brief' ? (
+                <BriefPane
+                  title={session.challenge_title}
+                  version={session.challenge_version}
+                  difficulty={session.difficulty}
+                  durationMinutes={session.duration_minutes}
+                  language={session.language}
+                  brief={session.brief}
+                />
+              ) : rightTab === 'tests' ? (
                 <TestPanel
                   attempts={attempts}
                   runningTests={runningTests}
@@ -742,7 +790,15 @@ export const CodingLabView: React.FC = () => {
                       <span>{Object.keys(ch.services || {}).length} services</span>
                     </div>
 
-                    <div className="mt-auto pt-2 flex justify-end">
+                    <div className="mt-auto pt-2 flex items-center justify-end gap-2">
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => setBriefChallenge(ch)}
+                      >
+                        <BookOpen className="w-3.5 h-3.5" />
+                        Brief
+                      </Button>
                       <Button
                         variant="primary"
                         size="sm"
@@ -761,6 +817,43 @@ export const CodingLabView: React.FC = () => {
           )}
         </div>
       </div>
+
+      <Modal
+        open={briefChallenge !== null}
+        onClose={() => setBriefChallenge(null)}
+        ariaLabel={briefChallenge ? `Problem brief: ${briefChallenge.title}` : 'Problem brief'}
+        panelClassName="w-full max-w-2xl max-h-[85vh] rounded-card border border-hair bg-panel shadow-2xl flex flex-col overflow-hidden"
+      >
+        {briefChallenge && (
+          <>
+            <BriefPane
+              title={briefChallenge.title}
+              version={briefChallenge.version}
+              difficulty={briefChallenge.difficulty}
+              durationMinutes={briefChallenge.duration_minutes}
+              language={briefChallenge.language}
+              brief={briefChallenge.brief}
+              description={briefChallenge.description}
+              className="flex-1 min-h-0 p-6"
+            />
+            <div className="px-6 py-3.5 border-t border-hair bg-card flex items-center justify-end gap-2 shrink-0">
+              <Button variant="secondary" size="sm" onClick={() => setBriefChallenge(null)}>
+                Close
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                loading={startingId === `${briefChallenge.id}@${briefChallenge.version}`}
+                disabled={!dockerOK || !!startingId}
+                onClick={() => void handleLaunch(briefChallenge)}
+              >
+                <Play className="w-3.5 h-3.5" />
+                Start Session
+              </Button>
+            </div>
+          </>
+        )}
+      </Modal>
     </div>
   );
 };

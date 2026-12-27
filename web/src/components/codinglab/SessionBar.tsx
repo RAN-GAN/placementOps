@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Clock, Send, Square, Code2 } from 'lucide-react';
+import { Clock, Send, Square, Code2, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { Button } from '../../ui';
 import { CodingSession } from './api';
 
@@ -7,6 +7,8 @@ interface SessionBarProps {
   session: CodingSession;
   submitting: boolean;
   stopping: boolean;
+  explorerOpen?: boolean;
+  onToggleExplorer?: () => void;
   onSubmit: () => void;
   onStop: () => void;
 }
@@ -26,6 +28,8 @@ export const SessionBar: React.FC<SessionBarProps> = ({
   session,
   submitting,
   stopping,
+  explorerOpen = true,
+  onToggleExplorer,
   onSubmit,
   onStop,
 }) => {
@@ -42,7 +46,18 @@ export const SessionBar: React.FC<SessionBarProps> = ({
 
   return (
     <header className="h-[46px] px-3 border-b border-hair bg-panel flex items-center justify-between gap-3 shrink-0">
-      <div className="flex items-center gap-2.5 min-w-0">
+      <div className="flex items-center gap-2 min-w-0">
+        {onToggleExplorer && (
+          <button
+            type="button"
+            onClick={onToggleExplorer}
+            title={explorerOpen ? 'Collapse file explorer' : 'Expand file explorer'}
+            aria-label={explorerOpen ? 'Collapse file explorer' : 'Expand file explorer'}
+            className="h-7 w-7 rounded-control grid place-items-center text-ink-3 hover:text-ink hover:bg-card-hover transition-colors shrink-0"
+          >
+            {explorerOpen ? <PanelLeftClose className="w-3.5 h-3.5" /> : <PanelLeftOpen className="w-3.5 h-3.5" />}
+          </button>
+        )}
         <Code2 className="w-4 h-4 text-accent shrink-0" />
         <span className="text-[13px] font-semibold text-ink truncate">{session.challenge_title}</span>
         <span className="font-mono text-[10.5px] px-1.5 py-0.5 rounded border border-hair bg-card text-ink-3 shrink-0">

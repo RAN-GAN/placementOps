@@ -1,0 +1,36 @@
+diff -ruN a_1.1.0/src/main/java/me/dhanur/tasks/exception/GlobalExceptionHandler.java b_1.1.0/src/main/java/me/dhanur/tasks/exception/GlobalExceptionHandler.java
+--- a/src/main/java/me/dhanur/tasks/exception/GlobalExceptionHandler.java	2026-11-23 09:05:27.000000000 +0530
++++ b/src/main/java/me/dhanur/tasks/exception/GlobalExceptionHandler.java	2026-12-28 20:05:38.570938072 +0530
+@@ -33,7 +33,7 @@
+                 .path(request.getRequestURI())
+                 .build();
+ 
+-        return ResponseEntity.status(HttpStatus.NOT_FOUND).body(error);
++        return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(error);
+     }
+ 
+     @ExceptionHandler(MethodArgumentNotValidException.class)
+diff -ruN a_1.1.0/src/main/java/me/dhanur/tasks/service/TaskServiceImpl.java b_1.1.0/src/main/java/me/dhanur/tasks/service/TaskServiceImpl.java
+--- a/src/main/java/me/dhanur/tasks/service/TaskServiceImpl.java	2026-11-23 09:05:27.000000000 +0530
++++ b/src/main/java/me/dhanur/tasks/service/TaskServiceImpl.java	2026-12-28 20:05:38.571209963 +0530
+@@ -56,11 +56,7 @@
+ 
+         Page<Task> tasks;
+ 
+-        if (status != null) {
+-            tasks = taskRepository.findByStatus(status, pageable);
+-        } else {
+-            tasks = taskRepository.findAll(pageable);
+-        }
++        tasks = taskRepository.findAll(pageable);
+ 
+         log.debug("Found {} tasks", tasks.getTotalElements());
+         return tasks.map(this::mapToResponse);
+@@ -88,7 +84,6 @@
+                 .orElseThrow(() -> new ResourceNotFoundException("Task", id));
+ 
+         task.setTitle(request.getTitle());
+-        task.setDescription(request.getDescription());
+ 
+         Task updatedTask = taskRepository.save(task);
+         log.info("Task {} updated successfully", id);

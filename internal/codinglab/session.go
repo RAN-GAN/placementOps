@@ -629,14 +629,16 @@ func (m *Manager) StartSession(ctx context.Context, id string) (*Session, error)
 	project := ProjectName(sess.ID)
 
 	if sess.BaseSHA == "" {
-		if err := m.docker.ExtractWorkspace(ctx, []string{baseCompose}, project, sess.manifest.WorkspaceService, sess.manifest.WorkspaceMount, repoDir); err != nil {
+		img, mode, err := m.docker.ExtractWorkspaceWithMode(ctx, []string{baseCompose}, project, sess.manifest.WorkspaceService, sess.manifest.WorkspaceMount, repoDir)
+		if err != nil {
 			sess.LastError = err.Error()
 			_ = sess.setState(StateCreated)
 			_ = sess.saveJSON()
-			sess.appendEvent("preflight_failed", map[string]any{"error": err.Error()})
+			sess.appendEvent("preflight_failed", map[string]any{"error": err.Error(), "image": img, "image_mode": mode})
 			m.syncSessionDB(sess)
 			return nil, err
 		}
+		sess.appendEvent("image_ready", map[string]any{"image": img, "mode": mode})
 		sha, err := InitBaseline(repoDir)
 		if err != nil {
 			sess.LastError = err.Error()

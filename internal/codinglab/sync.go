@@ -81,6 +81,18 @@ func SyncChallenges(ctx context.Context, cfg SyncConfig) (*SyncResult, error) {
 		client = &http.Client{Timeout: 30 * time.Second}
 	}
 
+	// Protect developer source checkouts from having local challenges/ replaced by the remote bundle.
+	if _, statErr := os.Stat(filepath.Join(dataDir, "go.mod")); statErr == nil && !cfg.Force {
+		if existing, listErr := NewRegistry(filepath.Join(dataDir, "challenges")).List(); listErr == nil {
+			return &SyncResult{
+				Updated:  false,
+				UpToDate: true,
+				Count:    len(existing),
+				Dir:      filepath.Join(dataDir, "challenges"),
+			}, nil
+		}
+	}
+
 	expectedSHA, err := fetchExpectedSHA256(ctx, client, baseURL+"/"+challengesChecksumFile)
 	if err != nil {
 		return nil, err
@@ -122,6 +134,7 @@ func SyncChallenges(ctx context.Context, cfg SyncConfig) (*SyncResult, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create staging dir: %w", err)
 	}
+	_ = os.Chmod(stageDir, 0o755)
 	defer func() {
 		_ = os.RemoveAll(stageDir)
 	}()

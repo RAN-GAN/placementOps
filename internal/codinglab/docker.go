@@ -469,8 +469,14 @@ func (d *DockerClient) composeArgs(project string, composeFiles []string, tail .
 
 // GenerateOverride produces the docker-compose.placementops.yml overlay that isolates
 // the session project, labels managed resources, binds preview ports to 127.0.0.1:0,
-// and mounts the student repository without shadowing container node_modules.
+// and mounts the student repository without shadowing container node_modules for JS/TS apps.
 func GenerateOverride(sessionID, mountSrc string, manifest Manifest) ([]byte, error) {
+	wsMount := strings.TrimRight(manifest.WorkspaceMount, "/")
+	wsVolumes := []string{fmt.Sprintf("%s:%s", mountSrc, wsMount)}
+	if usesNodeModulesVolume(manifest.Language) {
+		wsVolumes = append(wsVolumes, fmt.Sprintf("%s/node_modules", wsMount))
+	}
+
 	services := make(map[string]map[string]any, len(manifest.Services)+1)
 	for name, svc := range manifest.Services {
 		entry := map[string]any{
@@ -483,25 +489,17 @@ func GenerateOverride(sessionID, mountSrc string, manifest Manifest) ([]byte, er
 			entry["ports"] = []string{fmt.Sprintf("127.0.0.1:0:%d", svc.ContainerPort)}
 		}
 		if name == manifest.WorkspaceService {
-			wsMount := strings.TrimRight(manifest.WorkspaceMount, "/")
-			entry["volumes"] = []string{
-				fmt.Sprintf("%s:%s", mountSrc, wsMount),
-				fmt.Sprintf("%s/node_modules", wsMount),
-			}
+			entry["volumes"] = wsVolumes
 		}
 		services[name] = entry
 	}
 	if _, ok := services[manifest.WorkspaceService]; !ok && manifest.WorkspaceService != "" {
-		wsMount := strings.TrimRight(manifest.WorkspaceMount, "/")
 		services[manifest.WorkspaceService] = map[string]any{
 			"labels": map[string]string{
 				LabelManaged: "true",
 				LabelSession: sessionID,
 			},
-			"volumes": []string{
-				fmt.Sprintf("%s:%s", mountSrc, wsMount),
-				fmt.Sprintf("%s/node_modules", wsMount),
-			},
+			"volumes": wsVolumes,
 		}
 	}
 
@@ -525,33 +523,37 @@ func ProjectName(sessionID string) string {
 	return "placementops-" + strings.ToLower(strings.TrimSpace(sessionID))
 }
 
-// ExtractWorkspace builds the challenge image, creates a temporary container,
-// copies workspace source files into destDir (excluding node_modules and .git),
+// ExtractWorkspace ensures the challenge image is available (cached -> pull -> build),
+// copies workspace source files into destDir (excluding node_modules/.git/target),
 // and removes the temporary container.
 func (d *DockerClient) ExtractWorkspace(ctx context.Context, composeFiles []string, project, service, workspaceMount, destDir string) error {
+	_, _, err := d.ExtractWorkspaceWithMode(ctx, composeFiles, project, service, workspaceMount, destDir)
+	return err
+}
+
+// ExtractWorkspaceWithMode behaves like ExtractWorkspace and also returns the resolved
+// image reference and source mode ("cached", "pulled", or "built").
+func (d *DockerClient) ExtractWorkspaceWithMode(ctx context.Context, composeFiles []string, project, service, workspaceMount, destDir string) (string, string, error) {
 	if err := os.MkdirAll(destDir, 0o755); err != nil {
-		return err
+		return "", "", err
 	}
 
-	bin, buildArgs := d.composeArgs(project, composeFiles, "build", service)
-	if res, err := runCmd(ctx, "", bin, buildArgs, 10*time.Minute); err != nil {
-		return fmt.Errorf("compose build failed: %w\n%s", err, res.Stderr)
-	}
+	explicitImg := d.resolveServiceImage(ctx, project, composeFiles, service)
+	img := explicitImg
+	mode := "built"
 
-	bin, imgArgs := d.composeArgs(project, composeFiles, "config", "--format", "json")
-	cfgRes, err := runCmd(ctx, "", bin, imgArgs, 30*time.Second)
-	if err != nil {
-		return fmt.Errorf("compose config failed: %w\n%s", err, cfgRes.Stderr)
-	}
-	var cfg struct {
-		Services map[string]struct {
-			Image string `json:"image"`
-		} `json:"services"`
-	}
-	_ = json.Unmarshal([]byte(cfgRes.Stdout), &cfg)
-	img := ""
-	if svc, ok := cfg.Services[service]; ok {
-		img = svc.Image
+	if explicitImg != "" && d.imageExists(ctx, explicitImg) {
+		mode = "cached"
+	} else if explicitImg != "" && isRemoteImageRef(explicitImg) && d.pullImage(ctx, explicitImg) {
+		mode = "pulled"
+	} else {
+		bin, buildArgs := d.composeArgs(project, composeFiles, "build", service)
+		if res, err := runCmd(ctx, "", bin, buildArgs, 10*time.Minute); err != nil {
+			return img, mode, fmt.Errorf("compose build failed: %w\n%s", err, res.Stderr)
+		}
+		if img == "" {
+			img = d.resolveServiceImage(ctx, project, composeFiles, service)
+		}
 	}
 	if img == "" {
 		img = fmt.Sprintf("%s-%s", project, service)
@@ -559,11 +561,11 @@ func (d *DockerClient) ExtractWorkspace(ctx context.Context, composeFiles []stri
 
 	createRes, err := runCmd(ctx, "", d.Binary, []string{"create", img}, 60*time.Second)
 	if err != nil {
-		return fmt.Errorf("create temp container (%s): %w\n%s", img, err, createRes.Stderr)
+		return img, mode, fmt.Errorf("create temp container (%s): %w\n%s", img, err, createRes.Stderr)
 	}
 	cid := strings.TrimSpace(createRes.Stdout)
 	if cid == "" {
-		return fmt.Errorf("create temp container returned empty id")
+		return img, mode, fmt.Errorf("create temp container returned empty id")
 	}
 	defer func() {
 		_, _ = runCmd(context.Background(), "", d.Binary, []string{"rm", "-f", cid}, 15*time.Second)
@@ -571,13 +573,14 @@ func (d *DockerClient) ExtractWorkspace(ctx context.Context, composeFiles []stri
 
 	srcSpec := fmt.Sprintf("%s:%s/.", cid, strings.TrimRight(workspaceMount, "/"))
 	if cpRes, err := runCmd(ctx, "", d.Binary, []string{"cp", srcSpec, destDir}, 2*time.Minute); err != nil {
-		return fmt.Errorf("docker cp workspace: %w\n%s", err, cpRes.Stderr)
+		return img, mode, fmt.Errorf("docker cp workspace: %w\n%s", err, cpRes.Stderr)
 	}
 
-	// Ensure host-editable workspace excludes container-only node_modules/.git so host mounts stay lean.
+	// Ensure host-editable workspace excludes container-only build/dependency dirs so host mounts stay lean.
 	_ = os.RemoveAll(filepath.Join(destDir, "node_modules"))
 	_ = os.RemoveAll(filepath.Join(destDir, ".git"))
-	return nil
+	_ = os.RemoveAll(filepath.Join(destDir, "target"))
+	return img, mode, nil
 }
 
 // Start writes docker-compose.placementops.yml in sessionDir, starts the stack,
@@ -595,7 +598,7 @@ func (d *DockerClient) Start(ctx context.Context, sessionID, sessionDir, mountSr
 
 	project := ProjectName(sessionID)
 	composeFiles := []string{baseCompose, overridePath}
-	bin, upArgs := d.composeArgs(project, composeFiles, "up", "-d", "--wait", "--wait-timeout", "180")
+	bin, upArgs := d.composeArgs(project, composeFiles, "up", "-d", "--no-build", "--pull", "missing", "--wait", "--wait-timeout", "180")
 	if res, err := runCmd(ctx, manifest.Dir, bin, upArgs, 4*time.Minute); err != nil {
 		msg := strings.TrimSpace(res.Stderr + "\n" + res.Stdout)
 		logBin, logArgs := d.composeArgs(project, composeFiles, "logs", "--no-color", "--tail", "40")
@@ -637,13 +640,103 @@ func (d *DockerClient) Start(ctx context.Context, sessionID, sessionDir, mountSr
 	}, nil
 }
 
-// Stop tears down a session compose project and removes its containers, networks, anonymous volumes, and locally built images.
+// Stop tears down a session compose project and removes its containers, networks, and anonymous volumes.
+// Per-session built images (without an explicit shared `image:` tag) are also removed;
+// shared challenge images (e.g. ghcr.io/ran-gan/codinglab-...) stay cached for instant future launches.
 func (d *DockerClient) Stop(ctx context.Context, project string, composeFiles []string) error {
-	bin, args := d.composeArgs(project, composeFiles, "down", "-v", "--remove-orphans", "--rmi", "local", "--timeout", "10")
-	if res, err := runCmd(ctx, "", bin, args, 45*time.Second); err != nil {
+	args := []string{"down", "-v", "--remove-orphans", "--timeout", "10"}
+	if !d.usesSharedBuiltImage(ctx, project, composeFiles) {
+		args = append(args, "--rmi", "local")
+	}
+	bin, fullArgs := d.composeArgs(project, composeFiles, args...)
+	if res, err := runCmd(ctx, "", bin, fullArgs, 45*time.Second); err != nil {
 		return fmt.Errorf("compose down %s: %w\n%s", project, err, res.Stderr)
 	}
 	return nil
+}
+
+func usesNodeModulesVolume(language string) bool {
+	switch strings.ToLower(strings.TrimSpace(language)) {
+	case "", "javascript", "js", "typescript", "ts", "jsx", "tsx":
+		return true
+	default:
+		return false
+	}
+}
+
+func isRemoteImageRef(img string) bool {
+	img = strings.TrimSpace(img)
+	slash := strings.IndexByte(img, '/')
+	if slash <= 0 {
+		return false
+	}
+	registry := img[:slash]
+	return strings.Contains(registry, ".") || strings.Contains(registry, ":")
+}
+
+func parseServiceImageFromConfig(raw []byte, service string) string {
+	var cfg struct {
+		Services map[string]struct {
+			Image string `json:"image"`
+		} `json:"services"`
+	}
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		return ""
+	}
+	if svc, ok := cfg.Services[service]; ok {
+		return strings.TrimSpace(svc.Image)
+	}
+	return ""
+}
+
+func parseUsesSharedBuiltImage(raw []byte) bool {
+	var cfg struct {
+		Services map[string]struct {
+			Image string          `json:"image"`
+			Build json.RawMessage `json:"build"`
+		} `json:"services"`
+	}
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		return false
+	}
+	hasBuild := false
+	for _, svc := range cfg.Services {
+		if len(svc.Build) > 0 && string(svc.Build) != "null" {
+			hasBuild = true
+			if strings.TrimSpace(svc.Image) == "" {
+				return false
+			}
+		}
+	}
+	return hasBuild
+}
+
+func (d *DockerClient) resolveServiceImage(ctx context.Context, project string, composeFiles []string, service string) string {
+	bin, imgArgs := d.composeArgs(project, composeFiles, "config", "--format", "json")
+	cfgRes, err := runCmd(ctx, "", bin, imgArgs, 30*time.Second)
+	if err != nil {
+		return ""
+	}
+	return parseServiceImageFromConfig([]byte(cfgRes.Stdout), service)
+}
+
+func (d *DockerClient) usesSharedBuiltImage(ctx context.Context, project string, composeFiles []string) bool {
+	bin, imgArgs := d.composeArgs(project, composeFiles, "config", "--format", "json")
+	cfgRes, err := runCmd(ctx, "", bin, imgArgs, 15*time.Second)
+	if err != nil {
+		return false
+	}
+	return parseUsesSharedBuiltImage([]byte(cfgRes.Stdout))
+}
+
+func (d *DockerClient) imageExists(ctx context.Context, img string) bool {
+	_, err := runCmd(ctx, "", d.Binary, []string{"image", "inspect", img}, 10*time.Second)
+	return err == nil
+}
+
+func (d *DockerClient) pullImage(ctx context.Context, img string) bool {
+	_, err := runCmd(ctx, "", d.Binary, []string{"pull", img}, 5*time.Minute)
+	return err == nil
 }
 
 // SweepOrphans removes PlacementOps-labeled containers and networks whose session ID is not active.

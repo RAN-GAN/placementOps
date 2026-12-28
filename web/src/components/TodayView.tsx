@@ -145,6 +145,10 @@ export const TodayView: React.FC<Props> = ({
     return { total: placements.length, active, inProcess, interviews, offers };
   }, [placements]);
 
+  const animatedDeadlines = useAnimatedRows(nextDeadlines, (x) => x.p._uiKey ?? x.p.id, {
+    isLoading,
+  });
+
   if (isLoading && placements.length === 0) {
     return (
       <div className="flex-1 min-h-0 overflow-y-auto">
@@ -175,10 +179,6 @@ export const TodayView: React.FC<Props> = ({
       </div>
     );
   }
-
-  const animatedDeadlines = useAnimatedRows(nextDeadlines, (x) => x.p._uiKey ?? x.p.id, {
-    isLoading,
-  });
 
   const totalActionable = buckets.reduce((acc, b) => acc + b.items.length, 0);
 

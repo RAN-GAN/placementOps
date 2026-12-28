@@ -1,0 +1,153 @@
+name: Publish Coding Lab Images
+
+on:
+  push:
+    branches:
+      - master
+    paths:
+      - 'challenges/**'
+      - '.github/workflows/codinglab-images.yml'
+  pull_request:
+    paths:
+      - 'challenges/**'
+      - '.github/workflows/codinglab-images.yml'
+  workflow_dispatch:
+    inputs:
+      target:
+        description: 'Challenge to build ("all" or "<id>/<version>")'
+        required: false
+        default: 'all'
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  detect:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.scan.outputs.matrix }}
+      has_changes: ${{ steps.scan.outputs.has_changes }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Detect challenge versions to build
+        id: scan
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TARGET: ${{ github.event.inputs.target }}
+          BEFORE_SHA: ${{ github.event.before }}
+          CURRENT_SHA: ${{ github.sha }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess
+
+          def is_valid(cid, ver):
+              d = os.path.join("challenges", cid, ver)
+              return all(os.path.isfile(os.path.join(d, f)) for f in ("Dockerfile", "docker-compose.yml", "challenge.yaml"))
+
+          def platforms_for(cid):
+              # deasync@0.1.20 in react-shopping-cart bundles linux-x64-node-14 only.
+              if cid == "react-shopping-cart":
+                  return "linux/amd64"
+              return "linux/amd64,linux/arm64"
+
+          event = os.environ.get("EVENT_NAME", "")
+          target = (os.environ.get("INPUT_TARGET") or "all").strip()
+          pairs = set()
+
+          if event == "workflow_dispatch" and target != "all":
+              parts = target.strip("/").split("/")
+              if len(parts) == 2 and is_valid(parts[0], parts[1]):
+                  pairs.add((parts[0], parts[1]))
+              else:
+                  raise SystemExit(f"Invalid target: {target}")
+          elif event == "workflow_dispatch":
+              for cid in sorted(os.listdir("challenges")):
+                  cdir = os.path.join("challenges", cid)
+                  if not os.path.isdir(cdir) or cid.startswith("."):
+                      continue
+                  for ver in sorted(os.listdir(cdir)):
+                      if is_valid(cid, ver):
+                          pairs.add((cid, ver))
+          else:
+              if event == "pull_request":
+                  base = f"origin/{os.environ.get('BASE_REF', 'master')}"
+                  diff_range = [base + "...HEAD"]
+              else:
+                  before = os.environ.get("BEFORE_SHA", "")
+                  if before and before != "0" * 40:
+                      diff_range = [before, os.environ.get("CURRENT_SHA", "HEAD")]
+                  else:
+                      diff_range = ["HEAD~1", "HEAD"]
+              try:
+                  out = subprocess.check_output(["git", "diff", "--name-only", *diff_range, "--", "challenges/"], text=True)
+                  for line in out.splitlines():
+                      parts = line.split("/")
+                      if len(parts) >= 4 and parts[0] == "challenges":
+                          cid, ver = parts[1], parts[2]
+                          if is_valid(cid, ver):
+                              pairs.add((cid, ver))
+              except subprocess.CalledProcessError:
+                  pass
+
+          entries = [
+              {
+                  "id": cid,
+                  "version": ver,
+                  "context": f"challenges/{cid}/{ver}",
+                  "image": f"ghcr.io/ran-gan/codinglab-{cid}:{ver}",
+                  "platforms": platforms_for(cid),
+              }
+              for cid, ver in sorted(pairs)
+          ]
+          gh_out = os.environ["GITHUB_OUTPUT"]
+          with open(gh_out, "a") as f:
+              f.write(f"has_changes={'true' if entries else 'false'}\n")
+              f.write(f"matrix={json.dumps({'include': entries})}\n")
+          print(f"Detected {len(entries)} challenge image(s):", json.dumps(entries, indent=2))
+          PY
+
+  build:
+    needs: detect
+    if: needs.detect.outputs.has_changes == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.detect.outputs.matrix) }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push ${{ matrix.image }}
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.context }}/Dockerfile
+          platforms: ${{ matrix.platforms }}
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ matrix.image }}
+          cache-from: type=gha,scope=${{ matrix.id }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.id }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/RAN-GAN/placementOps
+            org.opencontainers.image.title=Coding Lab ${{ matrix.id }}
+            org.opencontainers.image.version=${{ matrix.version }}

@@ -1,0 +1,15 @@
+services:
+  app:
+    image: ghcr.io/ran-gan/codinglab-spring-boot-tasks:1.0.0
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      - PORT=8080
+      - SPRING_PROFILE=dev
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/actuator/health >/dev/null || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 25s

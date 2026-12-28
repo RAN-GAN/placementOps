@@ -1,0 +1,32 @@
+diff -ruN a_1.0.0/src/main/java/me/dhanur/tasks/controller/TaskController.java b_1.0.0/src/main/java/me/dhanur/tasks/controller/TaskController.java
+--- a/src/main/java/me/dhanur/tasks/controller/TaskController.java	2026-11-23 09:05:27.000000000 +0530
++++ b/src/main/java/me/dhanur/tasks/controller/TaskController.java	2026-12-28 20:05:38.517320907 +0530
+@@ -43,7 +43,7 @@
+ 
+                 log.info("Received request to create task: {}", request.getTitle());
+                 TaskResponse response = taskService.createTask(request);
+-                return ResponseEntity.status(HttpStatus.CREATED).body(response);
++                return ResponseEntity.ok(response);
+         }
+ 
+         @GetMapping
+@@ -128,6 +128,6 @@
+ 
+                 log.info("Received request to delete task with id: {}", id);
+                 taskService.deleteTask(id);
+-                return ResponseEntity.noContent().build();
++                return ResponseEntity.ok().build();
+         }
+ }
+diff -ruN a_1.0.0/src/main/java/me/dhanur/tasks/service/TaskServiceImpl.java b_1.0.0/src/main/java/me/dhanur/tasks/service/TaskServiceImpl.java
+--- a/src/main/java/me/dhanur/tasks/service/TaskServiceImpl.java	2026-11-23 09:05:27.000000000 +0530
++++ b/src/main/java/me/dhanur/tasks/service/TaskServiceImpl.java	2026-12-28 20:05:38.517078798 +0530
+@@ -28,7 +28,7 @@
+         Task task = Task.builder()
+                 .title(request.getTitle())
+                 .description(request.getDescription())
+-                .status(TaskStatus.TODO)
++                .status(TaskStatus.DONE)
+                 .build();
+ 
+         Task savedTask = taskRepository.save(task);

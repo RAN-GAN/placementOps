@@ -63,7 +63,11 @@ func RunTests(
 	if err := os.MkdirAll(resultsDir, 0o755); err != nil {
 		return nil, err
 	}
-	rawPath := filepath.Join(resultsDir, fmt.Sprintf("attempt-%03d.json", attempt))
+	rawExt := ".json"
+	if strings.EqualFold(manifest.TestRunner.Format, "junit-xml") || strings.EqualFold(manifest.TestRunner.Format, "junit") {
+		rawExt = ".xml"
+	}
+	rawPath := filepath.Join(resultsDir, fmt.Sprintf("attempt-%03d%s", attempt, rawExt))
 	if err := os.WriteFile(rawPath, []byte(rawReport), 0o644); err != nil {
 		return nil, err
 	}
@@ -97,20 +101,34 @@ func RunTests(
 			}
 			return ta, nil
 		}
-		ta.Result = parsed
-		ta.Passed = parsed.Passed
-		ta.Failed = parsed.Failed
-		ta.Skipped = parsed.Skipped
-		ta.Total = parsed.Total
-		if parsed.DurationMS > 0 {
-			ta.DurationMS = parsed.DurationMS
+		applyParsedTestResult(ta, parsed, prev)
+	case "junit-xml", "junit":
+		parsed, err := parsers.ParseJUnitXML([]byte(rawReport))
+		if err != nil {
+			ta.Error = fmt.Sprintf("failed to parse JUnit XML output: %v", err)
+			if execErr != nil {
+				ta.Error += fmt.Sprintf(" (exec error: %v)", execErr)
+			}
+			return ta, nil
 		}
-		ta.Success = parsed.Success
-		ta.Regressions = computeRegressions(prev, parsed)
+		applyParsedTestResult(ta, parsed, prev)
 	default:
 		ta.Error = fmt.Sprintf("unsupported test format %q", manifest.TestRunner.Format)
 	}
 	return ta, nil
+}
+
+func applyParsedTestResult(ta *TestAttempt, parsed *parsers.TestResult, prev *parsers.TestResult) {
+	ta.Result = parsed
+	ta.Passed = parsed.Passed
+	ta.Failed = parsed.Failed
+	ta.Skipped = parsed.Skipped
+	ta.Total = parsed.Total
+	if parsed.DurationMS > 0 {
+		ta.DurationMS = parsed.DurationMS
+	}
+	ta.Success = parsed.Success
+	ta.Regressions = computeRegressions(prev, parsed)
 }
 
 func stripANSI(s string) string {

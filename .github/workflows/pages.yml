@@ -34,7 +34,7 @@ jobs:
           mkdir -p _site/challenges
           cp index.html _site/index.html
           if [ -d challenges ]; then
-            (cd challenges && find . -type f ! -name '.*' | sort | tar -czf ../_site/challenges/challenges.tar.gz -T -)
+            (cd challenges && find . -type f ! -name '.*' ! -path './AGENTS.md' | sort | tar -czf ../_site/challenges/challenges.tar.gz -T -)
             (cd _site/challenges && sha256sum challenges.tar.gz > challenges.sha256)
             echo "Published challenges bundle:"
             ls -lh _site/challenges/

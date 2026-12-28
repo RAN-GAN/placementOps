@@ -113,3 +113,62 @@ func TestIsSafeUnixUsername(t *testing.T) {
 		}
 	}
 }
+
+func TestGenerateOverrideSkipsNodeModulesForJava(t *testing.T) {
+	m := Manifest{
+		ID:               "spring-boot-tasks",
+		Version:          "1.0.0",
+		Language:         "java",
+		WorkspaceService: "app",
+		WorkspaceMount:   "/workspace",
+		Services: map[string]Service{
+			"app": {ContainerPort: 8080, ExposePreview: true},
+		},
+	}
+
+	raw, err := GenerateOverride("sess-java", "/tmp/java-repo", m)
+	if err != nil {
+		t.Fatalf("GenerateOverride failed: %v", err)
+	}
+	text := string(raw)
+	if strings.Contains(text, "node_modules") {
+		t.Fatalf("did not expect node_modules volume for java manifest, got:\n%s", text)
+	}
+	if !strings.Contains(text, "/tmp/java-repo:/workspace") {
+		t.Fatalf("expected workspace bind mount, got:\n%s", text)
+	}
+}
+
+func TestImageHelpers(t *testing.T) {
+	for _, remote := range []string{
+		"ghcr.io/ran-gan/codinglab-spring-boot-tasks:1.0.0",
+		"localhost:5000/app:1.0.0",
+	} {
+		if !isRemoteImageRef(remote) {
+			t.Fatalf("expected %q to be recognized as remote image ref", remote)
+		}
+	}
+	for _, local := range []string{"", "placementops/app:1.0.0", "placementops-cl-123-app", "ubuntu:24.04"} {
+		if isRemoteImageRef(local) {
+			t.Fatalf("expected %q NOT to be recognized as remote image ref", local)
+		}
+	}
+
+	sharedCfg := []byte(`{"services":{"app":{"image":"ghcr.io/ran-gan/codinglab-spring-boot-tasks:1.0.0","build":{"context":"."}}}}`)
+	if !parseUsesSharedBuiltImage(sharedCfg) {
+		t.Fatalf("expected shared built image to return true")
+	}
+	if got := parseServiceImageFromConfig(sharedCfg, "app"); got != "ghcr.io/ran-gan/codinglab-spring-boot-tasks:1.0.0" {
+		t.Fatalf("unexpected parsed image: %q", got)
+	}
+
+	anonCfg := []byte(`{"services":{"app":{"build":{"context":"."}}}}`)
+	if parseUsesSharedBuiltImage(anonCfg) {
+		t.Fatalf("expected anonymous built image to return false")
+	}
+
+	dbOnlyCfg := []byte(`{"services":{"db":{"image":"postgres:16-alpine"}}}`)
+	if parseUsesSharedBuiltImage(dbOnlyCfg) {
+		t.Fatalf("expected non-built service to return false")
+	}
+}

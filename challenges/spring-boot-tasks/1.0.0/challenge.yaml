@@ -1,0 +1,55 @@
+id: spring-boot-tasks
+title: Spring Boot Task API
+version: 1.0.0
+language: java
+difficulty: beginner
+duration_minutes: 45
+description: >-
+  Fix three foundational bugs in a Spring Boot 3.5 + Java 21 + H2 Task Manager REST API
+  covering default task status on creation and HTTP 201 / 204 response status codes.
+brief: |
+  ### Goal
+  Restore expected REST API behavior in this Spring Boot 3.5 Task Manager app so the full locked JUnit 5 test suite passes.
+
+  ### Reported Symptoms
+  1. **Wrong default status:** Newly created tasks start in `DONE` instead of `TODO`.
+  2. **Create status code:** `POST /api/v1/tasks` returns `200 OK` instead of `201 Created`.
+  3. **Delete status code:** `DELETE /api/v1/tasks/{id}` returns `200 OK` instead of `204 No Content`.
+
+  ### Where to Explore
+  - `src/main/java/me/dhanur/tasks/service/TaskServiceImpl.java`
+  - `src/main/java/me/dhanur/tasks/controller/TaskController.java`
+
+  ### Done When
+  - Run the **Tests** tab until all JUnit 5 unit and MockMvc integration tests pass with zero regressions.
+  - Check **Preview** (`/app/index.html` or `/swagger-ui/index.html`) to interact with the live app.
+
+compose_file: docker-compose.yml
+workspace_service: app
+workspace_mount: /workspace
+
+services:
+  app:
+    container_port: 8080
+    health_url: http://127.0.0.1:8080/app/index.html
+    expose_preview: true
+
+hide_in_explorer:
+  - "target/**"
+  - "src/test/**"
+  - "bug.patch"
+  - ".placementops-*"
+
+ignore_paths:
+  - target
+  - .git
+  - .mvn
+
+test_runner:
+  command:
+    - sh
+    - /opt/tests/run-tests.sh
+  format: junit-xml
+  report_path: /tmp/placementops-junit.xml
+  timeout_seconds: 180
+  user: tester

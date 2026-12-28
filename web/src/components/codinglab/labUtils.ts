@@ -83,6 +83,15 @@ const KNOWN_REPOS: Record<string, RepoPresentation> = {
     accentText: 'text-warn',
     accentBorder: 'border-warn-line',
   },
+  'spring-boot-tasks': {
+    name: 'Spring Boot Task API',
+    shortTag: 'Java 21 · Spring Boot · H2',
+    monogram: 'SB',
+    stack: ['Java', 'Spring Boot', 'JPA', 'Maven'],
+    accentBg: 'bg-ok-bg',
+    accentText: 'text-ok',
+    accentBorder: 'border-ok-line',
+  },
 };
 
 export function getRepoPresentation(ch: ChallengeManifest): RepoPresentation {

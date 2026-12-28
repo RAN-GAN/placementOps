@@ -1,5 +1,6 @@
 services:
   app:
+    image: ghcr.io/ran-gan/codinglab-react-shopping-cart:1.0.0
     build:
       context: .
       dockerfile: Dockerfile

@@ -1,5 +1,6 @@
 services:
   app:
+    image: ghcr.io/ran-gan/codinglab-node-express-boilerplate:2.0.0
     build:
       context: .
       dockerfile: Dockerfile

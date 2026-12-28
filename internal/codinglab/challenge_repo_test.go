@@ -44,6 +44,8 @@ func TestRepoAllChallengesLoad(t *testing.T) {
 		"node-express-postgres-boilerplate@1.0.0": {"beginner", 2},
 		"node-express-postgres-boilerplate@1.1.0": {"intermediate", 2},
 		"node-express-postgres-boilerplate@2.0.0": {"advanced", 2},
+		"spring-boot-tasks@1.0.0":                 {"beginner", 1},
+		"spring-boot-tasks@1.1.0":                 {"intermediate", 1},
 	}
 	if len(list) != len(want) {
 		t.Fatalf("expected %d challenge versions, got %d", len(want), len(list))

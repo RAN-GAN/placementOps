@@ -1,0 +1,55 @@
+id: spring-boot-tasks
+title: Spring Boot Task API
+version: 1.1.0
+language: java
+difficulty: intermediate
+duration_minutes: 60
+description: >-
+  Debug three real-world backend defects in a Spring Boot 3.5 + Java 21 + H2 Task Manager REST API
+  covering 404 exception mapping, status query filtering, and partial updates dropping descriptions.
+brief: |
+  ### Goal
+  Restore expected behavior in this Spring Boot 3.5 Task Manager app so the full locked JUnit 5 test suite passes.
+
+  ### Reported Symptoms
+  1. **Not-found status code:** Requesting, updating, or deleting a missing task returns `400 Bad Request` instead of `404 Not Found`.
+  2. **Status filter ignored:** `GET /api/v1/tasks?status=TODO` returns all tasks regardless of status.
+  3. **Description dropped on update:** `PUT /api/v1/tasks/{id}` updates the title but leaves the existing description unchanged.
+
+  ### Where to Explore
+  - `src/main/java/me/dhanur/tasks/exception/GlobalExceptionHandler.java`
+  - `src/main/java/me/dhanur/tasks/service/TaskServiceImpl.java`
+
+  ### Done When
+  - Run the **Tests** tab until all JUnit 5 unit and MockMvc integration tests pass with zero regressions.
+  - Check **Preview** (`/app/index.html` or `/swagger-ui/index.html`) to interact with the live app.
+
+compose_file: docker-compose.yml
+workspace_service: app
+workspace_mount: /workspace
+
+services:
+  app:
+    container_port: 8080
+    health_url: http://127.0.0.1:8080/app/index.html
+    expose_preview: true
+
+hide_in_explorer:
+  - "target/**"
+  - "src/test/**"
+  - "bug.patch"
+  - ".placementops-*"
+
+ignore_paths:
+  - target
+  - .git
+  - .mvn
+
+test_runner:
+  command:
+    - sh
+    - /opt/tests/run-tests.sh
+  format: junit-xml
+  report_path: /tmp/placementops-junit.xml
+  timeout_seconds: 180
+  user: tester

@@ -1,5 +1,6 @@
 services:
   app:
+    image: ghcr.io/ran-gan/codinglab-node-express-postgres-boilerplate:1.1.0
     build:
       context: .
       dockerfile: Dockerfile

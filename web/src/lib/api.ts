@@ -26,6 +26,26 @@ import {
   SessionMemorySnapshot,
   TelemetryStatus,
   UploadedFile,
+  PrepChapter,
+  PrepChapterQuiz,
+  PrepCompany,
+  PrepCourse,
+  PrepLesson,
+  PrepProject,
+  PrepRuntime,
+  PrepStatus,
+  CodingProblem,
+  CodingProblemSummary,
+  CodingProgress,
+  CodingRunResponse,
+  CompanyPrepPack,
+  MCQAssessment,
+  MCQAttempt,
+  MCQQuestion,
+  MCQTag,
+  RuntimeInstallResult,
+  SQLProblem,
+  SQLProgress,
 } from '../types';
 
 export class ApiError extends Error {
@@ -820,4 +840,258 @@ export async function pinPracticeSessionMemory(
   });
   if (!res.ok) throw await errorFromResponse(res);
   return (await res.json()) as { memory: CandidateMemory; pinned_facts: string[] };
+}
+
+// ── Prep Hub API ───────────────────────────────────────────────────────────
+
+export async function fetchPrepStatus(): Promise<PrepStatus> {
+  const res = await fetch('/api/prep/status');
+  if (!res.ok) throw await errorFromResponse(res);
+  return (await res.json()) as PrepStatus;
+}
+
+export async function fetchPrepRuntimes(): Promise<PrepRuntime[]> {
+  const res = await fetch('/api/prep/runtimes');
+  if (!res.ok) throw await errorFromResponse(res);
+  const data = (await res.json()) as { runtimes: PrepRuntime[] };
+  return data.runtimes || [];
+}
+
+export async function installPrepRuntime(language: string): Promise<RuntimeInstallResult> {
+  const res = await fetch('/api/prep/runtimes/install', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ language }),
+  });
+  if (!res.ok) throw await errorFromResponse(res);
+  return (await res.json()) as RuntimeInstallResult;
+}
+
+export async function fetchMCQTags(): Promise<MCQTag[]> {
+  const res = await fetch('/api/prep/mcq/tags');
+  if (!res.ok) throw await errorFromResponse(res);
+  const data = (await res.json()) as { tags: MCQTag[] };
+  return data.tags || [];
+}
+
+export async function fetchMCQAssessments(params: {
+  tag?: string;
+  q?: string;
+  company?: string;
+  featured?: boolean;
+  limit?: number;
+  offset?: number;
+}): Promise<{ items: MCQAssessment[]; total: number }> {
+  const sp = new URLSearchParams();
+  if (params.tag) sp.set('tag', params.tag);
+  if (params.q) sp.set('q', params.q);
+  if (params.company) sp.set('company', params.company);
+  if (params.featured) sp.set('featured', '1');
+  if (params.limit) sp.set('limit', String(params.limit));
+  if (params.offset) sp.set('offset', String(params.offset));
+  const res = await fetch(`/api/prep/mcq/assessments?${sp.toString()}`);
+  if (!res.ok) throw await errorFromResponse(res);
+  const data = (await res.json()) as { items: MCQAssessment[]; total: number };
+  return { items: data.items || [], total: data.total || 0 };
+}
+
+export async function fetchMCQAssessmentDetail(id: number): Promise<{
+  assessment: MCQAssessment;
+  questions: MCQQuestion[];
+}> {
+  const res = await fetch(`/api/prep/mcq/assessments/${id}`);
+  if (!res.ok) throw await errorFromResponse(res);
+  return (await res.json()) as { assessment: MCQAssessment; questions: MCQQuestion[] };
+}
+
+export async function fetchMCQPracticeQuestions(params: {
+  tag?: string;
+  q?: string;
+  limit?: number;
+  shuffle?: boolean;
+}): Promise<{ questions: MCQQuestion[]; total: number }> {
+  const sp = new URLSearchParams();
+  if (params.tag) sp.set('tag', params.tag);
+  if (params.q) sp.set('q', params.q);
+  if (params.limit) sp.set('limit', String(params.limit));
+  if (params.shuffle === false) sp.set('shuffle', '0');
+  const res = await fetch(`/api/prep/mcq/practice?${sp.toString()}`);
+  if (!res.ok) throw await errorFromResponse(res);
+  return (await res.json()) as { questions: MCQQuestion[]; total: number };
+}
+
+export async function fetchMCQAttempts(assessmentId = 0, limit = 50): Promise<MCQAttempt[]> {
+  const sp = new URLSearchParams();
+  if (assessmentId > 0) sp.set('assessment_id', String(assessmentId));
+  sp.set('limit', String(limit));
+  const res = await fetch(`/api/prep/mcq/attempts?${sp.toString()}`);
+  if (!res.ok) throw await errorFromResponse(res);
+  const data = (await res.json()) as { attempts: MCQAttempt[] };
+  return data.attempts || [];
+}
+
+export async function saveMCQAttempt(attempt: MCQAttempt): Promise<MCQAttempt> {
+  const res = await fetch('/api/prep/mcq/attempts', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(attempt),
+  });
+  if (!res.ok) throw await errorFromResponse(res);
+  return (await res.json()) as MCQAttempt;
+}
+
+export async function fetchCodingProblems(params: {
+  q?: string;
+  difficulty?: string;
+  tag?: string;
+  company?: string;
+  status?: string;
+  limit?: number;
+  offset?: number;
+  meta?: boolean;
+}): Promise<{ items: CodingProblemSummary[]; total: number; tags?: string[]; companies?: PrepCompany[] }> {
+  const sp = new URLSearchParams();
+  if (params.q) sp.set('q', params.q);
+  if (params.difficulty) sp.set('difficulty', params.difficulty);
+  if (params.tag) sp.set('tag', params.tag);
+  if (params.company) sp.set('company', params.company);
+  if (params.status) sp.set('status', params.status);
+  if (params.limit) sp.set('limit', String(params.limit));
+  if (params.offset) sp.set('offset', String(params.offset));
+  if (params.meta) sp.set('meta', '1');
+  const res = await fetch(`/api/prep/coding?${sp.toString()}`);
+  if (!res.ok) throw await errorFromResponse(res);
+  return (await res.json()) as { items: CodingProblemSummary[]; total: number; tags?: string[]; companies?: PrepCompany[] };
+}
+
+export async function fetchCodingProblem(id: number): Promise<CodingProblem> {
+  const res = await fetch(`/api/prep/coding/${id}`);
+  if (!res.ok) throw await errorFromResponse(res);
+  return (await res.json()) as CodingProblem;
+}
+
+export async function runCodingProblem(
+  id: number,
+  payload: { language: string; code: string; save_progress?: boolean },
+): Promise<CodingRunResponse> {
+  const res = await fetch(`/api/prep/coding/${id}/run`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw await errorFromResponse(res);
+  return (await res.json()) as CodingRunResponse;
+}
+
+export async function saveCodingProgress(id: number, progress: Partial<CodingProgress>): Promise<CodingProgress> {
+  const res = await fetch(`/api/prep/coding/${id}/progress`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(progress),
+  });
+  if (!res.ok) throw await errorFromResponse(res);
+  return (await res.json()) as CodingProgress;
+}
+
+export async function fetchSQLProblems(params: {
+  q?: string;
+  difficulty?: string;
+  tag?: string;
+  limit?: number;
+  offset?: number;
+}): Promise<{ items: SQLProblem[]; total: number; tags: string[] }> {
+  const sp = new URLSearchParams();
+  if (params.q) sp.set('q', params.q);
+  if (params.difficulty) sp.set('difficulty', params.difficulty);
+  if (params.tag) sp.set('tag', params.tag);
+  if (params.limit) sp.set('limit', String(params.limit));
+  if (params.offset) sp.set('offset', String(params.offset));
+  const res = await fetch(`/api/prep/sql?${sp.toString()}`);
+  if (!res.ok) throw await errorFromResponse(res);
+  return (await res.json()) as { items: SQLProblem[]; total: number; tags: string[] };
+}
+
+export async function fetchSQLProblem(id: number): Promise<SQLProblem> {
+  const res = await fetch(`/api/prep/sql/${id}`);
+  if (!res.ok) throw await errorFromResponse(res);
+  return (await res.json()) as SQLProblem;
+}
+
+export async function saveSQLProgress(id: number, progress: Partial<SQLProgress>): Promise<SQLProgress> {
+  const res = await fetch(`/api/prep/sql/${id}/progress`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(progress),
+  });
+  if (!res.ok) throw await errorFromResponse(res);
+  return (await res.json()) as SQLProgress;
+}
+
+export async function fetchPrepCourses(params?: { category?: string; q?: string }): Promise<{
+  courses: PrepCourse[];
+  categories: string[];
+  projects: PrepProject[];
+}> {
+  const sp = new URLSearchParams();
+  if (params?.category) sp.set('category', params.category);
+  if (params?.q) sp.set('q', params.q);
+  const res = await fetch(`/api/prep/courses?${sp.toString()}`);
+  if (!res.ok) throw await errorFromResponse(res);
+  return (await res.json()) as { courses: PrepCourse[]; categories: string[]; projects: PrepProject[] };
+}
+
+export async function fetchPrepCourseDetail(slug: string): Promise<{
+  course: PrepCourse;
+  chapters: PrepChapter[];
+}> {
+  const res = await fetch(`/api/prep/courses/${encodeURIComponent(slug)}`);
+  if (!res.ok) throw await errorFromResponse(res);
+  return (await res.json()) as { course: PrepCourse; chapters: PrepChapter[] };
+}
+
+export async function fetchPrepLesson(id: string): Promise<PrepLesson> {
+  const res = await fetch(`/api/prep/lessons/${encodeURIComponent(id)}`);
+  if (!res.ok) throw await errorFromResponse(res);
+  return (await res.json()) as PrepLesson;
+}
+
+export async function savePrepLessonProgress(
+  id: string,
+  payload: { course_slug: string; completed: boolean; bookmarked?: boolean; quiz_best_score?: number },
+): Promise<void> {
+  const res = await fetch(`/api/prep/lessons/${encodeURIComponent(id)}/progress`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw await errorFromResponse(res);
+}
+
+export async function fetchPrepChapterQuiz(id: string): Promise<PrepChapterQuiz> {
+  const res = await fetch(`/api/prep/quizzes/${encodeURIComponent(id)}`);
+  if (!res.ok) throw await errorFromResponse(res);
+  return (await res.json()) as PrepChapterQuiz;
+}
+
+export async function fetchPrepCompanies(params?: { q?: string; curated?: boolean }): Promise<PrepCompany[]> {
+  const sp = new URLSearchParams();
+  if (params?.q) sp.set('q', params.q);
+  if (params?.curated) sp.set('curated', '1');
+  const res = await fetch(`/api/prep/companies?${sp.toString()}`);
+  if (!res.ok) throw await errorFromResponse(res);
+  const data = (await res.json()) as { companies: PrepCompany[] };
+  return data.companies || [];
+}
+
+export async function matchPrepCompany(name: string): Promise<PrepCompany | null> {
+  const res = await fetch(`/api/prep/companies/match?name=${encodeURIComponent(name)}`);
+  if (!res.ok) return null;
+  const data = (await res.json()) as { company: PrepCompany | null };
+  return data.company || null;
+}
+
+export async function fetchPrepCompanyPack(slug: string): Promise<CompanyPrepPack> {
+  const res = await fetch(`/api/prep/companies/${encodeURIComponent(slug)}`);
+  if (!res.ok) throw await errorFromResponse(res);
+  return (await res.json()) as CompanyPrepPack;
 }

@@ -30,7 +30,7 @@ export const Select: React.FC<SelectProps> = ({
       {leadingIcon && <span className="pl-2.5 text-ink-3 shrink-0 pointer-events-none">{leadingIcon}</span>}
       {prefixLabel && <span className="pl-2.5 text-[11.5px] text-ink-4 shrink-0 select-none pointer-events-none">{prefixLabel}</span>}
       <select
-        className={`appearance-none bg-transparent text-ink outline-none cursor-pointer w-full ${SIZE_CLS[size]} ${prefixLabel || leadingIcon ? 'pl-1.5' : ''} ${className}`}
+        className={`appearance-none bg-transparent text-ink outline-none cursor-pointer w-full [color-scheme:dark] [&>option]:bg-panel [&>option]:text-ink ${SIZE_CLS[size]} ${prefixLabel || leadingIcon ? 'pl-1.5' : ''} ${className}`}
         {...rest}
       >
         {children}

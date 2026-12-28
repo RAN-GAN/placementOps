@@ -551,3 +551,290 @@ export interface PracticeModulesResponse {
   agent_available?: boolean;
   memory_stats?: MemoryStats;
 }
+
+// ── Prep Hub (loaded dynamically when prep.db is present) ──────────────────
+
+export interface PrepUserProgress {
+  mcq_attempts: number;
+  coding_solved: number;
+  coding_attempted: number;
+  sql_solved: number;
+  lessons_completed: number;
+}
+
+export interface PrepStatus {
+  available: boolean;
+  db_path?: string;
+  schema_version?: string;
+  built_at?: string;
+  counts?: Record<string, number>;
+  user_progress?: PrepUserProgress;
+  error?: string;
+}
+
+export interface PrepRuntime {
+  language: string;
+  label: string;
+  available: boolean;
+  command?: string;
+  version?: string;
+  install_command: string;
+  install_note: string;
+}
+
+export interface RuntimeInstallResult {
+  installed: boolean;
+  needs_terminal: boolean;
+  command: string;
+  message: string;
+  output?: string;
+  runtimes: PrepRuntime[];
+}
+
+export interface MCQTag {
+  id: number;
+  slug: string;
+  name: string;
+  description: string;
+  assessment_count: number;
+  question_count: number;
+}
+
+export interface MCQAssessment {
+  id: number;
+  name: string;
+  tag_name: string;
+  category_name: string;
+  complexity: string;
+  duration_minutes: number;
+  is_negative_marking: boolean;
+  negative_weightage: number;
+  weightage: number;
+  is_featured: boolean;
+  company_slug?: string;
+  question_count: number;
+  best_score?: number;
+  max_score?: number;
+  attempts_count?: number;
+}
+
+export interface MCQOption {
+  seq: number;
+  text: string;
+  isCorrect?: number;
+}
+
+export interface MCQQuestion {
+  id: number;
+  question_html: string;
+  question_text: string;
+  type: 'single' | 'multi' | string;
+  weightage: number;
+  options: MCQOption[];
+  correct_seqs: number[];
+  correct_option: string;
+  answer_missing: boolean;
+  tags: string[];
+}
+
+export interface MCQAttempt {
+  id?: number;
+  assessment_id: number;
+  mode: 'exam' | 'practice' | 'drill';
+  title: string;
+  tag: string;
+  total_questions: number;
+  correct_count: number;
+  wrong_count: number;
+  skipped_count: number;
+  score: number;
+  max_score: number;
+  duration_seconds: number;
+  answers: Record<string, number[]>;
+  created_at?: string;
+}
+
+export interface CodingTestCase {
+  id: number;
+  name: string;
+  input: string;
+  output: string;
+  hidden: boolean;
+}
+
+export interface CodingProblemSummary {
+  id: number;
+  title: string;
+  difficulty: string;
+  tags: string[];
+  companies: string[];
+  test_case_count: number;
+  user_status?: 'unsolved' | 'attempted' | 'solved' | string;
+  bookmarked?: boolean;
+}
+
+export interface CodingProgress {
+  question_id: number;
+  status: 'unsolved' | 'attempted' | 'solved' | string;
+  language: string;
+  code: string;
+  passed_cases: number;
+  total_cases: number;
+  bookmarked: boolean;
+  notes: string;
+  updated_at?: string;
+}
+
+export interface CodingProblem extends CodingProblemSummary {
+  description_html: string;
+  description_text: string;
+  constraints_html: string;
+  examples_html: string;
+  driver_code: Record<string, string>;
+  test_cases: CodingTestCase[];
+  progress?: CodingProgress | null;
+}
+
+export interface CodingTestCaseResult {
+  index: number;
+  name: string;
+  hidden: boolean;
+  input: string;
+  expected: string;
+  actual: string;
+  stderr?: string;
+  passed: boolean;
+  timed_out?: boolean;
+  runtime_ms: number;
+}
+
+export interface CodingRunResponse {
+  language: string;
+  compiled: boolean;
+  compile_error?: string;
+  passed_count: number;
+  total_count: number;
+  all_passed: boolean;
+  results: CodingTestCaseResult[];
+}
+
+export interface SQLProgress {
+  sql_question_id: number;
+  status: 'unsolved' | 'attempted' | 'solved' | string;
+  query_text: string;
+  bookmarked: boolean;
+  notes: string;
+  updated_at?: string;
+}
+
+export interface SQLProblem {
+  id: number;
+  title: string;
+  details_text: string;
+  database_name: string;
+  difficulty: string;
+  tags: string[];
+  assignment_titles: string[];
+  user_status?: string;
+  bookmarked?: boolean;
+  progress?: SQLProgress | null;
+}
+
+export interface PrepCourse {
+  slug: string;
+  course_id: number;
+  title: string;
+  subtitle: string;
+  description: string;
+  category: string;
+  difficulty: string;
+  estimated_hours: number;
+  total_chapters: number;
+  total_lessons: number;
+  total_quizzes: number;
+  total_challenges: number;
+  tags: string[];
+  completed_count?: number;
+}
+
+export interface PrepLessonStub {
+  id: string;
+  chapter_id: string;
+  chapter_number: number;
+  lesson_number: number;
+  title: string;
+  subtitle: string;
+  pattern_tag: string;
+  read_time_minutes: number;
+  asked_at: string[];
+  completed?: boolean;
+  bookmarked?: boolean;
+}
+
+export interface PrepChapterQuiz {
+  id: string;
+  course_slug: string;
+  chapter_id: string;
+  chapter_title: string;
+  title: string;
+  subtitle: string;
+  duration_minutes: number;
+  passing_score_pct: number;
+  questions?: any[];
+  question_count: number;
+}
+
+export interface PrepChapter {
+  id: string;
+  course_slug: string;
+  chapter_number: number;
+  title: string;
+  description: string;
+  lesson_count: number;
+  lessons?: PrepLessonStub[];
+  quiz?: PrepChapterQuiz | null;
+}
+
+export interface PrepLesson extends PrepLessonStub {
+  course_slug: string;
+  chapter_title: string;
+  svg_keys: string[];
+  content: any;
+}
+
+export interface PrepProject {
+  id: number;
+  title: string;
+  short_desc_html: string;
+  long_desc_html: string;
+}
+
+export interface PrepCompany {
+  slug: string;
+  name: string;
+  norm_key: string;
+  description: string;
+  about?: string;
+  is_curated: boolean;
+  coding_count: number;
+  curated_coding_sets_count: number;
+  curated_mcq_sets_count: number;
+}
+
+export interface CompanyPrepSet {
+  id: string;
+  company_slug: string;
+  kind: 'coding' | 'mcq' | string;
+  external_id: number;
+  title: string;
+  item_ids: number[];
+  item_count: number;
+}
+
+export interface CompanyPrepPack {
+  company: PrepCompany;
+  coding_sets: CompanyPrepSet[];
+  mcq_sets: CompanyPrepSet[];
+  coding_problems: CodingProblemSummary[];
+  mcq_assessments: MCQAssessment[];
+}

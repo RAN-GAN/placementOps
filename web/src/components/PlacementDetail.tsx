@@ -1,8 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Placement, PlacementStatus, EligibilityVerdict, ResumeRecord } from '../types';
+import { Placement, PlacementStatus, EligibilityVerdict, ResumeRecord, PrepCompany } from '../types';
 import { Markdown } from '../lib/markdown';
 import {
   fetchResumes,
+  matchPrepCompany,
   streamTailorPlacementResume,
   uploadResumePDF,
 } from '../lib/api';
@@ -24,6 +25,8 @@ interface Props {
   onAskAgy: (placement: Placement, mode?: 'assist' | 'reverify') => void;
   onMockInterview?: (placement: Placement) => void;
   onOpenResume?: (resumeId: number) => void;
+  onOpenCompanyPrep?: (companySlug: string) => void;
+  prepAvailable?: boolean;
   onDelete: (id: number) => void;
 }
 
@@ -194,6 +197,8 @@ const PlacementDetailContent: React.FC<ContentProps> = ({
   onAskAgy,
   onMockInterview,
   onOpenResume,
+  onOpenCompanyPrep,
+  prepAvailable,
   onDelete,
 }) => {
   const [notes, setNotes] = useState(placement.notes || '');
@@ -214,6 +219,7 @@ const PlacementDetailContent: React.FC<ContentProps> = ({
   const [tailorSucceeded, setTailorSucceeded] = useState(false);
   const [tailorStatus, setTailorStatus] = useState('');
   const [tailorError, setTailorError] = useState('');
+  const [matchedPrepCompany, setMatchedPrepCompany] = useState<PrepCompany | null>(null);
   const tailorAbortRef = useRef<AbortController | null>(null);
   const tailorTimerRef = useRef<number | null>(null);
   const detailsTimerRef = useRef<number | null>(null);
@@ -279,6 +285,20 @@ const PlacementDetailContent: React.FC<ContentProps> = ({
       tailorAbortRef.current?.abort();
     };
   }, [placement.id]);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!placement?.company_name || !prepAvailable) {
+      setMatchedPrepCompany(null);
+      return;
+    }
+    matchPrepCompany(placement.company_name).then((c) => {
+      if (!cancelled) setMatchedPrepCompany(c);
+    }).catch(() => {
+      if (!cancelled) setMatchedPrepCompany(null);
+    });
+    return () => { cancelled = true; };
+  }, [placement.company_name, prepAvailable]);
 
   useEffect(() => {
     if (activeTab !== 'history' || history !== null) return;
@@ -1090,27 +1110,52 @@ const PlacementDetailContent: React.FC<ContentProps> = ({
               )}
 
               {activeTab === 'prep' && (
-                <Section title={`Preparation roadmap · ${placement.company_name}`}>
-                  {placement.prep_insights?.length > 0 ? (
-                    <ul>
-                      {placement.prep_insights.map((insight, idx) => (
-                        <li
-                          key={idx}
-                          className="flex items-start gap-3 px-3.5 py-3 border-b border-hair last:border-b-0 text-[12.5px] text-ink-2 leading-relaxed"
+                <div className="space-y-4">
+                  {matchedPrepCompany && onOpenCompanyPrep && (
+                    <Section title={`Local Prep Pack · ${matchedPrepCompany.name}`}>
+                      <div className="p-3.5 flex flex-wrap items-center justify-between gap-3">
+                        <div className="space-y-1 min-w-0">
+                          <div className="text-[12.5px] font-medium text-ink">
+                            {matchedPrepCompany.coding_count} coding problems
+                            {(matchedPrepCompany.curated_coding_sets_count > 0 || matchedPrepCompany.curated_mcq_sets_count > 0) &&
+                              ` · ${matchedPrepCompany.curated_coding_sets_count} curated sets · ${matchedPrepCompany.curated_mcq_sets_count} MCQ sets`}
+                          </div>
+                          {matchedPrepCompany.description && (
+                            <div className="text-[12px] text-ink-3 line-clamp-2">{matchedPrepCompany.description}</div>
+                          )}
+                        </div>
+                        <Button
+                          variant="primary"
+                          size="sm"
+                          onClick={() => onOpenCompanyPrep(matchedPrepCompany.slug)}
                         >
-                          <span className="font-mono text-[10.5px] text-ink-4 mt-0.5">
-                            {String(idx + 1).padStart(2, '0')}
-                          </span>
-                          <span>{insight}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  ) : (
-                    <div className="px-4 py-10 text-center text-[12px] text-ink-3">
-                      No preparation insights recorded for this drive.
-                    </div>
+                          Open Prep Pack
+                        </Button>
+                      </div>
+                    </Section>
                   )}
-                </Section>
+                  <Section title={`Preparation roadmap · ${placement.company_name}`}>
+                    {placement.prep_insights?.length > 0 ? (
+                      <ul>
+                        {placement.prep_insights.map((insight, idx) => (
+                          <li
+                            key={idx}
+                            className="flex items-start gap-3 px-3.5 py-3 border-b border-hair last:border-b-0 text-[12.5px] text-ink-2 leading-relaxed"
+                          >
+                            <span className="font-mono text-[10.5px] text-ink-4 mt-0.5">
+                              {String(idx + 1).padStart(2, '0')}
+                            </span>
+                            <span>{insight}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <div className="px-4 py-10 text-center text-[12px] text-ink-3">
+                        No preparation insights recorded for this drive.
+                      </div>
+                    )}
+                  </Section>
+                </div>
               )}
 
               {activeTab === 'report' && (

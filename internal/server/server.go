@@ -37,6 +37,7 @@ var distFS embed.FS
 
 type Server struct {
 	repo              *db.Repository
+	prepStore         *db.PrepStore
 	profilePath       string
 	port              int
 	host              string
@@ -191,6 +192,13 @@ func (s *Server) Close() {
 	if s.telemetry != nil {
 		s.telemetry.Flush(500 * time.Millisecond)
 	}
+	s.mu.Lock()
+	ps := s.prepStore
+	s.prepStore = nil
+	s.mu.Unlock()
+	if ps != nil {
+		_ = ps.Close()
+	}
 }
 
 func (s *Server) Handler() http.Handler {
@@ -237,6 +245,27 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/resumes/", s.handleResumeRoutes)
 	mux.HandleFunc("/api/telemetry", s.handleTelemetrySettings)
 	mux.HandleFunc("/api/telemetry/ping", s.handleTelemetryPing)
+
+	// Optional Prep Hub Routes (enabled when prep.db is present)
+	mux.HandleFunc("/api/prep/status", s.handlePrepStatus)
+	mux.HandleFunc("/api/prep/runtimes", s.handlePrepRuntimes)
+	mux.HandleFunc("/api/prep/runtimes/install", s.handlePrepRuntimeInstall)
+	mux.HandleFunc("/api/prep/assets/", s.handlePrepAssets)
+	mux.HandleFunc("/api/prep/mcq/tags", s.handlePrepMCQTags)
+	mux.HandleFunc("/api/prep/mcq/assessments", s.handlePrepMCQAssessments)
+	mux.HandleFunc("/api/prep/mcq/assessments/", s.handlePrepMCQAssessmentByID)
+	mux.HandleFunc("/api/prep/mcq/practice", s.handlePrepMCQPractice)
+	mux.HandleFunc("/api/prep/mcq/attempts", s.handlePrepMCQAttempts)
+	mux.HandleFunc("/api/prep/coding", s.handlePrepCoding)
+	mux.HandleFunc("/api/prep/coding/", s.handlePrepCodingRoutes)
+	mux.HandleFunc("/api/prep/sql", s.handlePrepSQL)
+	mux.HandleFunc("/api/prep/sql/", s.handlePrepSQLRoutes)
+	mux.HandleFunc("/api/prep/courses", s.handlePrepCourses)
+	mux.HandleFunc("/api/prep/courses/", s.handlePrepCourseBySlug)
+	mux.HandleFunc("/api/prep/lessons/", s.handlePrepLessonRoutes)
+	mux.HandleFunc("/api/prep/quizzes/", s.handlePrepQuizByID)
+	mux.HandleFunc("/api/prep/companies", s.handlePrepCompanies)
+	mux.HandleFunc("/api/prep/companies/", s.handlePrepCompanyRoutes)
 
 	// Embedded SPA Static Files
 	embeddedSub, err := fs.Sub(distFS, "dist")

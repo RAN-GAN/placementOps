@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#000000" />
   <title>PlacementOps | Local-First Campus Placement Workspace</title>
-  <meta name="description" content="Turn scattered campus notices into an organized pipeline, get company-specific prep plans, and tailor one-page resumes on your own machine." />
+  <meta name="description" content="Local-first campus placement workspace: track drives, debug real repos in Coding Lab, practice voice interviews and soft skills, and tailor one-page Typst resumes on your own machine." />
   <meta property="og:title" content="PlacementOps | Placement season. Architected." />
-  <meta property="og:description" content="Organize campus drives, generate company-specific prep plans, and export tailored one-page resumes from one local workspace." />
+  <meta property="og:description" content="Organize campus drives, practice in Docker-isolated Coding Labs, run voice mock interviews, and export tailored one-page resumes from one local workspace." />
   <meta property="og:type" content="website" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23F5F5F7' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><circle cx='12' cy='12' r='10'/><path d='m4.93 4.93 4.24 4.24'/><path d='m14.83 9.17 4.24-4.24'/><path d='m14.83 14.83 4.24 4.24'/><path d='m9.17 14.83-4.24 4.24'/><circle cx='12' cy='12' r='4'/></svg>" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -1501,7 +1501,7 @@
             Placement season.<br />Architected.
           </h1>
           <p class="hero-subtitle reveal reveal-delay-2">
-            Turn scattered campus notices into an organized pipeline, get company-specific prep plans, and tailor one-page resumes. Everything runs privately on your own computer.
+            Track campus drives, debug real repositories in Coding Lab, practice voice mock interviews, and tailor one-page resumes. Everything runs privately on your own computer.
           </p>
           <div class="hero-ctas reveal reveal-delay-3">
             <a href="#install" class="btn-apple">Install in one command</a>
@@ -1517,6 +1517,7 @@
             <div class="segmented">
               <button class="seg-btn is-active" role="tab" aria-selected="true" data-stage="pipeline">Pipeline</button>
               <button class="seg-btn" role="tab" aria-selected="false" data-stage="ai">Ask Pops AI</button>
+              <button class="seg-btn" role="tab" aria-selected="false" data-stage="codinglab">Coding Lab</button>
               <button class="seg-btn" role="tab" aria-selected="false" data-stage="typst">Typst Studio</button>
             </div>
           </div>
@@ -1544,8 +1545,8 @@
               <div class="app-tabs">
                 <span class="app-tab is-active" data-mirror="pipeline">Pipeline</span>
                 <span class="app-tab" data-mirror="ai">Ask Pops</span>
+                <span class="app-tab" data-mirror="codinglab">Coding Lab</span>
                 <span class="app-tab" data-mirror="typst">Resume Editor</span>
-                <span class="app-tab">Insights</span>
               </div>
               <div class="app-status-pill">
                 <span class="hero-eyebrow-dot" aria-hidden="true"></span>
@@ -1640,7 +1641,41 @@
                 </div>
               </div>
 
-              <!-- Panel 3: Typst Studio -->
+              <!-- Panel 3: Coding Lab -->
+              <div class="stage-panel" data-panel="codinglab">
+                <div class="ai-split">
+                  <div class="ai-pane">
+                    <div class="ai-pane-label">Isolated Docker Workspace · node-express-boilerplate</div>
+                    <div class="raw-notice" style="font-family:var(--font-mono);font-size:12px;line-height:1.65;">
+                      <span style="color:#8a8a8a;">// src/middlewares/auth.js</span><br />
+                      <span style="color:#93b4ff;">if</span> (userRights.length &lt; requiredRights.length) {<br />
+                      &nbsp;&nbsp;<span style="color:#34d399;">return next(new ApiError(403, 'Forbidden'));</span><br />
+                      }<br />
+                      <span style="color:#8a8a8a;"># Locked suite · Terminal · Live Preview · Pops Coach</span>
+                    </div>
+                  </div>
+
+                  <div class="ai-pane">
+                    <div class="ai-pane-label">Test Runner &amp; AI Rubric Evaluation</div>
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
+                      <div>
+                        <div style="font-size:15px;font-weight:600;color:#f2f2f2;">14 / 14 Tests Passing</div>
+                        <div style="font-size:12px;color:#8a8a8a;">Challenges sync dynamically from GitHub Pages (SHA256-verified)</div>
+                      </div>
+                      <span class="badge badge-ok">PASSED</span>
+                    </div>
+
+                    <div class="audit-grid">
+                      <div class="audit-item"><span>Runtime</span><span>Docker</span></div>
+                      <div class="audit-item"><span>AI Score</span><span>92 / 100</span></div>
+                      <div class="audit-item"><span>Diff Patch</span><span>Saved</span></div>
+                      <div class="audit-item"><span>Bundle</span><span>13 KB</span></div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Panel 4: Typst Studio -->
               <div class="stage-panel" data-panel="typst">
                 <div class="typst-split">
                   <div class="typst-code">
@@ -1710,37 +1745,37 @@
             </div>
           </article>
 
-          <!-- Card 2: Company Prep -->
+          <!-- Card 2: Coding Lab -->
           <article class="bento-card span-5 reveal reveal-delay-1">
             <div>
-              <div class="bento-eyebrow">Company Prep</div>
-              <h3 class="bento-title">Walk into every round prepared.</h3>
+              <div class="bento-eyebrow">Coding Lab</div>
+              <h3 class="bento-title">Debug real repositories.</h3>
               <p class="bento-desc">
-                Breaks down each role into required skills, likely OA and interview topics, and a focused 7-day study plan.
-              </p>
-            </div>
-
-            <div class="eligibility-stack">
-              <div class="elig-row"><span class="rule">OA Pattern</span><span class="val">2 DSA + API</span></div>
-              <div class="elig-row"><span class="rule">Interview Focus</span><span class="val">SYSTEMS &amp; SQL</span></div>
-              <div class="elig-row"><span class="rule">Study Plan</span><span class="val">7-DAY ROADMAP</span></div>
-            </div>
-          </article>
-
-          <!-- Card 3: Ask Pops -->
-          <article class="bento-card span-5 reveal">
-            <div>
-              <div class="bento-eyebrow">Ask Pops</div>
-              <h3 class="bento-title">Instant structure from messy forwards.</h3>
-              <p class="bento-desc">
-                Paste a campus message or upload a JD PDF to extract deadlines, rounds, compensation, and skill gaps automatically.
+                Practice in isolated Docker containers with a browser IDE, terminal, live preview, locked tests, and AI rubric evaluation. Challenges sync straight from GitHub.
               </p>
             </div>
 
             <div class="worker-rack">
-              <div class="worker-pill"><span>Deadlines &amp; rounds</span><span class="worker-state"><i></i>EXTRACTED</span></div>
-              <div class="worker-pill"><span>Skill gap analysis</span><span class="worker-state"><i></i>MAPPED</span></div>
-              <div class="worker-pill"><span>Tailored resume diff</span><span class="worker-state"><i></i>READY</span></div>
+              <div class="worker-pill"><span>Docker workspace</span><span class="worker-state"><i></i>ISOLATED</span></div>
+              <div class="worker-pill"><span>Challenge bundle</span><span class="worker-state"><i></i>SHA256 SYNC</span></div>
+              <div class="worker-pill"><span>AI evaluation</span><span class="worker-state"><i></i>HISTORY</span></div>
+            </div>
+          </article>
+
+          <!-- Card 3: Mock Interviews & Soft Skills -->
+          <article class="bento-card span-5 reveal">
+            <div>
+              <div class="bento-eyebrow">Voice &amp; Memory</div>
+              <h3 class="bento-title">Mock interviews that remember you.</h3>
+              <p class="bento-desc">
+                Run live or recorded voice interviews with Spacebar Push-to-Talk and Soft Skills Studio. Working memory tracks your projects and weak spots to probe deeper.
+              </p>
+            </div>
+
+            <div class="eligibility-stack">
+              <div class="elig-row"><span class="rule">Interview Mode</span><span class="val">LIVE &amp; RECORDED</span></div>
+              <div class="elig-row"><span class="rule">Soft Skills</span><span class="val">TIMED COACH</span></div>
+              <div class="elig-row"><span class="rule">Working Memory</span><span class="val">DEEP PROBING</span></div>
             </div>
           </article>
 
@@ -1750,17 +1785,49 @@
               <div class="bento-eyebrow">Speed of Thought</div>
               <h3 class="bento-title">Keyboard-first command palette.</h3>
               <p class="bento-desc">
-                Navigate pipelines, inspect drive tables, or open the Typst editor without lifting your hands. Click any shortcut below.
+                Jump between pipeline, resumes, mock interviews, soft skills, and Coding Lab without lifting your hands. Click any shortcut below.
               </p>
             </div>
 
             <div class="kbd-grid" id="kbd-explorer">
               <button class="kbd-tile is-selected" type="button"><code>⌘K</code><span>Command palette</span></button>
               <button class="kbd-tile" type="button"><code>n</code><span>Add drive modal</span></button>
-              <button class="kbd-tile" type="button"><code>/</code><span>Focus global search</span></button>
               <button class="kbd-tile" type="button"><code>g p</code><span>Pipeline board</span></button>
-              <button class="kbd-tile" type="button"><code>g b</code><span>Sortable table</span></button>
-              <button class="kbd-tile" type="button"><code>g r</code><span>Resume editor</span></button>
+              <button class="kbd-tile" type="button"><code>g r</code><span>Resume studio</span></button>
+              <button class="kbd-tile" type="button"><code>g m</code><span>Mock interview</span></button>
+              <button class="kbd-tile" type="button"><code>g s</code><span>Soft skills</span></button>
+            </div>
+          </article>
+
+          <!-- Card 5: Ask Pops & Prep Hub -->
+          <article class="bento-card span-6 reveal">
+            <div>
+              <div class="bento-eyebrow">Ask Pops &amp; Prep Hub</div>
+              <h3 class="bento-title">Instant structure from messy forwards.</h3>
+              <p class="bento-desc">
+                Paste a notice or upload a PDF to extract deadlines, rounds, and skill gaps. Add an optional local <code style="font-family:var(--font-mono);font-size:12px;">prep.db</code> for OA MCQs, Coding &amp; SQL, courses, and company prep.
+              </p>
+            </div>
+
+            <div class="worker-rack">
+              <div class="worker-pill"><span>Deadlines &amp; rounds</span><span class="worker-state"><i></i>EXTRACTED</span></div>
+              <div class="worker-pill"><span>OA, SQL &amp; courses</span><span class="worker-state"><i></i>OPTIONAL PREP.DB</span></div>
+            </div>
+          </article>
+
+          <!-- Card 6: Self-Update & Exam Mode -->
+          <article class="bento-card span-6 reveal reveal-delay-1">
+            <div>
+              <div class="bento-eyebrow">Built for Campus</div>
+              <h3 class="bento-title">One-click updates. Exam-safe quit.</h3>
+              <p class="bento-desc">
+                Update in place with SHA256 verification right from the dashboard. Close everything cleanly for proctored exam browsers with one click or <code style="font-family:var(--font-mono);font-size:12px;">placement pause</code>.
+              </p>
+            </div>
+
+            <div class="eligibility-stack">
+              <div class="elig-row"><span class="rule">Self-Update</span><span class="val">SHA256 VERIFIED</span></div>
+              <div class="elig-row"><span class="rule">Exam Mode</span><span class="val">PAUSE &amp; RESUME</span></div>
             </div>
           </article>
         </div>
@@ -1864,7 +1931,7 @@
         <div class="specs-grid">
           <div class="spec-item reveal">
             <strong>1</strong>
-            <span>App for drives, prep plans, interview notes, and tailored resumes.</span>
+            <span>Workspace for drives, Coding Lab, mock interviews, soft skills, and resumes.</span>
           </div>
           <div class="spec-item reveal reveal-delay-1">
             <strong>6</strong>

@@ -1,6 +1,6 @@
 # PlacementOps
 
-Local-first campus placement tracker and resume workspace. Combines a Go server, embedded React + Typst WASM dashboard, SQLite index, canonical Markdown/TSV files, and the Antigravity (`agy`) CLI.
+Local-first campus placement workspace. Combines a Go server, embedded React + Typst WASM dashboard, SQLite index, canonical Markdown/TSV files, Docker-isolated **Coding Lab**, voice **Mock Interviews**, **Soft Skills Studio**, persistent **Working Memory**, optional **Prep Hub**, and the Antigravity (`agy`) CLI.
 
 ## Install
 
@@ -97,19 +97,44 @@ Open **Resume Editor (`g r`)**:
 - Use the **Resume Assistant** panel on the right to request edits (tighten to 1 page, rewrite bullets, tailor for a drive) and apply or revert diffs in one click.
 - From any **Drive Drawer**, click **Generate Tailored PDF** to produce a 1-page resume tailored to that drive's role and stack. Resumes and PDFs are saved under `resumes/`.
 
-### 5. Ask Pops & Keyboard Shortcuts
+### 5. Coding Lab (Real Repositories in Docker)
+
+Open **Coding Lab** from the sidebar to debug real backend/frontend repositories inside isolated containers:
+
+- **Dynamic challenge sync**: Challenges are published as a small SHA256-verified bundle (`challenges.tar.gz` + `challenges.sha256`) on GitHub Pages (`https://ran-gan.github.io/placementOps/challenges/`). Standalone installs auto-sync on startup when no local challenges exist, or click **Sync** anytime to pull updates into `<dataDir>/challenges`.
+- **Full browser IDE**: File explorer, tabbed code editor, quick-open (`Ctrl/Cmd+P`), live container logs, interactive terminal, live preview proxy, locked test runner (`Ctrl/Cmd+Shift+Enter`), problem brief, and **Pops** coding coach.
+- **Evaluation & history**: Every submitted session saves a diff patch, test attempts, report, and optional AI rubric evaluation under history so you can track solved labs and scores.
+- **Docker is optional** for the rest of PlacementOps; only Coding Lab requires Docker. Override challenge location with `CODINGLAB_CHALLENGES_DIR` or bundle URL with `CODINGLAB_CHALLENGES_URL`.
+
+### 6. Mock Interviews, Soft Skills & Working Memory
+
+- **Mock Interview (`g m`)**: Practice role-specific interviews with **live voice** (`agy /voice`) or **recorded audio mode**, plus a built-in code pad, mic mute toggle, and **Spacebar Push-to-Talk**.
+- **Soft Skills Studio (`g s`)**: Guided communication scenarios, timed voice responses, and writing practice with structured feedback.
+- **Working Memory**: Automatically captures projects, stack, metrics, trade-offs, and weak spots from your interviews and practice sessions so the coach remembers context and probes deeper across future runs. Review, edit, or pin entries anytime in the Memory panel.
+
+### 7. Prep Hub (Optional)
+
+When `prep.db` is present in your data directory, PlacementOps unlocks **OA & MCQs (`g q`)**, **Coding & SQL (`g c`)**, **Courses (`g l`)**, and **Company Prep (`g o`)** with local progress tracking and code runtime detection.
+
+### 8. Ask Pops, Updates & Keyboard Shortcuts
 
 Click **Ask Pops** in the header to ask questions across your tracker, attach files (`data/uploads/`), or resume saved conversations. The server keeps up to 3 warm `agy` workers (10-minute idle TTL) so follow-up turns skip CLI startup; set `PLACEMENT_AGENT_MODE=cold` to run a fresh process per turn.
+
+When a newer GitHub Release is available, update directly from the dashboard version indicator (SHA256-verified) or run `placement self-update`.
 
 | Shortcut | Action |
 | :--- | :--- |
 | `Ctrl/Cmd+K` | Command palette |
 | `/` | Focus search |
 | `n` | Add drive modal |
-| `g p` / `g b` / `g i` / `g r` | Pipeline / Table / Insights / Resume Editor |
+| `g t` / `g p` / `g b` / `g i` | Today / Pipeline / Table / Insights |
+| `g r` / `g m` / `g s` | Resume Studio / Mock Interview / Soft Skills |
+| `g q` / `g c` / `g l` / `g o` | Prep Hub: MCQs / Coding & SQL / Courses / Company Prep |
+| `Ctrl/Cmd+P` / `Ctrl/Cmd+B` | Coding Lab: Quick Open / Toggle Explorer |
+| `Ctrl/Cmd+Shift+Enter` | Coding Lab: Run Tests |
 | `Esc` | Close modal or palette |
 
-### 6. Quitting for Exams
+### 9. Quitting for Exams
 
 Exam browsers often require every background app to be closed. PlacementOps provides several ways to stop cleanly (which also shuts down any warm `agy` workers):
 
@@ -118,7 +143,7 @@ Exam browsers often require every background app to be closed. PlacementOps prov
 - Run `placement quit` (alias `placement stop`) to stop it now while leaving auto-start enabled, and `placement start` to start it again.
 - Installed builds add desktop shortcuts: **Quit PlacementOps (Exam)** pauses it and **Resume PlacementOps** brings it back. On Linux/Windows the tray menu also has **Quit PlacementOps**.
 
-### 7. Backup and Sync
+### 10. Backup and Sync
 
 Canonical files (`data/applications.md`, `data/status-log.tsv`, `reports/`) stay in sync with `placements.db`.
 
@@ -153,6 +178,8 @@ Key environment variables:
 - `PLACEMENT_DATA_DIR`, `PLACEMENT_HOST`, `PLACEMENT_PORT` — data path and server bind address (`PLACEMENT_PORT=0` auto-selects `config.json` -> `80` -> `8080` -> `1708`)
 - `PLACEMENT_API_URL` — route CLI commands through a running server's HTTP API (automatically passed to `agy` by `placement web`)
 - `PLACEMENT_AGENT_MODE` — set to `cold` to disable warm `agy` workers
+- `CODINGLAB_CHALLENGES_DIR` — override the local Coding Lab challenges directory
+- `CODINGLAB_CHALLENGES_URL` — override the remote `challenges.tar.gz` / `challenges.sha256` bundle base URL
 - `PLACEMENT_TELEMETRY` / `DO_NOT_TRACK` — opt out of anonymous usage telemetry (`placement telemetry off` also disables it in `config.json`)
 - `PLACEMENT_TELEMETRY_URL` — override the built-in telemetry ingestion endpoint (installer/config migration stores the default in `config.json` without overwriting custom endpoints or opt-outs)
 - `AGY_BIN` / `AGY_PATH` — path to `agy` binary if outside `PATH`
@@ -165,4 +192,4 @@ make test       # go test ./...
 make release    # cross-compile linux/darwin/windows binaries to dist/
 ```
 
-Layout: `cmd/placement/` (CLI), `internal/agent/` (`agy` runner & warm pool), `internal/config/` (port & URL config), `internal/db/` (SQLite + markdown sync), `internal/defaults/` (embedded workspace defaults), `internal/lifecycle/` (quit/start & exam-mode pause/resume), `internal/resume/` (Typst templates), `internal/server/` (HTTP/SSE API + embedded SPA), `internal/updater/` (SHA256 self-updater), `web/` (React + Vite + Typst WASM), `scripts/` (installers).
+Layout: `cmd/placement/` (CLI), `internal/agent/` (`agy` runner & warm pool), `internal/codinglab/` (Docker engine, sandbox, test runner, AI evaluation & challenge sync), `internal/config/` (port & URL config), `internal/db/` (SQLite + markdown sync), `internal/defaults/` (embedded workspace defaults), `internal/interview/` (mock interview sessions & PTY), `internal/lifecycle/` (quit/start & exam-mode pause/resume), `internal/memory/` (working memory extraction), `internal/practice/` (Soft Skills Studio), `internal/prep/` (optional Prep Hub), `internal/resume/` (Typst templates), `internal/server/` (HTTP/SSE/WS API + embedded SPA), `internal/updater/` (SHA256 self-updater), `challenges/` (Coding Lab challenge packages), `web/` (React + Vite + Typst WASM), `scripts/` (installers).

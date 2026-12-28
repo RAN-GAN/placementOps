@@ -73,9 +73,37 @@ export interface CodingSession {
   test_attempts: number;
   report_path?: string;
   patch_path?: string;
+  eval_status?: string;
+  eval_score?: number;
+  eval_verdict?: string;
   last_error?: string;
   created_at: string;
   updated_at: string;
+}
+
+export interface CodingEvalSubscore {
+  criterion: string;
+  score: number;
+  note: string;
+}
+
+export interface CodingEvaluation {
+  status: 'pending' | 'generating' | 'ready' | 'error';
+  score: number;
+  verdict: string;
+  subscores: CodingEvalSubscore[];
+  markdown: string;
+  error?: string;
+  updated_at: string;
+}
+
+export interface CodingSessionDetails {
+  session: CodingSession;
+  report: string;
+  patch: string;
+  attempts: TestAttempt[];
+  assistant_messages: AssistantMessage[];
+  evaluation?: CodingEvaluation;
 }
 
 export interface FileNode {
@@ -105,6 +133,7 @@ export interface TestResult {
   failed: number;
   skipped: number;
   total: number;
+  failed_suites?: number;
   duration_ms: number;
   success: boolean;
   suites: TestSuite[];
@@ -294,13 +323,49 @@ export async function fetchReport(sessionId: string, token: string): Promise<str
   return data.report;
 }
 
-export async function restartService(sessionId: string, token: string, service?: string): Promise<void> {
+export async function restartService(
+  sessionId: string,
+  token: string,
+  service?: string,
+): Promise<{ ok: boolean; service?: string; session?: CodingSession }> {
   const res = await fetch(`/api/codinglab/sessions/${encodeURIComponent(sessionId)}/restart`, {
     method: 'POST',
     headers: tokenHeaders(token, { 'Content-Type': 'application/json' }),
     body: JSON.stringify({ service: service || '' }),
   });
-  await checkResponse(res);
+  return checkResponse(res);
+}
+
+export async function extendSession(
+  sessionId: string,
+  token: string,
+  minutes: number,
+): Promise<CodingSession> {
+  const res = await fetch(`/api/codinglab/sessions/${encodeURIComponent(sessionId)}/extend`, {
+    method: 'POST',
+    headers: tokenHeaders(token, { 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ minutes }),
+  });
+  return checkResponse(res);
+}
+
+export async function fetchHistory(): Promise<CodingSession[]> {
+  const res = await fetch('/api/codinglab/history');
+  return checkResponse(res);
+}
+
+export async function fetchHistoryDetail(sessionId: string): Promise<CodingSessionDetails> {
+  const res = await fetch(`/api/codinglab/history/${encodeURIComponent(sessionId)}`);
+  return checkResponse(res);
+}
+
+export async function evaluateHistorySession(
+  sessionId: string,
+): Promise<{ started: boolean; evaluation?: CodingEvaluation }> {
+  const res = await fetch(`/api/codinglab/history/${encodeURIComponent(sessionId)}/evaluate`, {
+    method: 'POST',
+  });
+  return checkResponse(res);
 }
 
 export interface AssistantMessage {

@@ -47,6 +47,7 @@ type Server struct {
 	interviewMgr      *interview.Manager
 	codingLabMgr      *codinglab.Manager
 	previewProxy      *codinglab.PreviewProxy
+	codingEvalRunning map[string]bool
 	textInterviews    map[string]*textInterviewSession
 	disconnectTimers  map[string]*time.Timer
 	wsDisconnectGrace time.Duration

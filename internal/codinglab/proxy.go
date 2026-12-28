@@ -101,7 +101,13 @@ func (p *PreviewProxy) ServeIfPreview(w http.ResponseWriter, r *http.Request) bo
 		}
 		return nil
 	}
-	proxy.ErrorHandler = func(rw http.ResponseWriter, _ *http.Request, proxyErr error) {
+	proxy.ErrorHandler = func(rw http.ResponseWriter, req *http.Request, proxyErr error) {
+		if strings.Contains(strings.ToLower(req.Header.Get("Accept")), "text/html") {
+			rw.Header().Set("Content-Type", "text/html; charset=utf-8")
+			rw.WriteHeader(http.StatusBadGateway)
+			_, _ = fmt.Fprintf(rw, `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="refresh" content="2"><title>Preview Starting</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#111116;color:#d4d4dc;font-family:system-ui,-apple-system,sans-serif;text-align:center;padding:24px}.card{max-width:360px;padding:20px 24px;border:1px solid #2b2b36;border-radius:10px;background:#18181f}h1{font-size:15px;margin:0 0 8px;color:#f4f4f6}p{font-size:12.5px;margin:0;line-height:1.5;color:#9494a3}</style></head><body><div class="card"><h1>Preview service is restarting…</h1><p>Waiting for the container app to accept connections. This page refreshes automatically.</p></div></body></html>`)
+			return
+		}
 		http.Error(rw, "preview service unavailable: "+proxyErr.Error(), http.StatusBadGateway)
 	}
 	proxy.ServeHTTP(w, r)

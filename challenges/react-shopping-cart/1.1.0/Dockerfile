@@ -82,6 +82,44 @@ RUN printf '%s\n' \
   "};" \
   > /opt/tests/jest.config.js
 
+# Regression tests ensuring empty-cart subtotal, 2x1 math, and discount totals are always checked
+RUN mkdir -p /opt/tests/src/app/store/__tests__ && printf '%s\n' \
+  "import { selectCartSubtotal, selectCartTotal } from '../cartSlice';" \
+  "import { getDiscounts } from '../../services/discounts-service';" \
+  "import { DiscountType } from '../../types';" \
+  "describe('PlacementOps cart regression checks', () => {" \
+  "  const items = [" \
+  "    { id: 'CAP', code: 'CAP', name: 'Cap', price: 5, image: '' }," \
+  "    { id: 'MUG', code: 'MUG', name: 'Mug', price: 12, image: '' }," \
+  "    { id: 'SHIRT', code: 'SHIRT', name: 'Shirt', price: 20, image: '' }," \
+  "  ];" \
+  "  it('returns 0 subtotal when cart is empty even if catalogue has items', () => {" \
+  "    const state: any = { items, discountRules: [], cartItems: [], discountItems: [], isLoading: false };" \
+  "    expect(selectCartSubtotal(state)).toBe(0);" \
+  "    expect(selectCartTotal(state)).toBe(0);" \
+  "  });" \
+  "  it('multiplies quantity by price in subtotal', () => {" \
+  "    const state: any = { items, discountRules: [], cartItems: [{ id: 'CAP', quantity: 2 }], discountItems: [], isLoading: false };" \
+  "    expect(selectCartSubtotal(state)).toBe(10);" \
+  "  });" \
+  "  it('floors 2x1 discount for odd quantities', () => {" \
+  "    const discounts = getDiscounts([{ ...items[1], quantity: 3 } as any], [{ type: DiscountType['2x1'], eligibleItems: ['MUG'] } as any]);" \
+  "    expect(discounts[0].subTotal).toBe(12);" \
+  "  });" \
+  "  it('subtracts discounts from subtotal in selectCartTotal', () => {" \
+  "    const state: any = {" \
+  "      items," \
+  "      discountRules: [{ type: DiscountType['2x1'], eligibleItems: ['MUG'] }]," \
+  "      cartItems: [{ id: 'MUG', quantity: 2 }]," \
+  "      discountItems: []," \
+  "      isLoading: false," \
+  "    };" \
+  "    expect(selectCartSubtotal(state)).toBe(24);" \
+  "    expect(selectCartTotal(state)).toBe(12);" \
+  "  });" \
+  "});" \
+  > /opt/tests/src/app/store/__tests__/placementops-subtotal.spec.ts
+
 # Lock /opt/tests so the student 'node' user cannot read, list, or modify test files
 RUN chown -R tester:tester /opt/tests \
  && chmod -R u=rX,go= /opt/tests \
@@ -90,4 +128,4 @@ RUN chown -R tester:tester /opt/tests \
 
 USER node
 EXPOSE 9000
-CMD ["npx", "parcel", "src/index.html", "--port", "9000", "--host", "0.0.0.0", "--no-autoinstall"]
+CMD ["npx", "parcel", "src/index.html", "--port", "9000", "--host", "0.0.0.0", "--no-autoinstall", "--no-cache"]

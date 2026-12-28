@@ -70,4 +70,4 @@ RUN printf '%s\n' \
 
 USER node
 EXPOSE 3000
-CMD ["sh", "-c", "npx sequelize db:migrate && (npx sequelize db:seed:all || true) && yarn dev"]
+CMD ["sh", "-c", "npx sequelize db:migrate && (npx sequelize db:seed:all || true) && yarn --ignore-engines dev"]

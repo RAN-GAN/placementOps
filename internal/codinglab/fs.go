@@ -247,7 +247,9 @@ func (w *WorkspaceFS) Read(rel string) (string, error) {
 	return string(data), nil
 }
 
-// Write atomically writes content to rel inside the workspace, creating parent directories as needed.
+// Write writes content to rel inside the workspace, creating parent directories as needed.
+// For existing files it writes in-place to preserve the file inode so container file
+// watchers (e.g. Parcel/chokidar across Docker bind mounts) reliably detect changes.
 func (w *WorkspaceFS) Write(rel, content string) error {
 	if len(content) > maxEditableFileBytes {
 		return fmt.Errorf("content exceeds %d bytes limit", maxEditableFileBytes)
@@ -259,6 +261,17 @@ func (w *WorkspaceFS) Write(rel, content string) error {
 	dir := filepath.Dir(abs)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
+	}
+	if info, statErr := os.Stat(abs); statErr == nil && !info.IsDir() {
+		f, err := os.OpenFile(abs, os.O_WRONLY|os.O_TRUNC, 0o644)
+		if err != nil {
+			return err
+		}
+		if _, err := f.WriteString(content); err != nil {
+			_ = f.Close()
+			return err
+		}
+		return f.Close()
 	}
 	tmp, err := os.CreateTemp(dir, ".placementops-tmp-*")
 	if err != nil {

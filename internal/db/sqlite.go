@@ -330,6 +330,12 @@ func (d *DB) migrate() error {
 		"ALTER TABLE mock_interviews ADD COLUMN workspace_text TEXT NOT NULL DEFAULT ''",
 		"ALTER TABLE practice_sessions ADD COLUMN conversation_id TEXT NOT NULL DEFAULT ''",
 		"ALTER TABLE practice_sessions ADD COLUMN brief_json TEXT NOT NULL DEFAULT '{}'",
+		"ALTER TABLE coding_sessions ADD COLUMN challenge_title TEXT NOT NULL DEFAULT ''",
+		"ALTER TABLE coding_sessions ADD COLUMN language TEXT NOT NULL DEFAULT ''",
+		"ALTER TABLE coding_sessions ADD COLUMN difficulty TEXT NOT NULL DEFAULT ''",
+		"ALTER TABLE coding_sessions ADD COLUMN eval_status TEXT NOT NULL DEFAULT ''",
+		"ALTER TABLE coding_sessions ADD COLUMN eval_score INTEGER NOT NULL DEFAULT 0",
+		"ALTER TABLE coding_sessions ADD COLUMN eval_verdict TEXT NOT NULL DEFAULT ''",
 	} {
 		if _, err := d.Exec(alter); err != nil &&
 			!strings.Contains(strings.ToLower(err.Error()), "duplicate column name") {

@@ -6,9 +6,10 @@ import { indentWithTab } from '@codemirror/commands';
 import { syntaxHighlighting } from '@codemirror/language';
 import { javascript } from '@codemirror/lang-javascript';
 import { json } from '@codemirror/lang-json';
-import { Save, X, FileCode2 } from 'lucide-react';
+import { Save, X, FileCode2, Search } from 'lucide-react';
 import { Button } from '../../ui';
 import { softDarkEditorTheme, softDarkHighlight } from '../../lib/editorTheme';
+import { getFileAccentClass } from './labUtils';
 
 export interface OpenTab {
   path: string;
@@ -24,6 +25,7 @@ interface CodeTabsProps {
   onCloseTab: (path: string) => void;
   onChangeContent: (path: string, content: string) => void;
   onSaveTab: (path: string) => void;
+  onQuickOpen?: () => void;
 }
 
 function langExtensionFor(filePath: string) {
@@ -42,6 +44,7 @@ export const CodeTabs: React.FC<CodeTabsProps> = ({
   onCloseTab,
   onChangeContent,
   onSaveTab,
+  onQuickOpen,
 }) => {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
@@ -127,8 +130,8 @@ export const CodeTabs: React.FC<CodeTabsProps> = ({
   return (
     <div className="flex flex-col h-full min-w-0 bg-editor">
       {/* Tab bar */}
-      <div className="h-9 flex items-center border-b border-hair bg-panel overflow-x-auto shrink-0">
-        <div className="flex items-center flex-1 min-w-0">
+      <div className="h-9 flex items-center border-b border-hair bg-panel overflow-x-auto shrink-0 no-scrollbar">
+        <div className="flex items-center flex-1 min-w-0 h-full">
           {tabs.map((tab) => {
             const name = tab.path.split('/').pop() || tab.path;
             const dirty = tab.content !== tab.savedContent;
@@ -146,13 +149,13 @@ export const CodeTabs: React.FC<CodeTabsProps> = ({
                     onSelectTab(tab.path);
                   }
                 }}
-                className={`h-9 px-3 flex items-center gap-2 border-r border-hair text-[11.5px] font-mono shrink-0 cursor-pointer transition-colors ${
+                className={`group h-9 px-3 flex items-center gap-2 border-r border-hair text-[11.5px] font-mono shrink-0 cursor-pointer transition-colors ${
                   active
                     ? 'bg-editor text-ink border-b-2 border-b-accent'
                     : 'bg-panel text-ink-3 hover:bg-card-hover hover:text-ink-2'
                 }`}
               >
-                <FileCode2 className="w-3 h-3 text-ink-4 shrink-0" />
+                <FileCode2 className={`w-3 h-3 shrink-0 ${getFileAccentClass(tab.path)}`} />
                 <span className="truncate max-w-[160px]">{name}</span>
                 {dirty && (
                   <span
@@ -167,7 +170,7 @@ export const CodeTabs: React.FC<CodeTabsProps> = ({
                     e.stopPropagation();
                     onCloseTab(tab.path);
                   }}
-                  className="p-0.5 rounded hover:bg-overlay text-ink-4 hover:text-ink"
+                  className="p-0.5 rounded-control hover:bg-overlay text-ink-4 hover:text-ink opacity-70 group-hover:opacity-100"
                 >
                   <X className="w-2.5 h-2.5" />
                 </button>
@@ -196,12 +199,49 @@ export const CodeTabs: React.FC<CodeTabsProps> = ({
       {activeTab ? (
         <div ref={hostRef} className="flex-1 min-h-0 overflow-hidden" />
       ) : (
-        <div className="flex-1 grid place-items-center text-ink-4 text-[12.5px] px-4 text-center">
-          <div>
-            <FileCode2 className="w-7 h-7 mx-auto mb-2 text-ink-4 opacity-50" />
-            <div>Select a file from the Explorer to start editing.</div>
-            <div className="mt-1 text-[11px] font-mono text-ink-4">
-              Ctrl/Cmd+S to save · Ctrl/Cmd+F to search
+        <div className="flex-1 grid place-items-center text-ink-4 px-6 text-center">
+          <div className="space-y-5 max-w-sm">
+            <div className="space-y-2">
+              <div className="mx-auto h-10 w-10 rounded-control border border-hair bg-panel grid place-items-center">
+                <FileCode2 className="w-5 h-5 text-ink-3" />
+              </div>
+              <div className="text-[14px] font-medium text-ink-2">Open a file to begin</div>
+              <p className="text-[12.5px] text-ink-4">
+                Choose a file from the sidebar or jump straight in with Quick Open.
+              </p>
+            </div>
+
+            {onQuickOpen && (
+              <button
+                type="button"
+                onClick={onQuickOpen}
+                className="mx-auto h-7 px-3 rounded-control border border-hair-strong bg-panel hover:bg-card text-[12px] font-medium text-ink-2 hover:text-ink inline-flex items-center gap-2 transition-colors"
+              >
+                <Search className="w-3.5 h-3.5 text-ink-4" />
+                Quick Open
+                <kbd className="font-mono text-[10px] px-1 py-px rounded-control border border-hair bg-canvas text-ink-4">
+                  ⌘P
+                </kbd>
+              </button>
+            )}
+
+            <div className="grid grid-cols-2 gap-x-6 gap-y-2 pt-3 border-t border-hair text-[11.5px] text-ink-4">
+              <div className="flex items-center justify-between gap-2">
+                <span>Save file</span>
+                <kbd className="font-mono text-[10px] px-1.5 py-px rounded border border-hair bg-panel text-ink-3">⌘S</kbd>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span>Run tests</span>
+                <kbd className="font-mono text-[10px] px-1.5 py-px rounded border border-hair bg-panel text-ink-3">⌘⇧↵</kbd>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span>Find in file</span>
+                <kbd className="font-mono text-[10px] px-1.5 py-px rounded border border-hair bg-panel text-ink-3">⌘F</kbd>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span>Toggle files</span>
+                <kbd className="font-mono text-[10px] px-1.5 py-px rounded border border-hair bg-panel text-ink-3">⌘B</kbd>
+              </div>
             </div>
           </div>
         </div>

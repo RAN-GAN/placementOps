@@ -52,3 +52,33 @@ some jest warning before json
 		t.Fatalf("unexpected failed test: %+v", failed)
 	}
 }
+
+func TestParseJestJSONFailedSuiteOverridesPassedCounts(t *testing.T) {
+	fixture := `{
+  "numTotalTests": 10,
+  "numPassedTests": 10,
+  "numFailedTests": 0,
+  "numFailedTestSuites": 1,
+  "numPendingTests": 0,
+  "numTodoTests": 0,
+  "success": false,
+  "testResults": [
+    {
+      "name": "/opt/tests/App.spec.tsx",
+      "status": "failed",
+      "message": "SyntaxError: Unexpected token",
+      "assertionResults": []
+    }
+  ]
+}`
+	res, err := ParseJestJSON([]byte(fixture))
+	if err != nil {
+		t.Fatalf("ParseJestJSON failed: %v", err)
+	}
+	if res.Success {
+		t.Fatalf("expected Success=false when a suite failed to compile")
+	}
+	if res.FailedSuites != 1 {
+		t.Fatalf("expected FailedSuites=1, got %d", res.FailedSuites)
+	}
+}

@@ -25,23 +25,25 @@ type TestSuite struct {
 
 // TestResult is the normalized output returned by any Coding Lab test parser.
 type TestResult struct {
-	Passed     int         `json:"passed"`
-	Failed     int         `json:"failed"`
-	Skipped    int         `json:"skipped"`
-	Total      int         `json:"total"`
-	DurationMS int64       `json:"duration_ms"`
-	Success    bool        `json:"success"`
-	Suites     []TestSuite `json:"suites"`
+	Passed       int         `json:"passed"`
+	Failed       int         `json:"failed"`
+	Skipped      int         `json:"skipped"`
+	Total        int         `json:"total"`
+	FailedSuites int         `json:"failed_suites"`
+	DurationMS   int64       `json:"duration_ms"`
+	Success      bool        `json:"success"`
+	Suites       []TestSuite `json:"suites"`
 }
 
 type jestReport struct {
-	Success        bool `json:"success"`
-	NumTotalTests  int  `json:"numTotalTests"`
-	NumPassedTests int  `json:"numPassedTests"`
-	NumFailedTests int  `json:"numFailedTests"`
-	NumPending     int  `json:"numPendingTests"`
-	NumTodo        int  `json:"numTodoTests"`
-	StartTime      int64 `json:"startTime"`
+	Success             bool  `json:"success"`
+	NumTotalTests       int   `json:"numTotalTests"`
+	NumPassedTests      int   `json:"numPassedTests"`
+	NumFailedTests      int   `json:"numFailedTests"`
+	NumFailedTestSuites int   `json:"numFailedTestSuites"`
+	NumPending          int   `json:"numPendingTests"`
+	NumTodo             int   `json:"numTodoTests"`
+	StartTime           int64 `json:"startTime"`
 	TestResults    []struct {
 		Name             string `json:"name"`
 		Status           string `json:"status"`
@@ -70,13 +72,25 @@ func ParseJestJSON(raw []byte) (*TestResult, error) {
 		return nil, fmt.Errorf("parse jest json: %w", err)
 	}
 
+	failedSuites := rep.NumFailedTestSuites
+	countedFailedSuites := 0
+	for _, tr := range rep.TestResults {
+		if normalizeStatus(tr.Status) == "failed" {
+			countedFailedSuites++
+		}
+	}
+	if countedFailedSuites > failedSuites {
+		failedSuites = countedFailedSuites
+	}
+
 	res := &TestResult{
-		Passed:  rep.NumPassedTests,
-		Failed:  rep.NumFailedTests,
-		Skipped: rep.NumPending + rep.NumTodo,
-		Total:   rep.NumTotalTests,
-		Success: rep.Success && rep.NumFailedTests == 0,
-		Suites:  make([]TestSuite, 0, len(rep.TestResults)),
+		Passed:       rep.NumPassedTests,
+		Failed:       rep.NumFailedTests,
+		Skipped:      rep.NumPending + rep.NumTodo,
+		Total:        rep.NumTotalTests,
+		FailedSuites: failedSuites,
+		Success:      rep.Success && rep.NumFailedTests == 0 && failedSuites == 0,
+		Suites:       make([]TestSuite, 0, len(rep.TestResults)),
 	}
 
 	var sumDur int64

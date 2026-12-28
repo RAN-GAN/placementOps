@@ -181,3 +181,100 @@ func TestCleanupSessionArtifactsPreservesAuditTrail(t *testing.T) {
 		}
 	}
 }
+
+func TestExtendSessionAndLoadDetails(t *testing.T) {
+	mgr := NewManager(ManagerConfig{
+		DataDir: t.TempDir(),
+	})
+	defer mgr.Close()
+
+	now := time.Now().UTC()
+	exp := now
+	sessDir := filepath.Join(mgr.sessionsDir, "cl-ext1")
+	if err := os.MkdirAll(filepath.Join(sessDir, "test-results"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sess := &Session{
+		ID:               "cl-ext1",
+		ChallengeID:      "demo",
+		ChallengeTitle:   "Demo",
+		ChallengeVersion: "1.0.0",
+		State:            StateRunning,
+		DurationMinutes:  30,
+		StartedAt:        &now,
+		ExpiresAt:        &exp,
+		CreatedAt:        now,
+		dir:              sessDir,
+	}
+	mgr.sessions[sess.ID] = sess
+
+	updated, err := mgr.ExtendSession(sess.ID, 10)
+	if err != nil {
+		t.Fatalf("ExtendSession failed: %v", err)
+	}
+	if updated.ExpiresAt == nil || updated.ExpiresAt.Sub(exp) < 9*time.Minute {
+		t.Fatalf("expected expires_at extended by ~10m, got %v", updated.ExpiresAt)
+	}
+
+	// Write disk fallback test result, transcript, patch, and evaluation.
+	if err := os.WriteFile(filepath.Join(sessDir, "test-results", "attempt-001.json"), []byte(`{"numTotalTests":2,"numPassedTests":2,"numFailedTests":0,"success":true,"testResults":[]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sessDir, "final.patch"), []byte("diff --git a/a.js b/a.js\n+ok\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sess.AppendAssistantMessage("user", "help")
+	sess.AppendAssistantMessage("assistant", "trace it")
+	if err := mgr.SaveSessionEvaluation(sess.ID, &CodingEvaluation{Status: "ready", Score: 88, Verdict: "Strong Solve"}); err != nil {
+		t.Fatal(err)
+	}
+
+	details, err := mgr.LoadSessionDetails(sess.ID)
+	if err != nil {
+		t.Fatalf("LoadSessionDetails failed: %v", err)
+	}
+	if len(details.Attempts) != 1 || details.Attempts[0].Passed != 2 {
+		t.Fatalf("expected disk fallback test attempt, got %+v", details.Attempts)
+	}
+	if len(details.AssistantMessages) != 2 {
+		t.Fatalf("expected 2 transcript messages, got %d", len(details.AssistantMessages))
+	}
+	if details.Evaluation == nil || details.Evaluation.Score != 88 {
+		t.Fatalf("expected evaluation score 88, got %+v", details.Evaluation)
+	}
+}
+
+func TestSubmitSessionIdempotent(t *testing.T) {
+	mgr := NewManager(ManagerConfig{
+		DataDir: t.TempDir(),
+	})
+	defer mgr.Close()
+
+	sessDir := filepath.Join(mgr.sessionsDir, "cl-idem1")
+	if err := os.MkdirAll(sessDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	sess := &Session{
+		ID:               "cl-idem1",
+		ChallengeTitle:   "Idem Demo",
+		ChallengeVersion: "1.0.0",
+		State:            StateRunning,
+		DurationMinutes:  30,
+		CreatedAt:        now,
+		dir:              sessDir,
+	}
+	mgr.sessions[sess.ID] = sess
+
+	r1, _, err := mgr.SubmitSession(nil, sess.ID, false)
+	if err != nil {
+		t.Fatalf("first submit failed: %v", err)
+	}
+	r2, _, err := mgr.SubmitSession(nil, sess.ID, false)
+	if err != nil {
+		t.Fatalf("second submit failed: %v", err)
+	}
+	if r1 != r2 {
+		t.Fatalf("expected idempotent report output")
+	}
+}

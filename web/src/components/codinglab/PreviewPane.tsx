@@ -4,9 +4,10 @@ import { ExternalLink, RefreshCw, Globe } from 'lucide-react';
 interface PreviewPaneProps {
   previewUrls: Record<string, string>;
   running: boolean;
+  reloadSignal?: number;
 }
 
-export const PreviewPane: React.FC<PreviewPaneProps> = ({ previewUrls, running }) => {
+export const PreviewPane: React.FC<PreviewPaneProps> = ({ previewUrls, running, reloadSignal = 0 }) => {
   const services = Object.keys(previewUrls);
   const [selectedService, setSelectedService] = useState(services[0] || '');
   const [reloadTick, setReloadTick] = useState(0);
@@ -17,30 +18,36 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({ previewUrls, running }
   return (
     <div className="flex flex-col h-full bg-panel min-h-0">
       <div className="h-9 px-2.5 border-b border-hair flex items-center gap-2 shrink-0">
-        <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${running && url ? 'bg-ok' : 'bg-ink-4'}`} />
-        {services.length > 1 ? (
+        {services.length > 1 && (
           <select
             value={activeService}
             onChange={(e) => setSelectedService(e.target.value)}
-            className="bg-card border border-hair rounded px-1.5 py-0.5 text-[11px] font-mono text-ink"
+            className="h-6 bg-card border border-hair rounded-control px-1.5 text-[11px] font-mono text-ink shrink-0"
           >
             {services.map((s) => (
               <option key={s} value={s}>{s}</option>
             ))}
           </select>
-        ) : (
-          <span className="text-[11px] font-mono text-ink-2 truncate">{activeService || 'Preview'}</span>
         )}
-        <div className="flex-1 min-w-0 font-mono text-[10.5px] text-ink-4 truncate">
-          {url || 'No preview exposed'}
+
+        <div className="flex-1 min-w-0 h-6 px-2 rounded-control border border-hair bg-canvas flex items-center gap-1.5">
+          <span
+            className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+              running && url ? 'bg-ok' : 'bg-ink-4'
+            }`}
+          />
+          <span className="font-mono text-[10.5px] text-ink-3 truncate">
+            {url || 'No preview exposed'}
+          </span>
         </div>
+
         {url && (
-          <>
+          <div className="flex items-center gap-0.5 shrink-0">
             <button
               type="button"
               title="Reload preview"
               onClick={() => setReloadTick((n) => n + 1)}
-              className="p-1 rounded hover:bg-card-hover text-ink-3 hover:text-ink"
+              className="h-6 w-6 rounded-control grid place-items-center hover:bg-card-hover text-ink-3 hover:text-ink transition-colors"
             >
               <RefreshCw className="w-3 h-3" />
             </button>
@@ -49,26 +56,28 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({ previewUrls, running }
               target="_blank"
               rel="noreferrer"
               title="Open in new tab"
-              className="p-1 rounded hover:bg-card-hover text-ink-3 hover:text-ink"
+              className="h-6 w-6 rounded-control grid place-items-center hover:bg-card-hover text-ink-3 hover:text-ink transition-colors"
             >
               <ExternalLink className="w-3 h-3" />
             </a>
-          </>
+          </div>
         )}
       </div>
 
       {running && url ? (
         <iframe
-          key={`${url}-${reloadTick}`}
+          key={`${url}-${reloadTick}-${reloadSignal}`}
           src={url}
           title={`Preview ${activeService}`}
           className="flex-1 w-full border-0 bg-white"
         />
       ) : (
-        <div className="flex-1 grid place-items-center text-ink-4 text-[12px] p-4 text-center">
-          <div>
-            <Globe className="w-7 h-7 mx-auto mb-2 opacity-40" />
-            <div>{running ? 'This challenge exposes no preview URL.' : 'Start the session to view the live preview.'}</div>
+        <div className="flex-1 grid place-items-center text-ink-4 p-6 text-center">
+          <div className="space-y-2">
+            <Globe className="w-6 h-6 mx-auto opacity-40" />
+            <div className="text-[12px] text-ink-4">
+              {running ? 'This challenge exposes no preview URL.' : 'Start the session to view the live preview.'}
+            </div>
           </div>
         </div>
       )}

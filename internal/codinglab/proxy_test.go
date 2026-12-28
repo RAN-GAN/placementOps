@@ -137,3 +137,22 @@ func TestPreviewProxyHTTPAndWebSocket(t *testing.T) {
 		t.Fatalf("unexpected ws message: %q err=%v", string(msg), err)
 	}
 }
+
+func TestPreviewProxyAutoRetryHTMLOn502(t *testing.T) {
+	proxy := NewPreviewProxy(func(service, shortSession string) (int, bool) {
+		return 1, true // unreachable port
+	})
+	req := httptest.NewRequest(http.MethodGet, "http://app-dead1.localhost:8080/", nil)
+	req.Host = "app-dead1.localhost:8080"
+	req.Header.Set("Accept", "text/html")
+	rec := httptest.NewRecorder()
+	if !proxy.ServeIfPreview(rec, req) {
+		t.Fatal("expected preview host handled")
+	}
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("expected 502, got %d", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), `http-equiv="refresh"`) {
+		t.Fatalf("expected auto-refresh HTML on 502, got: %s", rec.Body.String())
+	}
+}

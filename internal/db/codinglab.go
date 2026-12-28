@@ -10,7 +10,10 @@ import (
 type CodingSessionRecord struct {
 	ID               string     `json:"id"`
 	ChallengeID      string     `json:"challenge_id"`
+	ChallengeTitle   string     `json:"challenge_title"`
 	ChallengeVersion string     `json:"challenge_version"`
+	Language         string     `json:"language"`
+	Difficulty       string     `json:"difficulty"`
 	State            string     `json:"state"`
 	BaseSHA          string     `json:"base_sha"`
 	DurationMinutes  int        `json:"duration_minutes"`
@@ -23,6 +26,9 @@ type CodingSessionRecord struct {
 	TestAttempts     int        `json:"test_attempts"`
 	ReportPath       string     `json:"report_path"`
 	PatchPath        string     `json:"patch_path"`
+	EvalStatus       string     `json:"eval_status"`
+	EvalScore        int        `json:"eval_score"`
+	EvalVerdict      string     `json:"eval_verdict"`
 	CreatedAt        time.Time  `json:"created_at"`
 	UpdatedAt        time.Time  `json:"updated_at"`
 }
@@ -55,12 +61,18 @@ func (r *Repository) UpsertCodingSession(s *CodingSessionRecord) error {
 	}
 	_, err := r.db.Exec(`
 		INSERT INTO coding_sessions (
-			id, challenge_id, challenge_version, state, base_sha, duration_minutes,
+			id, challenge_id, challenge_title, challenge_version, language, difficulty,
+			state, base_sha, duration_minutes,
 			started_at, expires_at, submitted_at,
 			passed_tests, failed_tests, total_tests, test_attempts,
-			report_path, patch_path, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+			report_path, patch_path,
+			eval_status, eval_score, eval_verdict,
+			updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
 		ON CONFLICT(id) DO UPDATE SET
+			challenge_title = excluded.challenge_title,
+			language = excluded.language,
+			difficulty = excluded.difficulty,
 			state = excluded.state,
 			base_sha = excluded.base_sha,
 			duration_minutes = excluded.duration_minutes,
@@ -73,11 +85,16 @@ func (r *Repository) UpsertCodingSession(s *CodingSessionRecord) error {
 			test_attempts = excluded.test_attempts,
 			report_path = excluded.report_path,
 			patch_path = excluded.patch_path,
+			eval_status = excluded.eval_status,
+			eval_score = excluded.eval_score,
+			eval_verdict = excluded.eval_verdict,
 			updated_at = CURRENT_TIMESTAMP
-	`, s.ID, s.ChallengeID, s.ChallengeVersion, s.State, s.BaseSHA, s.DurationMinutes,
+	`, s.ID, s.ChallengeID, s.ChallengeTitle, s.ChallengeVersion, s.Language, s.Difficulty,
+		s.State, s.BaseSHA, s.DurationMinutes,
 		started, expires, submitted,
 		s.PassedTests, s.FailedTests, s.TotalTests, s.TestAttempts,
-		s.ReportPath, s.PatchPath)
+		s.ReportPath, s.PatchPath,
+		s.EvalStatus, s.EvalScore, s.EvalVerdict)
 	return err
 }
 
@@ -87,10 +104,13 @@ func (r *Repository) ListCodingSessions(limit int) ([]*CodingSessionRecord, erro
 		limit = 50
 	}
 	rows, err := r.db.Query(`
-		SELECT id, challenge_id, challenge_version, state, base_sha, duration_minutes,
+		SELECT id, challenge_id, challenge_title, challenge_version, language, difficulty,
+		       state, base_sha, duration_minutes,
 		       started_at, expires_at, submitted_at,
 		       passed_tests, failed_tests, total_tests, test_attempts,
-		       report_path, patch_path, created_at, updated_at
+		       report_path, patch_path,
+		       eval_status, eval_score, eval_verdict,
+		       created_at, updated_at
 		FROM coding_sessions
 		ORDER BY created_at DESC
 		LIMIT ?
@@ -114,10 +134,13 @@ func (r *Repository) ListCodingSessions(limit int) ([]*CodingSessionRecord, erro
 // GetCodingSession returns a single indexed Coding Lab session by ID.
 func (r *Repository) GetCodingSession(id string) (*CodingSessionRecord, error) {
 	row := r.db.QueryRow(`
-		SELECT id, challenge_id, challenge_version, state, base_sha, duration_minutes,
+		SELECT id, challenge_id, challenge_title, challenge_version, language, difficulty,
+		       state, base_sha, duration_minutes,
 		       started_at, expires_at, submitted_at,
 		       passed_tests, failed_tests, total_tests, test_attempts,
-		       report_path, patch_path, created_at, updated_at
+		       report_path, patch_path,
+		       eval_status, eval_score, eval_verdict,
+		       created_at, updated_at
 		FROM coding_sessions
 		WHERE id = ?
 	`, id)
@@ -132,10 +155,13 @@ func scanCodingSession(s rowScanner) (*CodingSessionRecord, error) {
 	var rec CodingSessionRecord
 	var started, expires, submitted sql.NullTime
 	if err := s.Scan(
-		&rec.ID, &rec.ChallengeID, &rec.ChallengeVersion, &rec.State, &rec.BaseSHA, &rec.DurationMinutes,
+		&rec.ID, &rec.ChallengeID, &rec.ChallengeTitle, &rec.ChallengeVersion, &rec.Language, &rec.Difficulty,
+		&rec.State, &rec.BaseSHA, &rec.DurationMinutes,
 		&started, &expires, &submitted,
 		&rec.PassedTests, &rec.FailedTests, &rec.TotalTests, &rec.TestAttempts,
-		&rec.ReportPath, &rec.PatchPath, &rec.CreatedAt, &rec.UpdatedAt,
+		&rec.ReportPath, &rec.PatchPath,
+		&rec.EvalStatus, &rec.EvalScore, &rec.EvalVerdict,
+		&rec.CreatedAt, &rec.UpdatedAt,
 	); err != nil {
 		return nil, err
 	}

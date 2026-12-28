@@ -597,7 +597,14 @@ func (d *DockerClient) Start(ctx context.Context, sessionID, sessionDir, mountSr
 	composeFiles := []string{baseCompose, overridePath}
 	bin, upArgs := d.composeArgs(project, composeFiles, "up", "-d", "--wait", "--wait-timeout", "180")
 	if res, err := runCmd(ctx, manifest.Dir, bin, upArgs, 4*time.Minute); err != nil {
-		return nil, fmt.Errorf("compose up failed: %w\n%s", err, strings.TrimSpace(res.Stderr+"\n"+res.Stdout))
+		msg := strings.TrimSpace(res.Stderr + "\n" + res.Stdout)
+		logBin, logArgs := d.composeArgs(project, composeFiles, "logs", "--no-color", "--tail", "40")
+		if logRes, logErr := runCmd(context.Background(), manifest.Dir, logBin, logArgs, 10*time.Second); logErr == nil {
+			if logs := strings.TrimSpace(logRes.Stdout + "\n" + logRes.Stderr); logs != "" {
+				msg += "\n\n--- container logs (tail 40) ---\n" + logs
+			}
+		}
+		return nil, fmt.Errorf("compose up failed: %w\n%s", err, msg)
 	}
 
 	endpoints := make(map[string]Endpoint, len(manifest.Services))
@@ -786,6 +793,43 @@ func (d *DockerClient) RestartService(ctx context.Context, project string, compo
 		return fmt.Errorf("restart %s failed: %w\n%s", service, err, res.Stderr)
 	}
 	return nil
+}
+
+// ResolvePort queries the current host port mapped to a container port via `docker compose port`.
+func (d *DockerClient) ResolvePort(ctx context.Context, project string, composeFiles []string, service string, containerPort int) (int, error) {
+	bin, portArgs := d.composeArgs(project, composeFiles, "port", service, strconv.Itoa(containerPort))
+	portRes, err := runCmd(ctx, "", bin, portArgs, 15*time.Second)
+	if err != nil {
+		return 0, fmt.Errorf("compose port %s %d: %w\n%s", service, containerPort, err, portRes.Stderr)
+	}
+	return ParseComposePort(portRes.Stdout)
+}
+
+// WaitForPort polls 127.0.0.1:<port> until a TCP connection succeeds or timeout expires.
+func WaitForPort(ctx context.Context, port int, timeout time.Duration) error {
+	if port <= 0 {
+		return fmt.Errorf("invalid port %d", port)
+	}
+	if timeout <= 0 {
+		timeout = 30 * time.Second
+	}
+	deadline := time.Now().Add(timeout)
+	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+	for {
+		conn, err := net.DialTimeout("tcp", addr, 750*time.Millisecond)
+		if err == nil {
+			_ = conn.Close()
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("timed out waiting for preview port %d", port)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
 }
 
 // ParseComposePort extracts the host port number from `docker compose port` output.

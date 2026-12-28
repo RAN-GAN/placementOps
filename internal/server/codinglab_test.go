@@ -155,4 +155,36 @@ func TestCodingLabSecurityAndFSJail(t *testing.T) {
 	if recRead.Code != http.StatusOK || !bytes.Contains(recRead.Body.Bytes(), []byte("42")) {
 		t.Fatalf("unexpected read response: %d %s", recRead.Code, recRead.Body.String())
 	}
+
+	// /extend requires session token -> 401 without token
+	reqExtNoTok := httptest.NewRequest(http.MethodPost, "/api/codinglab/sessions/"+created.Session.ID+"/extend", bytes.NewBufferString(`{"minutes":5}`))
+	recExtNoTok := httptest.NewRecorder()
+	handler.ServeHTTP(recExtNoTok, reqExtNoTok)
+	if recExtNoTok.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 on /extend without token, got %d", recExtNoTok.Code)
+	}
+
+	// Read-only history endpoints work without token for finished/non-active sessions.
+	reqHist := httptest.NewRequest(http.MethodGet, "/api/codinglab/history", nil)
+	reqHist.Header.Set("Origin", "http://127.0.0.1:8080")
+	recHist := httptest.NewRecorder()
+	handler.ServeHTTP(recHist, reqHist)
+	if recHist.Code != http.StatusOK {
+		t.Fatalf("expected 200 on /history, got %d: %s", recHist.Code, recHist.Body.String())
+	}
+	var histList []codinglab.Session
+	if err := json.Unmarshal(recHist.Body.Bytes(), &histList); err != nil {
+		t.Fatal(err)
+	}
+	if len(histList) != 1 || histList[0].ID != created.Session.ID {
+		t.Fatalf("expected created session in history, got %+v", histList)
+	}
+
+	reqDetail := httptest.NewRequest(http.MethodGet, "/api/codinglab/history/"+created.Session.ID, nil)
+	reqDetail.Header.Set("Origin", "http://127.0.0.1:8080")
+	recDetail := httptest.NewRecorder()
+	handler.ServeHTTP(recDetail, reqDetail)
+	if recDetail.Code != http.StatusOK {
+		t.Fatalf("expected 200 on /history/:id, got %d: %s", recDetail.Code, recDetail.Body.String())
+	}
 }

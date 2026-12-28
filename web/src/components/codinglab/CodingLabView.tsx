@@ -1,35 +1,31 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Code2,
-  Play,
-  RefreshCw,
-  CheckCircle2,
-  AlertCircle,
   Clock,
   FlaskConical,
   Globe,
-  FileText,
-  ArrowLeft,
-  Copy,
-  Check,
-  ExternalLink,
   TerminalSquare,
   ScrollText,
   Sparkles,
   BookOpen,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
-import { Button, Modal, useToast } from '../../ui';
+import { Button, ConfirmDialog, Modal, useToast } from '../../ui';
 import {
   ChallengeManifest,
   CodingLabStatus,
   CodingSession,
+  CodingSessionDetails,
   FileNode,
   TestAttempt,
   buildWSURL,
   createDir,
   createSession,
   deleteFile,
+  extendSession,
   fetchChallenges,
+  fetchHistory,
+  fetchHistoryDetail,
   fetchStatus,
   fetchTests,
   fetchTree,
@@ -52,6 +48,11 @@ import { AssistantPane } from './AssistantPane';
 import { BriefPane } from './BriefPane';
 import { SessionBar } from './SessionBar';
 import { CodingLabSpawnLoader, SpawnPhase } from './CodingLabSpawnLoader';
+import { CodingLabSubmitLoader, SubmitPhase } from './CodingLabSubmitLoader';
+import { CodingLabReportView } from './CodingLabReportView';
+import { CodingLabLobby } from './CodingLabLobby';
+import { QuickOpenModal } from './QuickOpenModal';
+import { flattenFilePaths } from './labUtils';
 
 type RightTab = 'brief' | 'tests' | 'preview' | 'pops';
 type BottomTab = 'terminal' | 'logs';
@@ -81,19 +82,51 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({ onSessionActiveCha
   const [attempts, setAttempts] = useState<TestAttempt[]>([]);
   const [runningTests, setRunningTests] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [submitPhase, setSubmitPhase] = useState<SubmitPhase>('saving');
+  const [submitConfirmOpen, setSubmitConfirmOpen] = useState(false);
+  const [timeUpOpen, setTimeUpOpen] = useState(false);
+  const [extending, setExtending] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [rightTab, setRightTab] = useState<RightTab>('tests');
   const [bottomTab, setBottomTab] = useState<BottomTab>('logs');
   const [explorerOpen, setExplorerOpen] = useState(true);
+  const [bottomOpen, setBottomOpen] = useState(true);
+  const [quickOpen, setQuickOpen] = useState(false);
+  const [previewReloadSignal, setPreviewReloadSignal] = useState(0);
 
-  const [reportMD, setReportMD] = useState<string | null>(null);
-  const [finalPatch, setFinalPatch] = useState<string>('');
+  // Resizable split panes (persisted in localStorage)
+  const [explorerWidth, setExplorerWidth] = useState<number>(() => {
+    const raw = Number(window.localStorage.getItem('codinglab.explorerW'));
+    return Number.isFinite(raw) && raw >= 170 && raw <= 380 ? raw : 236;
+  });
+  const [rightWidth, setRightWidth] = useState<number>(() => {
+    const raw = Number(window.localStorage.getItem('codinglab.rightW'));
+    return Number.isFinite(raw) && raw >= 280 && raw <= 620 ? raw : 390;
+  });
+  const [bottomHeight, setBottomHeight] = useState<number>(() => {
+    const raw = Number(window.localStorage.getItem('codinglab.bottomH'));
+    return Number.isFinite(raw) && raw >= 120 && raw <= 460 ? raw : 210;
+  });
+  const [draggingPane, setDraggingPane] = useState<'explorer' | 'right' | 'bottom' | null>(null);
+
+  const flatFiles = useMemo(() => flattenFilePaths(tree), [tree]);
+  const latestAttempt = attempts.length > 0 ? attempts[attempts.length - 1] : null;
+  const latestAllPass =
+    !!latestAttempt &&
+    !latestAttempt.error &&
+    latestAttempt.total > 0 &&
+    latestAttempt.failed === 0 &&
+    (latestAttempt.result?.failed_suites ?? 0) === 0;
+
+  const [history, setHistory] = useState<CodingSession[]>([]);
+  const [reportDetails, setReportDetails] = useState<CodingSessionDetails | null>(null);
+  const [loadingHistoryId, setLoadingHistoryId] = useState<string | null>(null);
   const [briefChallenge, setBriefChallenge] = useState<ChallengeManifest | null>(null);
   const [copiedCmd, setCopiedCmd] = useState<string | null>(null);
   const [settingUpDocker, setSettingUpDocker] = useState(false);
 
   const isLabActive =
-    reportMD === null && (spawningChallenge !== null || (session !== null && session.state === 'RUNNING'));
+    reportDetails === null && (spawningChallenge !== null || (session !== null && session.state === 'RUNNING'));
 
   useEffect(() => {
     onSessionActiveChange?.(isLabActive);
@@ -142,9 +175,14 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({ onSessionActiveCha
   const loadLobby = useCallback(async () => {
     setLoading(true);
     try {
-      const [st, ch] = await Promise.all([fetchStatus(), fetchChallenges()]);
+      const [st, ch, hist] = await Promise.all([
+        fetchStatus(),
+        fetchChallenges(),
+        fetchHistory().catch(() => [] as CodingSession[]),
+      ]);
       setStatus(st);
       setChallenges(ch);
+      setHistory(hist);
     } catch (err) {
       push(err instanceof Error ? err.message : 'Failed to load Coding Lab', 'error');
     } finally {
@@ -196,14 +234,15 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({ onSessionActiveCha
     setStartingId(`${ch.id}@${ch.version}`);
     setSpawningChallenge(ch);
     setSpawnPhase('creating');
-    setReportMD(null);
-    setFinalPatch('');
-      setTabs([]);
-      setActivePath(null);
-      setAttempts([]);
-      setRightTab('brief');
-      setBriefChallenge(null);
-      try {
+    setReportDetails(null);
+    setTimeUpOpen(false);
+    setSubmitConfirmOpen(false);
+    setTabs([]);
+    setActivePath(null);
+    setAttempts([]);
+    setRightTab('brief');
+    setBriefChallenge(null);
+    try {
       const created = await createSession(ch.id, ch.version);
       setSession(created.session);
       setToken(created.token);
@@ -362,14 +401,40 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({ onSessionActiveCha
 
   const handleSubmit = async () => {
     if (!session || !token) return;
-    if (!window.confirm('Submit your solution, run final tests, and stop the containers?')) return;
+    setSubmitConfirmOpen(false);
+    setTimeUpOpen(false);
     setSubmitting(true);
+    setSubmitPhase('saving');
     try {
-      const res = await submitSession(session.id, token);
-      setSession(res.session);
-      setReportMD(res.report);
-      setFinalPatch(res.patch);
-      push('Solution submitted! Report generated.', 'success');
+      const dirtyTabs = tabs.filter((t) => t.content !== t.savedContent);
+      if (dirtyTabs.length > 0) {
+        await Promise.all(
+          dirtyTabs.map((t) => writeFile(session.id, token, t.path, t.content)),
+        );
+        setTabs((prev) => prev.map((t) => ({ ...t, savedContent: t.content })));
+      }
+      setSubmitPhase('testing');
+      const timer1 = window.setTimeout(() => setSubmitPhase('packaging'), 3500);
+      const timer2 = window.setTimeout(() => setSubmitPhase('stopping'), 7500);
+      try {
+        const res = await submitSession(session.id, token);
+        window.clearTimeout(timer1);
+        window.clearTimeout(timer2);
+        setSession(res.session);
+        const details = await fetchHistoryDetail(res.session.id).catch(() => ({
+          session: res.session,
+          report: res.report,
+          patch: res.patch,
+          attempts,
+          assistant_messages: [],
+        }));
+        setReportDetails(details);
+        push('Solution submitted! Generating AI evaluation…', 'success');
+      } catch (err) {
+        window.clearTimeout(timer1);
+        window.clearTimeout(timer2);
+        throw err;
+      }
     } catch (err) {
       push(err instanceof Error ? err.message : 'Failed to submit session', 'error');
     } finally {
@@ -377,51 +442,105 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({ onSessionActiveCha
     }
   };
 
-  // Post-submit report view
-  if (reportMD !== null && session) {
+  const handleExtend = async (minutes: number) => {
+    if (!session || !token) return;
+    setExtending(true);
+    try {
+      const updated = await extendSession(session.id, token, minutes);
+      setSession(updated);
+      setTimeUpOpen(false);
+      push(`Added ${minutes} more minutes.`, 'success');
+    } catch (err) {
+      push(err instanceof Error ? err.message : 'Could not extend session time', 'error');
+    } finally {
+      setExtending(false);
+    }
+  };
+
+  const handleOpenHistory = async (sessionId: string) => {
+    setLoadingHistoryId(sessionId);
+    try {
+      const details = await fetchHistoryDetail(sessionId);
+      setReportDetails(details);
+    } catch (err) {
+      push(err instanceof Error ? err.message : 'Failed to load past session', 'error');
+    } finally {
+      setLoadingHistoryId(null);
+    }
+  };
+
+  // Close tab helper...
+  const handleSelectFileRef = useRef(handleSelectFile);
+  handleSelectFileRef.current = handleSelectFile;
+  const handleRunTestsRef = useRef(handleRunTests);
+  handleRunTestsRef.current = handleRunTests;
+
+  // Global IDE keyboard shortcuts when a lab session is active
+  useEffect(() => {
+    if (!session || session.state !== 'RUNNING' || reportDetails !== null) return;
+    const onKey = (e: KeyboardEvent) => {
+      const mod = e.metaKey || e.ctrlKey;
+      if (mod && e.key.toLowerCase() === 'p') {
+        e.preventDefault();
+        setQuickOpen(true);
+      } else if (mod && e.shiftKey && e.key === 'Enter') {
+        e.preventDefault();
+        void handleRunTestsRef.current();
+      } else if (mod && e.key.toLowerCase() === 'b') {
+        e.preventDefault();
+        setExplorerOpen((v) => !v);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [session?.id, session?.state, reportDetails]);
+
+  // Smooth drag resizing for Explorer, Right Pane, and Bottom Panel
+  const startResize = (pane: 'explorer' | 'right' | 'bottom', e: React.MouseEvent) => {
+    e.preventDefault();
+    setDraggingPane(pane);
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const startW = pane === 'explorer' ? explorerWidth : rightWidth;
+    const startH = bottomHeight;
+
+    const onMove = (ev: MouseEvent) => {
+      if (pane === 'explorer') {
+        const next = Math.max(170, Math.min(380, startW + (ev.clientX - startX)));
+        setExplorerWidth(next);
+        window.localStorage.setItem('codinglab.explorerW', String(next));
+      } else if (pane === 'right') {
+        const next = Math.max(280, Math.min(620, startW - (ev.clientX - startX)));
+        setRightWidth(next);
+        window.localStorage.setItem('codinglab.rightW', String(next));
+      } else {
+        const next = Math.max(120, Math.min(460, startH - (ev.clientY - startY)));
+        setBottomHeight(next);
+        window.localStorage.setItem('codinglab.bottomH', String(next));
+      }
+    };
+    const onUp = () => {
+      setDraggingPane(null);
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
+
+  // Post-submit or past-run report + AI evaluation + Pops transcript view
+  if (reportDetails !== null) {
     return (
-      <div className="flex flex-col h-full bg-canvas overflow-hidden">
-        <header className="h-[52px] px-4 border-b border-hair bg-panel flex items-center justify-between shrink-0">
-          <div className="flex items-center gap-2.5">
-            <FileText className="w-4 h-4 text-accent" />
-            <span className="text-[13.5px] font-semibold text-ink">
-              Report — {session.challenge_title}
-            </span>
-          </div>
-          <Button
-            variant="secondary"
-            size="xs"
-            onClick={() => {
-              setReportMD(null);
-              setSession(null);
-              setToken('');
-              void loadLobby();
-            }}
-          >
-            <ArrowLeft className="w-3 h-3" />
-            Back to Challenges
-          </Button>
-        </header>
-        <div className="flex-1 overflow-y-auto p-6">
-          <div className="max-w-4xl mx-auto space-y-5">
-            <div className="rounded-card border border-hair bg-card p-5">
-              <pre className="whitespace-pre-wrap font-mono text-[12px] leading-relaxed text-ink-2">
-                {reportMD}
-              </pre>
-            </div>
-            {finalPatch.trim() && (
-              <div className="rounded-card border border-hair bg-card overflow-hidden">
-                <div className="px-4 py-2 border-b border-hair text-[11.5px] font-medium text-ink-2">
-                  final.patch
-                </div>
-                <pre className="p-4 whitespace-pre-wrap font-mono text-[11.5px] text-ink-3 overflow-x-auto max-h-96">
-                  {finalPatch}
-                </pre>
-              </div>
-            )}
-          </div>
-        </div>
-      </div>
+      <CodingLabReportView
+        details={reportDetails}
+        onDetailsChange={setReportDetails}
+        onBack={() => {
+          setReportDetails(null);
+          setSession(null);
+          setToken('');
+          void loadLobby();
+        }}
+      />
     );
   }
 
@@ -437,38 +556,81 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({ onSessionActiveCha
 
   // Active IDE workspace
   if (session && session.state === 'RUNNING') {
+    const rightTabs: { id: RightTab; label: string; Icon: typeof BookOpen; badge?: React.ReactNode }[] = [
+      { id: 'brief', label: 'Brief', Icon: BookOpen },
+      {
+        id: 'tests',
+        label: 'Tests',
+        Icon: FlaskConical,
+        badge: latestAttempt ? (
+          <span
+            className={`ml-0.5 w-1.5 h-1.5 rounded-full shrink-0 ${
+              latestAllPass ? 'bg-ok' : 'bg-bad'
+            }`}
+          />
+        ) : undefined,
+      },
+      { id: 'preview', label: 'Preview', Icon: Globe },
+      { id: 'pops', label: 'Pops', Icon: Sparkles },
+    ];
+
     return (
-      <div className="flex flex-col h-full bg-canvas overflow-hidden">
+      <div
+        className={`flex flex-col h-full bg-canvas overflow-hidden ${
+          draggingPane === 'explorer' || draggingPane === 'right'
+            ? 'select-none cursor-col-resize'
+            : draggingPane === 'bottom'
+              ? 'select-none cursor-row-resize'
+              : ''
+        }`}
+      >
         <SessionBar
           session={session}
           submitting={submitting}
           stopping={stopping}
           explorerOpen={explorerOpen}
           onToggleExplorer={() => setExplorerOpen((prev) => !prev)}
-          onSubmit={() => void handleSubmit()}
+          onQuickOpen={() => setQuickOpen(true)}
+          onExpire={() => setTimeUpOpen(true)}
+          onSubmit={() => setSubmitConfirmOpen(true)}
           onStop={() => void handleStop()}
         />
 
         <div className="flex-1 min-h-0 flex overflow-hidden">
-          {/* Left: File Explorer */}
+          {/* Left: Resizable File Explorer */}
           {explorerOpen && (
-            <div className="w-[220px] shrink-0 min-h-0">
-              <FileExplorer
-                files={tree}
-                activePath={activePath}
-                onSelectFile={(p) => void handleSelectFile(p)}
-                onCreateFile={handleCreateFile}
-                onCreateFolder={handleCreateFolder}
-                onRename={handleRename}
-                onDelete={handleDelete}
-                onRefresh={() => void refreshTree(session.id, token)}
+            <>
+              <div style={{ width: explorerWidth }} className="shrink-0 min-h-0">
+                <FileExplorer
+                  files={tree}
+                  activePath={activePath}
+                  onSelectFile={(p) => void handleSelectFile(p)}
+                  onCreateFile={handleCreateFile}
+                  onCreateFolder={handleCreateFolder}
+                  onRename={handleRename}
+                  onDelete={handleDelete}
+                  onRefresh={() => void refreshTree(session.id, token)}
+                />
+              </div>
+              <div
+                role="separator"
+                aria-orientation="vertical"
+                title="Drag to resize · Double-click to reset"
+                onMouseDown={(e) => startResize('explorer', e)}
+                onDoubleClick={() => {
+                  setExplorerWidth(236);
+                  window.localStorage.setItem('codinglab.explorerW', '236');
+                }}
+                className={`w-[3px] shrink-0 cursor-col-resize transition-colors ${
+                  draggingPane === 'explorer' ? 'bg-accent' : 'bg-hair hover:bg-accent/60'
+                }`}
               />
-            </div>
+            </>
           )}
 
-          {/* Center: CodeMirror 6 Tabs + xterm.js Terminal */}
-          <div className="flex-1 min-w-0 flex flex-col overflow-hidden border-r border-hair">
-            <div className="flex-[65] min-h-0">
+          {/* Center: CodeMirror 6 Tabs + Collapsible Resizable Bottom Drawer */}
+          <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
+            <div className="flex-1 min-h-0">
               <CodeTabs
                 tabs={tabs}
                 activePath={activePath}
@@ -477,105 +639,139 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({ onSessionActiveCha
                 onCloseTab={handleCloseTab}
                 onChangeContent={handleChangeContent}
                 onSaveTab={(p) => void handleSaveTab(p)}
+                onQuickOpen={() => setQuickOpen(true)}
               />
             </div>
-            <div className="flex-[35] min-h-[170px] flex flex-col border-t border-hair bg-editor">
-              <div className="h-8 px-1.5 border-b border-hair bg-panel flex items-center gap-1 shrink-0">
+
+            {bottomOpen && (
+              <div
+                role="separator"
+                aria-orientation="horizontal"
+                title="Drag to resize · Double-click to reset"
+                onMouseDown={(e) => startResize('bottom', e)}
+                onDoubleClick={() => {
+                  setBottomHeight(210);
+                  window.localStorage.setItem('codinglab.bottomH', '210');
+                }}
+                className={`h-[3px] shrink-0 cursor-row-resize transition-colors ${
+                  draggingPane === 'bottom' ? 'bg-accent' : 'bg-hair hover:bg-accent/60'
+                }`}
+              />
+            )}
+
+            <div
+              style={bottomOpen ? { height: bottomHeight } : undefined}
+              className="flex flex-col bg-editor shrink-0"
+            >
+              <div className="h-8 px-2 border-b border-hair bg-panel flex items-center justify-between gap-2 shrink-0">
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBottomTab('logs');
+                      setBottomOpen(true);
+                    }}
+                    className={`h-6 px-2.5 rounded-control text-[11px] font-medium flex items-center gap-1.5 transition-colors border ${
+                      bottomTab === 'logs' && bottomOpen
+                        ? 'bg-elevated text-ink border-hair-strong'
+                        : 'text-ink-3 hover:text-ink border-transparent'
+                    }`}
+                  >
+                    <ScrollText className="w-3 h-3" />
+                    Logs
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBottomTab('terminal');
+                      setBottomOpen(true);
+                    }}
+                    className={`h-6 px-2.5 rounded-control text-[11px] font-medium flex items-center gap-1.5 transition-colors border ${
+                      bottomTab === 'terminal' && bottomOpen
+                        ? 'bg-elevated text-ink border-hair-strong'
+                        : 'text-ink-3 hover:text-ink border-transparent'
+                    }`}
+                  >
+                    <TerminalSquare className="w-3 h-3" />
+                    Terminal
+                  </button>
+                </div>
+
                 <button
                   type="button"
-                  onClick={() => setBottomTab('logs')}
-                  className={`h-6 px-2.5 rounded text-[11px] font-medium flex items-center gap-1.5 transition-colors ${
-                    bottomTab === 'logs'
-                      ? 'bg-elevated text-ink border border-hair-strong'
-                      : 'text-ink-3 hover:text-ink border border-transparent'
-                  }`}
+                  onClick={() => setBottomOpen((v) => !v)}
+                  title={bottomOpen ? 'Collapse panel' : 'Expand panel'}
+                  aria-label={bottomOpen ? 'Collapse bottom panel' : 'Expand bottom panel'}
+                  className="h-6 w-6 rounded-control grid place-items-center text-ink-4 hover:text-ink hover:bg-card transition-colors"
                 >
-                  <ScrollText className="w-3 h-3" />
-                  Server Logs
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setBottomTab('terminal')}
-                  className={`h-6 px-2.5 rounded text-[11px] font-medium flex items-center gap-1.5 transition-colors ${
-                    bottomTab === 'terminal'
-                      ? 'bg-elevated text-ink border border-hair-strong'
-                      : 'text-ink-3 hover:text-ink border border-transparent'
-                  }`}
-                >
-                  <TerminalSquare className="w-3 h-3" />
-                  Terminal
+                  {bottomOpen ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronUp className="w-3.5 h-3.5" />}
                 </button>
               </div>
-              <div className={`flex-1 min-h-0 ${bottomTab === 'logs' ? 'block' : 'hidden'}`}>
-                <LogsPane
-                  sessionId={session.id}
-                  token={token}
-                  services={Object.keys(session.endpoints || { app: true })}
-                  running={session.state === 'RUNNING'}
-                />
-              </div>
-              <div className={`flex-1 min-h-0 ${bottomTab === 'terminal' ? 'block' : 'hidden'}`}>
-                <TerminalPane
-                  sessionId={session.id}
-                  token={token}
-                  services={Object.keys(session.endpoints || { app: true })}
-                  running={session.state === 'RUNNING'}
-                />
-              </div>
+              {bottomOpen && (
+                <>
+                  <div className={`flex-1 min-h-0 ${bottomTab === 'logs' ? 'block' : 'hidden'}`}>
+                    <LogsPane
+                      sessionId={session.id}
+                      token={token}
+                      services={Object.keys(session.endpoints || { app: true })}
+                      running={session.state === 'RUNNING'}
+                      onServiceRestarted={(updated) => {
+                        if (updated) setSession(updated);
+                        setPreviewReloadSignal((n) => n + 1);
+                      }}
+                    />
+                  </div>
+                  <div className={`flex-1 min-h-0 ${bottomTab === 'terminal' ? 'block' : 'hidden'}`}>
+                    <TerminalPane
+                      sessionId={session.id}
+                      token={token}
+                      services={Object.keys(session.endpoints || { app: true })}
+                      running={session.state === 'RUNNING'}
+                    />
+                  </div>
+                </>
+              )}
             </div>
           </div>
 
-          {/* Right: Brief / Tests / Preview / Pops */}
-          <div className="w-[360px] shrink-0 flex flex-col min-h-0 bg-panel">
-            <div className="h-9 flex border-b border-hair shrink-0">
-              <button
-                type="button"
-                onClick={() => setRightTab('brief')}
-                className={`flex-1 flex items-center justify-center gap-1 text-[11px] font-medium border-b-2 transition-colors ${
-                  rightTab === 'brief'
-                    ? 'border-accent text-ink bg-card'
-                    : 'border-transparent text-ink-3 hover:text-ink'
-                }`}
-              >
-                <BookOpen className="w-3.5 h-3.5" />
-                Brief
-              </button>
-              <button
-                type="button"
-                onClick={() => setRightTab('tests')}
-                className={`flex-1 flex items-center justify-center gap-1 text-[11px] font-medium border-b-2 transition-colors ${
-                  rightTab === 'tests'
-                    ? 'border-accent text-ink bg-card'
-                    : 'border-transparent text-ink-3 hover:text-ink'
-                }`}
-              >
-                <FlaskConical className="w-3.5 h-3.5" />
-                Tests
-              </button>
-              <button
-                type="button"
-                onClick={() => setRightTab('preview')}
-                className={`flex-1 flex items-center justify-center gap-1 text-[11px] font-medium border-b-2 transition-colors ${
-                  rightTab === 'preview'
-                    ? 'border-accent text-ink bg-card'
-                    : 'border-transparent text-ink-3 hover:text-ink'
-                }`}
-              >
-                <Globe className="w-3.5 h-3.5" />
-                Preview
-              </button>
-              <button
-                type="button"
-                onClick={() => setRightTab('pops')}
-                className={`flex-1 flex items-center justify-center gap-1 text-[11px] font-medium border-b-2 transition-colors ${
-                  rightTab === 'pops'
-                    ? 'border-accent text-ink bg-card'
-                    : 'border-transparent text-ink-3 hover:text-ink'
-                }`}
-              >
-                <Sparkles className="w-3.5 h-3.5" />
-                Pops
-              </button>
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            title="Drag to resize · Double-click to reset"
+            onMouseDown={(e) => startResize('right', e)}
+            onDoubleClick={() => {
+              setRightWidth(390);
+              window.localStorage.setItem('codinglab.rightW', '390');
+            }}
+            className={`w-[3px] shrink-0 cursor-col-resize transition-colors ${
+              draggingPane === 'right' ? 'bg-accent' : 'bg-hair hover:bg-accent/60'
+            }`}
+          />
+
+          {/* Right: Crisp Underline Brief / Tests / Preview / Pops */}
+          <div style={{ width: rightWidth }} className="shrink-0 flex flex-col min-h-0 bg-panel">
+            <div role="tablist" aria-label="Workspace inspector" className="h-9 flex border-b border-hair shrink-0">
+              {rightTabs.map(({ id, label, Icon, badge }) => {
+                const active = rightTab === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setRightTab(id)}
+                    className={`flex-1 flex items-center justify-center gap-1 text-[11px] font-medium border-b-2 transition-colors ${
+                      active
+                        ? 'border-accent text-ink bg-card'
+                        : 'border-transparent text-ink-3 hover:text-ink'
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">{label}</span>
+                    {badge}
+                  </button>
+                );
+              })}
             </div>
             <div className="flex-1 min-h-0 overflow-hidden">
               {rightTab === 'brief' ? (
@@ -598,6 +794,7 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({ onSessionActiveCha
                 <PreviewPane
                   previewUrls={session.preview_urls || {}}
                   running={session.state === 'RUNNING'}
+                  reloadSignal={previewReloadSignal}
                 />
               ) : (
                 <AssistantPane
@@ -609,251 +806,96 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({ onSessionActiveCha
             </div>
           </div>
         </div>
+
+        <QuickOpenModal
+          open={quickOpen}
+          files={flatFiles}
+          onClose={() => setQuickOpen(false)}
+          onSelect={(p) => void handleSelectFile(p)}
+        />
+
+        <ConfirmDialog
+          open={submitConfirmOpen}
+          title="Submit your solution?"
+          body="This will save any open files, run the final locked test suite, collect your diff, stop the containers, and generate your AI evaluation."
+          confirmLabel="Submit"
+          onConfirm={() => void handleSubmit()}
+          onClose={() => setSubmitConfirmOpen(false)}
+        />
+
+        <Modal
+          open={timeUpOpen}
+          onClose={() => {}}
+          ariaLabel="Time's up"
+          zClass="z-modal"
+          panelClassName="w-full max-w-[440px] rounded-sheet border border-warn-line bg-panel p-5 shadow-2xl space-y-4"
+        >
+          <div className="flex items-start gap-3">
+            <div className="h-9 w-9 rounded-control border border-warn-line bg-warn-bg grid place-items-center shrink-0">
+              <Clock className="w-4 h-4 text-warn" />
+            </div>
+            <div>
+              <h3 className="text-[15px] font-semibold text-ink">Time&apos;s up</h3>
+              <p className="mt-1 text-[12.5px] leading-relaxed text-ink-2">
+                Your timer hit <span className="font-mono text-ink">00:00</span>. Extend your time or submit as is.
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            {[5, 10, 15].map((mins) => (
+              <Button
+                key={mins}
+                variant="secondary"
+                size="sm"
+                loading={extending}
+                disabled={extending || submitting}
+                onClick={() => void handleExtend(mins)}
+              >
+                +{mins} min
+              </Button>
+            ))}
+            <div className="ml-auto">
+              <Button
+                variant="primary"
+                size="sm"
+                loading={submitting}
+                disabled={extending || submitting}
+                onClick={() => void handleSubmit()}
+              >
+                Submit as is
+              </Button>
+            </div>
+          </div>
+        </Modal>
+
+        {submitting && (
+          <CodingLabSubmitLoader
+            challengeTitle={session.challenge_title}
+            phase={submitPhase}
+          />
+        )}
       </div>
     );
   }
 
-  // Lobby: Docker preflight + Challenge Picker
-  const dockerOK = !!status?.docker?.available;
-
+  // Lobby: Apple-inspired Coding Lab catalog & past runs ledger
   return (
-    <div className="flex-1 overflow-y-auto bg-canvas p-6">
-      <div className="max-w-5xl mx-auto space-y-6">
-        <div className="flex items-start justify-between gap-4">
-          <div>
-            <h1 className="text-[18px] font-semibold tracking-[-0.02em] text-ink flex items-center gap-2">
-              <Code2 className="w-5 h-5 text-accent" />
-              Coding Lab
-            </h1>
-            <p className="mt-1 text-[12.5px] text-ink-3">
-              Debug real-world repositories inside isolated Docker stacks with a built-in browser IDE, locked tests, and zero port conflicts.
-            </p>
-          </div>
-          <Button variant="secondary" size="xs" loading={loading} onClick={() => void loadLobby()}>
-            <RefreshCw className="w-3 h-3" />
-            Refresh
-          </Button>
-        </div>
-
-        {/* Docker preflight card */}
-        <div
-          className={`rounded-card border p-4 space-y-3 ${
-            dockerOK ? 'border-ok-line bg-ok-bg' : 'border-warn-line bg-warn-bg'
-          }`}
-        >
-          <div className="flex items-start gap-3">
-            {dockerOK ? (
-              <CheckCircle2 className="w-4 h-4 text-ok shrink-0 mt-0.5" />
-            ) : (
-              <AlertCircle className="w-4 h-4 text-warn shrink-0 mt-0.5" />
-            )}
-            <div className="min-w-0 flex-1">
-              <div className="text-[13px] font-medium text-ink">
-                {dockerOK
-                  ? `Ready to practice (${status?.docker?.binary} ${status?.docker?.version || ''})`
-                  : status?.docker?.headline || 'Docker needs a quick setup'}
-              </div>
-              <div className="mt-0.5 text-[12px] text-ink-2 break-words">
-                {dockerOK
-                  ? `Isolated containers ready · Active sessions: ${status?.active_sessions ?? 0}`
-                  : status?.docker?.hint || 'Start Docker so Coding Lab can launch the practice project.'}
-              </div>
-            </div>
-            {!dockerOK && (
-              <div className="flex items-center gap-2 shrink-0">
-                {status?.docker?.download_url && (
-                  <a
-                    href={status.docker.download_url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="h-7 px-2.5 rounded-control border border-hair-strong bg-card hover:bg-card-hover text-[11.5px] font-medium text-ink inline-flex items-center gap-1"
-                  >
-                    Download
-                    <ExternalLink className="w-3 h-3" />
-                  </a>
-                )}
-                {status?.docker?.can_auto_fix && (
-                  <Button
-                    variant="primary"
-                    size="xs"
-                    loading={settingUpDocker}
-                    disabled={settingUpDocker}
-                    onClick={() => void handleDockerSetup()}
-                  >
-                    {status.docker.auto_fix_label || 'Start Docker'}
-                  </Button>
-                )}
-                <Button variant="secondary" size="xs" loading={loading} onClick={() => void loadLobby()}>
-                  Check again
-                </Button>
-              </div>
-            )}
-          </div>
-
-          {!dockerOK && status?.docker?.steps && status.docker.steps.length > 0 && (
-            <ol className="space-y-2 pl-7 list-decimal text-[12px] text-ink-2">
-              {status.docker.steps.map((step, idx) => (
-                <li key={idx} className="space-y-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span>{step.label}</span>
-                    {step.requires_reboot && (
-                      <span className="font-mono text-[10px] px-1.5 py-0.5 rounded border border-warn-line bg-canvas text-warn">
-                        Restart required
-                      </span>
-                    )}
-                  </div>
-                  {step.command && (
-                    <div className="flex items-center gap-2 rounded border border-hair bg-canvas px-2.5 py-1.5 font-mono text-[11.5px] text-ink">
-                      <code className="flex-1 overflow-x-auto whitespace-nowrap">{step.command}</code>
-                      <button
-                        type="button"
-                        onClick={() => handleCopyCommand(step.command!)}
-                        className="shrink-0 flex items-center gap-1 text-[10.5px] text-ink-3 hover:text-ink"
-                        title="Copy command"
-                      >
-                        {copiedCmd === step.command ? (
-                          <>
-                            <Check className="w-3 h-3 text-ok" />
-                            Copied
-                          </>
-                        ) : (
-                          <>
-                            <Copy className="w-3 h-3" />
-                            Copy
-                          </>
-                        )}
-                      </button>
-                    </div>
-                  )}
-                </li>
-              ))}
-            </ol>
-          )}
-
-          {!dockerOK && status?.docker?.error && (
-            <details className="pl-7 text-[11px] text-ink-4">
-              <summary className="cursor-pointer hover:text-ink-3 select-none">
-                Show technical details
-              </summary>
-              <pre className="mt-1.5 rounded border border-hair bg-canvas p-2 font-mono text-[10.5px] text-ink-3 whitespace-pre-wrap break-words">
-                {status.docker.error}
-              </pre>
-            </details>
-          )}
-        </div>
-
-        {/* Challenge Grid */}
-        <div className="space-y-3">
-          <div className="text-[11px] font-medium uppercase tracking-[0.07em] text-ink-4">
-            Available Challenges ({challenges.length})
-          </div>
-          {loading ? (
-            <div className="rounded-card border border-hair bg-card p-6 text-[12.5px] text-ink-4">
-              Scanning challenges directory…
-            </div>
-          ) : challenges.length === 0 ? (
-            <div className="rounded-card border border-hair bg-card p-6 text-[12.5px] text-ink-4">
-              No challenges found under <span className="font-mono text-ink-2">challenges/</span>.
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {challenges.map((ch) => {
-                const key = `${ch.id}@${ch.version}`;
-                const busy = startingId === key;
-                return (
-                  <div
-                    key={key}
-                    className="rounded-card border border-hair bg-card p-4 flex flex-col gap-3 hover:border-hair-strong transition-colors"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <div className="text-[14px] font-semibold text-ink">{ch.title}</div>
-                        <div className="mt-0.5 font-mono text-[10.5px] text-ink-4">
-                          {ch.id} · v{ch.version}
-                        </div>
-                      </div>
-                      <span className="font-mono text-[10.5px] px-2 py-0.5 rounded border border-hair bg-panel text-ink-2 uppercase">
-                        {ch.language}
-                      </span>
-                    </div>
-
-                    {ch.description && (
-                      <p className="text-[12px] text-ink-3 leading-relaxed">{ch.description}</p>
-                    )}
-
-                    <div className="flex items-center gap-3 text-[11px] font-mono text-ink-3">
-                      <span className="capitalize">{ch.difficulty}</span>
-                      <span className="flex items-center gap-1">
-                        <Clock className="w-3 h-3" />
-                        {ch.duration_minutes}m
-                      </span>
-                      <span>{Object.keys(ch.services || {}).length} services</span>
-                    </div>
-
-                    <div className="mt-auto pt-2 flex items-center justify-end gap-2">
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        onClick={() => setBriefChallenge(ch)}
-                      >
-                        <BookOpen className="w-3.5 h-3.5" />
-                        Brief
-                      </Button>
-                      <Button
-                        variant="primary"
-                        size="sm"
-                        loading={busy}
-                        disabled={!dockerOK || !!startingId}
-                        onClick={() => void handleLaunch(ch)}
-                      >
-                        <Play className="w-3.5 h-3.5" />
-                        {busy ? 'Starting…' : 'Start Session'}
-                      </Button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      </div>
-
-      <Modal
-        open={briefChallenge !== null}
-        onClose={() => setBriefChallenge(null)}
-        ariaLabel={briefChallenge ? `Problem brief: ${briefChallenge.title}` : 'Problem brief'}
-        panelClassName="w-full max-w-2xl max-h-[85vh] rounded-card border border-hair bg-panel shadow-2xl flex flex-col overflow-hidden"
-      >
-        {briefChallenge && (
-          <>
-            <BriefPane
-              title={briefChallenge.title}
-              version={briefChallenge.version}
-              difficulty={briefChallenge.difficulty}
-              durationMinutes={briefChallenge.duration_minutes}
-              language={briefChallenge.language}
-              brief={briefChallenge.brief}
-              description={briefChallenge.description}
-              className="flex-1 min-h-0 p-6"
-            />
-            <div className="px-6 py-3.5 border-t border-hair bg-card flex items-center justify-end gap-2 shrink-0">
-              <Button variant="secondary" size="sm" onClick={() => setBriefChallenge(null)}>
-                Close
-              </Button>
-              <Button
-                variant="primary"
-                size="sm"
-                loading={startingId === `${briefChallenge.id}@${briefChallenge.version}`}
-                disabled={!dockerOK || !!startingId}
-                onClick={() => void handleLaunch(briefChallenge)}
-              >
-                <Play className="w-3.5 h-3.5" />
-                Start Session
-              </Button>
-            </div>
-          </>
-        )}
-      </Modal>
-    </div>
+    <CodingLabLobby
+      status={status}
+      challenges={challenges}
+      history={history}
+      loading={loading}
+      startingId={startingId}
+      loadingHistoryId={loadingHistoryId}
+      settingUpDocker={settingUpDocker}
+      copiedCmd={copiedCmd}
+      briefChallenge={briefChallenge}
+      onSetBriefChallenge={setBriefChallenge}
+      onRefresh={() => void loadLobby()}
+      onLaunch={(ch) => void handleLaunch(ch)}
+      onOpenHistory={(id) => void handleOpenHistory(id)}
+      onCopyCommand={handleCopyCommand}
+      onDockerSetup={() => void handleDockerSetup()}
+    />
   );
 };

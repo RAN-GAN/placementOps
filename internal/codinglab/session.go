@@ -93,6 +93,9 @@ type Session struct {
 	TestAttempts     int                 `json:"test_attempts"`
 	ReportPath       string              `json:"report_path,omitempty"`
 	PatchPath        string              `json:"patch_path,omitempty"`
+	EvalStatus       string              `json:"eval_status,omitempty"`
+	EvalScore        int                 `json:"eval_score,omitempty"`
+	EvalVerdict      string              `json:"eval_verdict,omitempty"`
 	LastError        string              `json:"last_error,omitempty"`
 	CreatedAt        time.Time           `json:"created_at"`
 	UpdatedAt        time.Time           `json:"updated_at"`
@@ -107,7 +110,18 @@ type Session struct {
 	assistantConvID  string         `json:"-"`
 	activeClients    int            `json:"-"`
 	lastClientLeftAt time.Time      `json:"-"`
+	submitting       bool           `json:"-"`
 	mu               sync.Mutex     `json:"-"`
+}
+
+// SessionDetails bundles a finished session's persisted artifacts for history & report views.
+type SessionDetails struct {
+	Session           Session            `json:"session"`
+	Report            string             `json:"report"`
+	Patch             string             `json:"patch"`
+	Attempts          []*TestAttempt     `json:"attempts"`
+	AssistantMessages []AssistantMessage `json:"assistant_messages"`
+	Evaluation        *CodingEvaluation  `json:"evaluation,omitempty"`
 }
 
 // PublicCopy returns a JSON-safe snapshot omitting the secret session token.
@@ -798,27 +812,129 @@ func (m *Manager) OpenLogs(ctx context.Context, id, service string, tail int) (i
 	return m.docker.StreamLogs(ctx, env.Project, env.ComposeFiles, service, tail)
 }
 
-// RestartService restarts a running service (defaults to the workspace service).
-func (m *Manager) RestartService(ctx context.Context, id, service string) error {
+// ExtendSession adds extra time to a running session's expiry deadline (capped at MaxContainerLifetime).
+func (m *Manager) ExtendSession(id string, minutes int) (*Session, error) {
 	sess, err := m.GetSession(id)
 	if err != nil {
-		return err
+		return nil, err
+	}
+	if minutes < 1 {
+		minutes = 5
+	}
+	if minutes > 30 {
+		minutes = 30
+	}
+	sess.mu.Lock()
+	defer sess.mu.Unlock()
+	if sess.State != StateRunning {
+		return nil, fmt.Errorf("cannot extend session in state %s", sess.State)
+	}
+	now := time.Now().UTC()
+	base := now
+	if sess.ExpiresAt != nil && sess.ExpiresAt.After(base) {
+		base = *sess.ExpiresAt
+	}
+	nextExp := base.Add(time.Duration(minutes) * time.Minute)
+	anchor := sess.CreatedAt
+	if sess.StartedAt != nil {
+		anchor = *sess.StartedAt
+	}
+	if !anchor.IsZero() {
+		hardCap := anchor.Add(MaxContainerLifetime)
+		if nextExp.After(hardCap) {
+			nextExp = hardCap
+		}
+	}
+	if sess.ExpiresAt != nil && !nextExp.After(*sess.ExpiresAt) {
+		return nil, fmt.Errorf("maximum container lifetime (%dm) already reached", int(MaxContainerLifetime.Minutes()))
+	}
+	sess.ExpiresAt = &nextExp
+	if !anchor.IsZero() {
+		sess.DurationMinutes = int(nextExp.Sub(anchor).Round(time.Minute).Minutes())
+	} else {
+		sess.DurationMinutes += minutes
+	}
+	sess.UpdatedAt = now
+	_ = sess.saveJSON()
+	sess.appendEvent("session_extended", map[string]any{
+		"added_minutes": minutes,
+		"expires_at":    nextExp,
+	})
+	m.syncSessionDB(sess)
+	return sess, nil
+}
+
+// RestartService restarts a running service (defaults to the workspace service),
+// re-resolves mapped preview ports (Docker reassigns ephemeral host ports on restart),
+// and waits briefly until exposed preview ports accept TCP connections.
+func (m *Manager) RestartService(ctx context.Context, id, service string) (*Session, error) {
+	sess, err := m.GetSession(id)
+	if err != nil {
+		return nil, err
 	}
 	sess.mu.Lock()
 	env := sess.env
 	manifest := sess.manifest
 	sess.mu.Unlock()
 	if env == nil || manifest == nil {
-		return fmt.Errorf("session container is not running")
+		return nil, fmt.Errorf("session container is not running")
 	}
 	service = strings.TrimSpace(service)
 	if service == "" {
 		service = manifest.WorkspaceService
 	}
 	if _, ok := manifest.Services[service]; !ok {
-		return fmt.Errorf("unknown service %q", service)
+		return nil, fmt.Errorf("unknown service %q", service)
 	}
-	return m.docker.RestartService(ctx, env.Project, env.ComposeFiles, service)
+	if err := m.docker.RestartService(ctx, env.Project, env.ComposeFiles, service); err != nil {
+		return nil, err
+	}
+
+	// Re-resolve ephemeral host ports for all exposed preview services after restart.
+	updatedPorts := make(map[string]int)
+	for name, svc := range manifest.Services {
+		if !svc.ExposePreview || svc.ContainerPort <= 0 {
+			continue
+		}
+		port, err := m.docker.ResolvePort(ctx, env.Project, env.ComposeFiles, name, svc.ContainerPort)
+		if err != nil {
+			return nil, err
+		}
+		updatedPorts[name] = port
+	}
+
+	sess.mu.Lock()
+	if sess.Endpoints == nil {
+		sess.Endpoints = map[string]Endpoint{}
+	}
+	if sess.env != nil && sess.env.Endpoints == nil {
+		sess.env.Endpoints = map[string]Endpoint{}
+	}
+	for name, port := range updatedPorts {
+		ep := sess.Endpoints[name]
+		ep.Host = "127.0.0.1"
+		ep.Port = port
+		ep.ContainerPort = manifest.Services[name].ContainerPort
+		ep.HealthURL = manifest.Services[name].HealthURL
+		ep.ExposePreview = true
+		sess.Endpoints[name] = ep
+		if sess.env != nil {
+			sess.env.Endpoints[name] = ep
+		}
+	}
+	sess.UpdatedAt = time.Now().UTC()
+	_ = sess.saveJSON()
+	sess.appendEvent("service_restarted", map[string]any{
+		"service": service,
+		"ports":   updatedPorts,
+	})
+	m.syncSessionDB(sess)
+	sess.mu.Unlock()
+
+	for _, port := range updatedPorts {
+		_ = WaitForPort(ctx, port, 30*time.Second)
+	}
+	return sess, nil
 }
 
 // RunSessionTests runs the challenge test command as the locked test runner user, records DB + JSONL, and returns the attempt.
@@ -884,12 +1000,14 @@ func (m *Manager) RunSessionTests(ctx context.Context, id string) (*TestAttempt,
 }
 
 // ListSessionTests returns recorded test attempts for a session.
+// Falls back to scanning test-results/attempt-*.json on disk when SQLite has no rows.
 func (m *Manager) ListSessionTests(id string) ([]*TestAttempt, error) {
 	sess, err := m.GetSession(id)
 	if err != nil {
 		return nil, err
 	}
 	sess.mu.Lock()
+	dir := sess.dir
 	if len(sess.attempts) > 0 {
 		out := make([]*TestAttempt, len(sess.attempts))
 		copy(out, sess.attempts)
@@ -898,40 +1016,103 @@ func (m *Manager) ListSessionTests(id string) ([]*TestAttempt, error) {
 	}
 	sess.mu.Unlock()
 
-	if m.repo == nil {
-		return []*TestAttempt{}, nil
-	}
-	rows, err := m.repo.ListCodingTestRuns(id)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]*TestAttempt, 0, len(rows))
-	for _, r := range rows {
-		ta := &TestAttempt{
-			Attempt:     r.Attempt,
-			Passed:      r.Passed,
-			Failed:      r.Failed,
-			Skipped:     r.Skipped,
-			Total:       r.Passed + r.Failed + r.Skipped,
-			DurationMS:  r.DurationMS,
-			Regressions: r.Regressions,
-			RawPath:     r.RawPath,
-			CreatedAt:   r.CreatedAt,
-		}
-		if r.RawPath != "" {
-			if raw, err := os.ReadFile(r.RawPath); err == nil {
-				if parsed, err := parsers.ParseJestJSON(raw); err == nil {
-					ta.Result = parsed
-					ta.Success = parsed.Success
+	if m.repo != nil {
+		rows, err := m.repo.ListCodingTestRuns(id)
+		if err == nil && len(rows) > 0 {
+			out := make([]*TestAttempt, 0, len(rows))
+			for _, r := range rows {
+				ta := &TestAttempt{
+					Attempt:     r.Attempt,
+					Passed:      r.Passed,
+					Failed:      r.Failed,
+					Skipped:     r.Skipped,
+					Total:       r.Passed + r.Failed + r.Skipped,
+					DurationMS:  r.DurationMS,
+					Regressions: r.Regressions,
+					RawPath:     r.RawPath,
+					CreatedAt:   r.CreatedAt,
 				}
+				if r.RawPath != "" {
+					if raw, err := os.ReadFile(r.RawPath); err == nil {
+						if parsed, err := parsers.ParseJestJSON(raw); err == nil {
+							ta.Result = parsed
+							ta.Success = parsed.Success
+						}
+					}
+				}
+				out = append(out, ta)
 			}
+			return out, nil
+		}
+	}
+
+	return loadAttemptsFromDisk(dir), nil
+}
+
+func loadAttemptsFromDisk(sessionDir string) []*TestAttempt {
+	if sessionDir == "" {
+		return []*TestAttempt{}
+	}
+	resultsDir := filepath.Join(sessionDir, "test-results")
+	entries, err := os.ReadDir(resultsDir)
+	if err != nil {
+		return []*TestAttempt{}
+	}
+	var out []*TestAttempt
+	var prev *parsers.TestResult
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasPrefix(entry.Name(), "attempt-") || !strings.HasSuffix(entry.Name(), ".json") {
+			continue
+		}
+		var attemptNum int
+		if _, err := fmt.Sscanf(entry.Name(), "attempt-%d.json", &attemptNum); err != nil || attemptNum <= 0 {
+			continue
+		}
+		fullPath := filepath.Join(resultsDir, entry.Name())
+		raw, err := os.ReadFile(fullPath)
+		if err != nil {
+			continue
+		}
+		info, _ := entry.Info()
+		created := time.Now().UTC()
+		if info != nil {
+			created = info.ModTime().UTC()
+		}
+		ta := &TestAttempt{
+			Attempt:     attemptNum,
+			Regressions: []string{},
+			RawPath:     fullPath,
+			CreatedAt:   created,
+		}
+		if parsed, err := parsers.ParseJestJSON(raw); err == nil {
+			ta.Result = parsed
+			ta.Passed = parsed.Passed
+			ta.Failed = parsed.Failed
+			ta.Skipped = parsed.Skipped
+			ta.Total = parsed.Total
+			ta.DurationMS = parsed.DurationMS
+			ta.Success = parsed.Success
+			ta.Regressions = computeRegressions(prev, parsed)
+			prev = parsed
+		} else {
+			ta.Error = err.Error()
 		}
 		out = append(out, ta)
 	}
-	return out, nil
+	// Sort ascending by attempt number.
+	for i := 1; i < len(out); i++ {
+		for j := i; j > 0 && out[j].Attempt < out[j-1].Attempt; j-- {
+			out[j], out[j-1] = out[j-1], out[j]
+		}
+	}
+	if out == nil {
+		return []*TestAttempt{}
+	}
+	return out
 }
 
 // SubmitSession collects final.patch, writes report.md, transitions to SUBMITTED, and tears down containers.
+// It is idempotent: calling SubmitSession on an already-SUBMITTED session returns the saved report and patch.
 func (m *Manager) SubmitSession(ctx context.Context, id string, runFinalTests bool) (reportMD string, patch string, err error) {
 	sess, err := m.GetSession(id)
 	if err != nil {
@@ -939,8 +1120,29 @@ func (m *Manager) SubmitSession(ctx context.Context, id string, runFinalTests bo
 	}
 
 	sess.mu.Lock()
+	if sess.State == StateSubmitted && sess.ReportPath != "" {
+		rp, pp := sess.ReportPath, sess.PatchPath
+		sess.mu.Unlock()
+		repBytes, rerr := os.ReadFile(rp)
+		patchBytes, _ := os.ReadFile(pp)
+		if rerr == nil {
+			return string(repBytes), string(patchBytes), nil
+		}
+		sess.mu.Lock()
+	}
+	if sess.submitting {
+		sess.mu.Unlock()
+		return "", "", fmt.Errorf("session is already submitting")
+	}
+	sess.submitting = true
 	isRunning := sess.env != nil && sess.manifest != nil
 	sess.mu.Unlock()
+
+	defer func() {
+		sess.mu.Lock()
+		sess.submitting = false
+		sess.mu.Unlock()
+	}()
 
 	if runFinalTests && isRunning {
 		_, _ = m.RunSessionTests(ctx, id)
@@ -997,6 +1199,80 @@ func (m *Manager) SubmitSession(ctx context.Context, id string, runFinalTests bo
 	return reportMD, patch, nil
 }
 
+// SaveSessionEvaluation writes evaluation.json and mirrors summary fields onto session metadata + SQLite.
+func (m *Manager) SaveSessionEvaluation(id string, eval *CodingEvaluation) error {
+	sess, err := m.GetSession(id)
+	if err != nil {
+		return err
+	}
+	if eval == nil {
+		return nil
+	}
+	sess.mu.Lock()
+	defer sess.mu.Unlock()
+	if err := SaveEvaluation(sess.dir, eval); err != nil {
+		return err
+	}
+	sess.EvalStatus = eval.Status
+	sess.EvalScore = eval.Score
+	sess.EvalVerdict = eval.Verdict
+	sess.UpdatedAt = time.Now().UTC()
+	_ = sess.saveJSON()
+	m.syncSessionDB(sess)
+	return nil
+}
+
+// LoadSessionDetails gathers all persisted report, patch, test, transcript, and evaluation artifacts.
+func (m *Manager) LoadSessionDetails(id string) (*SessionDetails, error) {
+	sess, err := m.GetSession(id)
+	if err != nil {
+		return nil, err
+	}
+	attempts, _ := m.ListSessionTests(id)
+	transcript := sess.AssistantHistory()
+
+	sess.mu.Lock()
+	dir := sess.dir
+	rp := sess.ReportPath
+	if rp == "" {
+		rp = filepath.Join(dir, "report.md")
+	}
+	pp := sess.PatchPath
+	if pp == "" {
+		pp = filepath.Join(dir, "final.patch")
+	}
+	sess.mu.Unlock()
+
+	patchBytes, _ := os.ReadFile(pp)
+	patch := string(patchBytes)
+
+	var reportMD string
+	if repBytes, err := os.ReadFile(rp); err == nil {
+		reportMD = string(repBytes)
+	} else {
+		pub := sess.PublicCopy()
+		reportMD = GenerateReport(&pub, attempts, patch, nil)
+	}
+
+	eval := LoadEvaluation(dir)
+	if eval != nil {
+		sess.mu.Lock()
+		sess.EvalStatus = eval.Status
+		sess.EvalScore = eval.Score
+		sess.EvalVerdict = eval.Verdict
+		sess.mu.Unlock()
+	}
+
+	return &SessionDetails{
+		Session:           sess.PublicCopy(),
+		Report:            reportMD,
+		Patch:             patch,
+		Attempts:          attempts,
+		AssistantMessages: transcript,
+		Evaluation:        eval,
+	}, nil
+}
+
 // GetReport returns the rendered report.md for a session.
 func (m *Manager) GetReport(id string) (string, error) {
 	sess, err := m.GetSession(id)
@@ -1023,7 +1299,10 @@ func (m *Manager) syncSessionDB(s *Session) {
 	_ = m.repo.UpsertCodingSession(&db.CodingSessionRecord{
 		ID:               s.ID,
 		ChallengeID:      s.ChallengeID,
+		ChallengeTitle:   s.ChallengeTitle,
 		ChallengeVersion: s.ChallengeVersion,
+		Language:         s.Language,
+		Difficulty:       s.Difficulty,
 		State:            string(s.State),
 		BaseSHA:          s.BaseSHA,
 		DurationMinutes:  s.DurationMinutes,
@@ -1036,6 +1315,9 @@ func (m *Manager) syncSessionDB(s *Session) {
 		TestAttempts:     s.TestAttempts,
 		ReportPath:       s.ReportPath,
 		PatchPath:        s.PatchPath,
+		EvalStatus:       s.EvalStatus,
+		EvalScore:        s.EvalScore,
+		EvalVerdict:      s.EvalVerdict,
 	})
 }
 
@@ -1076,6 +1358,11 @@ func (m *Manager) loadSessionsFromDisk() {
 		if manifest, err := m.registry.Get(s.ChallengeID, s.ChallengeVersion); err == nil {
 			s.manifest = manifest
 			s.wfs, _ = NewWorkspaceFS(filepath.Join(dir, "repository"), manifest.HideInExplorer, manifest.IgnorePaths)
+		}
+		if eval := LoadEvaluation(dir); eval != nil {
+			s.EvalStatus = eval.Status
+			s.EvalScore = eval.Score
+			s.EvalVerdict = eval.Verdict
 		}
 		m.sessions[s.ID] = &s
 	}

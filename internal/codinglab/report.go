@@ -36,7 +36,7 @@ func GenerateReport(sess *Session, attempts []*TestAttempt, patch string, untrac
 	var firstPass *TestAttempt
 	for _, a := range attempts {
 		latest = a
-		if firstPass == nil && a.Total > 0 && a.Failed == 0 && a.Error == "" {
+		if firstPass == nil && isAllPassAttempt(a) {
 			firstPass = a
 		}
 	}
@@ -59,11 +59,14 @@ func GenerateReport(sess *Session, attempts []*TestAttempt, patch string, untrac
 		fmt.Fprintf(&b, "- **Error:** %s\n", latest.Error)
 	} else {
 		status := "FAIL"
-		if latest.Failed == 0 && latest.Total > 0 {
+		if isAllPassAttempt(latest) {
 			status = "PASS"
 		}
 		fmt.Fprintf(&b, "- **Result:** **%s** (%d passed, %d failed, %d skipped / %d total in %dms)\n",
 			status, latest.Passed, latest.Failed, latest.Skipped, latest.Total, latest.DurationMS)
+		if latest.Result != nil && latest.Result.FailedSuites > 0 {
+			fmt.Fprintf(&b, "- **Failed Suites:** %d (some suites failed to compile or run)\n", latest.Result.FailedSuites)
+		}
 
 		var failing []string
 		if latest.Result != nil {
@@ -113,6 +116,16 @@ func GenerateReport(sess *Session, attempts []*TestAttempt, patch string, untrac
 	}
 
 	return b.String()
+}
+
+func isAllPassAttempt(a *TestAttempt) bool {
+	if a == nil || a.Total <= 0 || a.Failed > 0 || a.Error != "" {
+		return false
+	}
+	if a.Result != nil && (a.Result.FailedSuites > 0 || !a.Result.Success) {
+		return false
+	}
+	return true
 }
 
 func parseChangedFilesFromPatch(patch string) []string {

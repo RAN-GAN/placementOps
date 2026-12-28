@@ -48,6 +48,8 @@ func (s *Server) codingLabHandler() http.Handler {
 	mux.HandleFunc("/api/codinglab/status", s.handleCodingLabStatus)
 	mux.HandleFunc("/api/codinglab/docker/setup", s.handleCodingLabDockerSetup)
 	mux.HandleFunc("/api/codinglab/challenges", s.handleCodingLabChallenges)
+	mux.HandleFunc("/api/codinglab/history", s.handleCodingLabHistory)
+	mux.HandleFunc("/api/codinglab/history/", s.handleCodingLabHistoryRoutes)
 	mux.HandleFunc("/api/codinglab/sessions", s.handleCodingLabSessions)
 	mux.HandleFunc("/api/codinglab/sessions/", s.handleCodingLabSessionRoutes)
 	return s.codingLabOriginGuard(mux)
@@ -237,6 +239,8 @@ func (s *Server) handleCodingLabSessionRoutes(w http.ResponseWriter, r *http.Req
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
+		// Queue async AI evaluation (non-blocking) including Pops AI transcript.
+		s.triggerCodingLabEvaluation(sessionID)
 		updated, _ := s.codingLabMgr.GetSession(sessionID)
 		var pub any
 		if updated != nil {
@@ -247,6 +251,8 @@ func (s *Server) handleCodingLabSessionRoutes(w http.ResponseWriter, r *http.Req
 			"report":  reportMD,
 			"patch":   patch,
 		})
+	case "extend":
+		s.handleCodingLabExtend(w, r, sessionID)
 	case "report":
 		if r.Method != http.MethodGet {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -501,6 +507,23 @@ func (s *Server) handleCodingLabLogsWS(w http.ResponseWriter, r *http.Request, s
 	}
 }
 
+func (s *Server) handleCodingLabExtend(w http.ResponseWriter, r *http.Request, sessionID string) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var body struct {
+		Minutes int `json:"minutes"`
+	}
+	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&body)
+	updated, err := s.codingLabMgr.ExtendSession(sessionID, body.Minutes)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	writeJSON(w, http.StatusOK, updated.PublicCopy())
+}
+
 func (s *Server) handleCodingLabRestart(w http.ResponseWriter, r *http.Request, sessionID string) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -510,11 +533,169 @@ func (s *Server) handleCodingLabRestart(w http.ResponseWriter, r *http.Request, 
 		Service string `json:"service"`
 	}
 	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&body)
-	if err := s.codingLabMgr.RestartService(r.Context(), sessionID, body.Service); err != nil {
+	updated, err := s.codingLabMgr.RestartService(r.Context(), sessionID, body.Service)
+	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "service": body.Service})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":      true,
+		"service": body.Service,
+		"session": updated.PublicCopy(),
+	})
+}
+
+func (s *Server) handleCodingLabHistory(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	all := s.codingLabMgr.ListSessions()
+	out := make([]codinglab.Session, 0, len(all))
+	for _, sess := range all {
+		if sess.State == codinglab.StateRunning || sess.State == codinglab.StateReady || sess.State == codinglab.StatePreflight {
+			continue
+		}
+		out = append(out, sess)
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) handleCodingLabHistoryRoutes(w http.ResponseWriter, r *http.Request) {
+	trimmed := strings.TrimPrefix(r.URL.Path, "/api/codinglab/history/")
+	parts := strings.SplitN(trimmed, "/", 2)
+	sessionID := strings.TrimSpace(parts[0])
+	if sessionID == "" {
+		http.NotFound(w, r)
+		return
+	}
+	sub := ""
+	if len(parts) > 1 {
+		sub = parts[1]
+	}
+
+	sess, err := s.codingLabMgr.GetSession(sessionID)
+	if err != nil {
+		if errors.Is(err, codinglab.ErrSessionNotFound) {
+			http.Error(w, err.Error(), http.StatusNotFound)
+			return
+		}
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	pub := sess.PublicCopy()
+	if pub.State == codinglab.StateRunning || pub.State == codinglab.StateReady || pub.State == codinglab.StatePreflight {
+		http.Error(w, "session is still active", http.StatusConflict)
+		return
+	}
+
+	switch sub {
+	case "":
+		if r.Method != http.MethodGet {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		details, err := s.codingLabMgr.LoadSessionDetails(sessionID)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		writeJSON(w, http.StatusOK, details)
+	case "evaluate":
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if s.agentPool == nil {
+			http.Error(w, "AI evaluation unavailable (agent runner not configured)", http.StatusServiceUnavailable)
+			return
+		}
+		started := s.triggerCodingLabEvaluation(sessionID)
+		details, _ := s.codingLabMgr.LoadSessionDetails(sessionID)
+		var eval *codinglab.CodingEvaluation
+		if details != nil {
+			eval = details.Evaluation
+		}
+		writeJSON(w, http.StatusAccepted, map[string]any{
+			"started":    started,
+			"evaluation": eval,
+		})
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func (s *Server) triggerCodingLabEvaluation(sessionID string) bool {
+	if s.agentPool == nil || s.codingLabMgr == nil {
+		return false
+	}
+	s.mu.Lock()
+	if s.codingEvalRunning == nil {
+		s.codingEvalRunning = map[string]bool{}
+	}
+	if s.codingEvalRunning[sessionID] {
+		s.mu.Unlock()
+		return false
+	}
+	s.codingEvalRunning[sessionID] = true
+	s.mu.Unlock()
+
+	_ = s.codingLabMgr.SaveSessionEvaluation(sessionID, &codinglab.CodingEvaluation{
+		Status:    "generating",
+		UpdatedAt: time.Now().UTC(),
+	})
+
+	go func() {
+		defer func() {
+			s.mu.Lock()
+			delete(s.codingEvalRunning, sessionID)
+			s.mu.Unlock()
+		}()
+
+		details, err := s.codingLabMgr.LoadSessionDetails(sessionID)
+		if err != nil {
+			_ = s.codingLabMgr.SaveSessionEvaluation(sessionID, &codinglab.CodingEvaluation{
+				Status:    "error",
+				Error:     err.Error(),
+				UpdatedAt: time.Now().UTC(),
+			})
+			return
+		}
+		prompt := codinglab.BuildEvaluationPrompt(
+			&details.Session,
+			details.Attempts,
+			details.Patch,
+			nil,
+			details.AssistantMessages,
+		)
+		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+		defer cancel()
+
+		res, err := s.agentPool.RunTurn(ctx, agent.Options{
+			SystemPreamble: codinglab.EvaluationPreamble,
+			Prompt:         prompt,
+			Cwd:            filepath.Dir(s.profilePath),
+		}, func(agent.Event) {})
+		if err != nil {
+			_ = s.codingLabMgr.SaveSessionEvaluation(sessionID, &codinglab.CodingEvaluation{
+				Status:    "error",
+				Error:     "AI evaluation failed: " + err.Error(),
+				UpdatedAt: time.Now().UTC(),
+			})
+			return
+		}
+		if res == nil || strings.TrimSpace(res.Response) == "" {
+			_ = s.codingLabMgr.SaveSessionEvaluation(sessionID, &codinglab.CodingEvaluation{
+				Status:    "error",
+				Error:     "AI evaluation returned an empty response.",
+				UpdatedAt: time.Now().UTC(),
+			})
+			return
+		}
+		parsed := codinglab.ParseEvaluation(res.Response)
+		_ = s.codingLabMgr.SaveSessionEvaluation(sessionID, parsed)
+	}()
+	return true
 }
 
 func (s *Server) handleCodingLabAssistant(w http.ResponseWriter, r *http.Request, sess *codinglab.Session) {

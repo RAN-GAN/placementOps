@@ -216,6 +216,7 @@ type Manager struct {
 	docker      *DockerClient
 
 	mu       sync.RWMutex
+	syncMu   sync.Mutex
 	sessions map[string]*Session
 	stopCh   chan struct{}
 	stopOnce sync.Once
@@ -345,6 +346,29 @@ func (s *Session) ClientDisconnected() {
 // Registry returns the challenge registry.
 func (m *Manager) Registry() *Registry {
 	return m.registry
+}
+
+// SyncChallenges downloads and verifies the latest challenge bundle into <dataDir>/challenges.
+func (m *Manager) SyncChallenges(ctx context.Context, force bool) (*SyncResult, error) {
+	m.syncMu.Lock()
+	defer m.syncMu.Unlock()
+	return SyncChallenges(ctx, SyncConfig{
+		DataDir: m.dataDir,
+		Force:   force,
+	})
+}
+
+// SyncChallengesIfEmptyAsync fetches the remote challenge bundle in the background
+// only when no local challenges are currently discovered.
+func (m *Manager) SyncChallengesIfEmptyAsync() {
+	if list, err := m.registry.List(); err == nil && len(list) > 0 {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		defer cancel()
+		_, _ = m.SyncChallenges(ctx, false)
+	}()
 }
 
 // Docker returns the Docker client wrapper.

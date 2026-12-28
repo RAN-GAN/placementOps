@@ -36,6 +36,7 @@ import {
   startSession,
   stopSession,
   submitSession,
+  syncChallenges,
   writeFile,
 } from './api';
 import { FileExplorer } from './FileExplorer';
@@ -124,6 +125,7 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({ onSessionActiveCha
   const [briefChallenge, setBriefChallenge] = useState<ChallengeManifest | null>(null);
   const [copiedCmd, setCopiedCmd] = useState<string | null>(null);
   const [settingUpDocker, setSettingUpDocker] = useState(false);
+  const [syncingChallenges, setSyncingChallenges] = useState(false);
 
   const isLabActive =
     reportDetails === null && (spawningChallenge !== null || (session !== null && session.state === 'RUNNING'));
@@ -167,6 +169,23 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({ onSessionActiveCha
       push(err instanceof Error ? err.message : 'Failed to configure Docker', 'error');
     } finally {
       setSettingUpDocker(false);
+    }
+  };
+
+  const handleSyncChallenges = async () => {
+    setSyncingChallenges(true);
+    try {
+      const res = await syncChallenges();
+      setChallenges(res.challenges || []);
+      if (res.updated) {
+        push(`Synced ${res.count} challenge${res.count === 1 ? '' : 's'} from GitHub.`, 'success');
+      } else {
+        push(`Challenges are already up to date (${res.count}).`, 'info');
+      }
+    } catch (err) {
+      push(err instanceof Error ? err.message : 'Failed to sync challenges', 'error');
+    } finally {
+      setSyncingChallenges(false);
     }
   };
 
@@ -888,10 +907,12 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({ onSessionActiveCha
       startingId={startingId}
       loadingHistoryId={loadingHistoryId}
       settingUpDocker={settingUpDocker}
+      syncingChallenges={syncingChallenges}
       copiedCmd={copiedCmd}
       briefChallenge={briefChallenge}
       onSetBriefChallenge={setBriefChallenge}
       onRefresh={() => void loadLobby()}
+      onSyncChallenges={() => void handleSyncChallenges()}
       onLaunch={(ch) => void handleLaunch(ch)}
       onOpenHistory={(id) => void handleOpenHistory(id)}
       onCopyCommand={handleCopyCommand}

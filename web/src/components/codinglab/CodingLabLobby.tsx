@@ -12,6 +12,7 @@ import {
   ChevronRight,
   X,
   Clock,
+  Download,
 } from 'lucide-react';
 import { Button, Modal } from '../../ui';
 import { relativeTime } from '../../lib/format';
@@ -35,10 +36,12 @@ interface CodingLabLobbyProps {
   startingId: string | null;
   loadingHistoryId: string | null;
   settingUpDocker: boolean;
+  syncingChallenges: boolean;
   copiedCmd: string | null;
   briefChallenge: ChallengeManifest | null;
   onSetBriefChallenge: (ch: ChallengeManifest | null) => void;
   onRefresh: () => void;
+  onSyncChallenges: () => void;
   onLaunch: (ch: ChallengeManifest) => void;
   onOpenHistory: (sessionId: string) => void;
   onCopyCommand: (cmd: string) => void;
@@ -56,10 +59,12 @@ export const CodingLabLobby: React.FC<CodingLabLobbyProps> = ({
   startingId,
   loadingHistoryId,
   settingUpDocker,
+  syncingChallenges,
   copiedCmd,
   briefChallenge,
   onSetBriefChallenge,
   onRefresh,
+  onSyncChallenges,
   onLaunch,
   onOpenHistory,
   onCopyCommand,
@@ -193,6 +198,18 @@ export const CodingLabLobby: React.FC<CodingLabLobbyProps> = ({
               : dockerOK
                 ? `${status?.docker?.binary || 'docker'} ${status?.docker?.version?.split(',')[0] || ''}`.trim()
                 : 'Docker setup'}
+          </button>
+
+          <button
+            type="button"
+            onClick={onSyncChallenges}
+            disabled={syncingChallenges}
+            aria-label="Sync challenges from GitHub"
+            title="Sync challenges from GitHub"
+            className="h-7 px-2.5 rounded-control border border-hair bg-card hover:bg-card-hover hover:border-hair-strong text-[11.5px] font-medium text-ink-3 hover:text-ink inline-flex items-center gap-1.5 transition-colors disabled:opacity-50"
+          >
+            <Download className={`w-3.5 h-3.5 ${syncingChallenges ? 'animate-pulse' : ''}`} />
+            <span className="hidden sm:inline">{syncingChallenges ? 'Syncing…' : 'Sync'}</span>
           </button>
 
           <button
@@ -391,8 +408,26 @@ export const CodingLabLobby: React.FC<CodingLabLobbyProps> = ({
               ))}
             </div>
           ) : filteredChallenges.length === 0 ? (
-            <div className="rounded-card border border-hair bg-panel py-14 text-center text-[13px] text-ink-4">
-              {challenges.length === 0 ? 'No challenges found.' : 'No matching challenges.'}
+            <div className="rounded-card border border-hair bg-panel py-14 px-6 text-center space-y-3">
+              <div className="text-[13px] text-ink-3">
+                {challenges.length === 0
+                  ? 'No local challenges installed yet.'
+                  : 'No matching challenges.'}
+              </div>
+              {challenges.length === 0 && (
+                <div className="flex items-center justify-center">
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    loading={syncingChallenges}
+                    disabled={syncingChallenges}
+                    onClick={onSyncChallenges}
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Sync challenges from GitHub
+                  </Button>
+                </div>
+              )}
             </div>
           ) : (
             <div

@@ -344,6 +344,10 @@ func (s *Server) StartListener(ln net.Listener) error {
 	s.httpServer = httpSrv
 	s.mu.Unlock()
 
+	if s.codingLabMgr != nil {
+		s.codingLabMgr.SyncChallengesIfEmptyAsync()
+	}
+
 	// Modern Linux/macOS/Windows resolve *.localhost to ::1 (IPv6) as well as 127.0.0.1.
 	// Bind [::1]:<port> alongside 127.0.0.1:<port> so http://placement.localhost works on IPv6 too.
 	if s.host == "127.0.0.1" {

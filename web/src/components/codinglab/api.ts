@@ -188,6 +188,21 @@ export async function fetchChallenges(): Promise<ChallengeManifest[]> {
   return checkResponse(res);
 }
 
+export interface SyncChallengesResponse {
+  ok: boolean;
+  updated: boolean;
+  up_to_date: boolean;
+  count: number;
+  sha256: string;
+  challenges: ChallengeManifest[];
+}
+
+export async function syncChallenges(force = false): Promise<SyncChallengesResponse> {
+  const url = force ? '/api/codinglab/challenges/sync?force=1' : '/api/codinglab/challenges/sync';
+  const res = await fetch(url, { method: 'POST' });
+  return checkResponse(res);
+}
+
 export async function fetchSessions(): Promise<CodingSession[]> {
   const res = await fetch('/api/codinglab/sessions');
   return checkResponse(res);

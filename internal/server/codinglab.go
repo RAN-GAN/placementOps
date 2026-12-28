@@ -48,6 +48,7 @@ func (s *Server) codingLabHandler() http.Handler {
 	mux.HandleFunc("/api/codinglab/status", s.handleCodingLabStatus)
 	mux.HandleFunc("/api/codinglab/docker/setup", s.handleCodingLabDockerSetup)
 	mux.HandleFunc("/api/codinglab/challenges", s.handleCodingLabChallenges)
+	mux.HandleFunc("/api/codinglab/challenges/sync", s.handleCodingLabChallengesSync)
 	mux.HandleFunc("/api/codinglab/history", s.handleCodingLabHistory)
 	mux.HandleFunc("/api/codinglab/history/", s.handleCodingLabHistoryRoutes)
 	mux.HandleFunc("/api/codinglab/sessions", s.handleCodingLabSessions)
@@ -86,6 +87,38 @@ func (s *Server) handleCodingLabChallenges(w http.ResponseWriter, r *http.Reques
 		list = []*codinglab.Manifest{}
 	}
 	writeJSON(w, http.StatusOK, list)
+}
+
+func (s *Server) handleCodingLabChallengesSync(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	force := r.URL.Query().Get("force") == "1" || r.URL.Query().Get("force") == "true"
+	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
+	defer cancel()
+
+	res, err := s.codingLabMgr.SyncChallenges(ctx, force)
+	if err != nil {
+		http.Error(w, "failed to sync challenges: "+err.Error(), http.StatusBadGateway)
+		return
+	}
+	list, err := s.codingLabMgr.Registry().List()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if list == nil {
+		list = []*codinglab.Manifest{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":         true,
+		"updated":    res.Updated,
+		"up_to_date": res.UpToDate,
+		"count":      res.Count,
+		"sha256":     res.SHA256,
+		"challenges": list,
+	})
 }
 
 func (s *Server) handleCodingLabSessions(w http.ResponseWriter, r *http.Request) {

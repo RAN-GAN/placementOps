@@ -116,6 +116,9 @@ func (s *Server) handleCodingLabChallengesSync(w http.ResponseWriter, r *http.Re
 		"updated":    res.Updated,
 		"up_to_date": res.UpToDate,
 		"count":      res.Count,
+		"added":      res.Added,
+		"replaced":   res.Replaced,
+		"skipped":    res.Skipped,
 		"sha256":     res.SHA256,
 		"challenges": list,
 	})

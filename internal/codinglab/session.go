@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -215,11 +216,12 @@ type Manager struct {
 	registry    *Registry
 	docker      *DockerClient
 
-	mu       sync.RWMutex
-	syncMu   sync.Mutex
-	sessions map[string]*Session
-	stopCh   chan struct{}
-	stopOnce sync.Once
+	mu              sync.RWMutex
+	syncMu          sync.Mutex
+	syncLoopStarted bool
+	sessions        map[string]*Session
+	stopCh          chan struct{}
+	stopOnce        sync.Once
 }
 
 // ManagerConfig configures a Coding Lab Manager.
@@ -358,16 +360,46 @@ func (m *Manager) SyncChallenges(ctx context.Context, force bool) (*SyncResult, 
 	})
 }
 
-// SyncChallengesIfEmptyAsync fetches the remote challenge bundle in the background
-// only when no local challenges are currently discovered.
-func (m *Manager) SyncChallengesIfEmptyAsync() {
-	if list, err := m.registry.List(); err == nil && len(list) > 0 {
+// DefaultChallengeSyncInterval controls how often running servers re-check for
+// remote Coding Lab challenge updates.
+const DefaultChallengeSyncInterval = 6 * time.Hour
+
+// SyncChallengesAsync checks for remote challenge updates on startup and
+// periodically in the background while preserving user-added challenges.
+func (m *Manager) SyncChallengesAsync() {
+	m.mu.Lock()
+	if m.syncLoopStarted {
+		m.mu.Unlock()
 		return
 	}
-	go func() {
+	m.syncLoopStarted = true
+	m.mu.Unlock()
+
+	runOnce := func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 		defer cancel()
-		_, _ = m.SyncChallenges(ctx, false)
+		res, err := m.SyncChallenges(ctx, false)
+		if err != nil {
+			log.Printf("[codinglab] challenge auto-sync failed: %v", err)
+			return
+		}
+		if res.Updated {
+			log.Printf("[codinglab] challenge auto-sync updated %d added, %d refreshed, %d local kept (total %d)", res.Added, res.Replaced, res.Skipped, res.Count)
+		}
+	}
+
+	go func() {
+		runOnce()
+		ticker := time.NewTicker(DefaultChallengeSyncInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-m.stopCh:
+				return
+			case <-ticker.C:
+				runOnce()
+			}
+		}
 	}()
 }
 

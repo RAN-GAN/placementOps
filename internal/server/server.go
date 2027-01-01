@@ -345,7 +345,7 @@ func (s *Server) StartListener(ln net.Listener) error {
 	s.mu.Unlock()
 
 	if s.codingLabMgr != nil {
-		s.codingLabMgr.SyncChallengesIfEmptyAsync()
+		s.codingLabMgr.SyncChallengesAsync()
 	}
 
 	// Modern Linux/macOS/Windows resolve *.localhost to ::1 (IPv6) as well as 127.0.0.1.

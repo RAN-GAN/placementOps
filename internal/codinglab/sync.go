@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -17,6 +18,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 )
@@ -28,6 +30,7 @@ const (
 	challengesArchiveFile  = "challenges.tar.gz"
 	challengesChecksumFile = "challenges.sha256"
 	challengesStateFile    = ".challenges-sha256"
+	challengesManagedFile  = ".challenges-managed.json"
 
 	maxChecksumBytes  = 4 * 1024
 	maxArchiveBytes   = 10 * 1024 * 1024
@@ -49,6 +52,9 @@ type SyncResult struct {
 	Updated  bool   `json:"updated"`
 	UpToDate bool   `json:"up_to_date"`
 	Count    int    `json:"count"`
+	Added    int    `json:"added,omitempty"`
+	Replaced int    `json:"replaced,omitempty"`
+	Skipped  int    `json:"skipped,omitempty"`
 	SHA256   string `json:"sha256"`
 	Dir      string `json:"dir,omitempty"`
 }
@@ -83,7 +89,7 @@ func SyncChallenges(ctx context.Context, cfg SyncConfig) (*SyncResult, error) {
 
 	// Protect developer source checkouts from having local challenges/ replaced by the remote bundle.
 	if _, statErr := os.Stat(filepath.Join(dataDir, "go.mod")); statErr == nil && !cfg.Force {
-		if existing, listErr := NewRegistry(filepath.Join(dataDir, "challenges")).List(); listErr == nil {
+		if existing, listErr := NewRegistry(filepath.Join(dataDir, "challenges")).List(); listErr == nil && len(existing) > 0 {
 			return &SyncResult{
 				Updated:  false,
 				UpToDate: true,
@@ -151,21 +157,160 @@ func SyncChallenges(ctx context.Context, cfg SyncConfig) (*SyncResult, error) {
 		return nil, errors.New("downloaded challenges archive contains no valid challenges")
 	}
 
-	if err := swapDirAtomic(stageDir, destDir); err != nil {
+	managedPath := filepath.Join(stateDir, challengesManagedFile)
+	managed := loadManagedChallenges(managedPath)
+
+	added, replaced, skipped, nextManaged, err := mergeChallenges(stageDir, destDir, manifests, managed, cfg.Force)
+	if err != nil {
 		return nil, fmt.Errorf("install challenges directory: %w", err)
 	}
 
 	if err := os.MkdirAll(stateDir, 0o755); err == nil {
-		_ = os.WriteFile(statePath, []byte(actualSHA+"\n"), 0o644)
+		_ = saveManagedChallenges(managedPath, nextManaged)
+		_ = writeFileAtomic(statePath, []byte(actualSHA+"\n"), 0o644)
 	}
 
+	finalList, err := NewRegistry(destDir).List()
+	finalCount := len(manifests)
+	if err == nil {
+		finalCount = len(finalList)
+	}
+
+	updated := added+replaced > 0
 	return &SyncResult{
-		Updated:  true,
-		UpToDate: false,
-		Count:    len(manifests),
+		Updated:  updated,
+		UpToDate: !updated,
+		Count:    finalCount,
+		Added:    added,
+		Replaced: replaced,
+		Skipped:  skipped,
 		SHA256:   actualSHA,
 		Dir:      destDir,
 	}, nil
+}
+
+func challengeKey(m *Manifest) string {
+	return m.ID + "@" + m.Version
+}
+
+func loadManagedChallenges(path string) map[string]bool {
+	out := make(map[string]bool)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return out
+	}
+	var keys []string
+	if err := json.Unmarshal(data, &keys); err != nil {
+		return out
+	}
+	for _, k := range keys {
+		k = strings.TrimSpace(k)
+		if k != "" {
+			out[k] = true
+		}
+	}
+	return out
+}
+
+func saveManagedChallenges(path string, managed map[string]bool) error {
+	keys := make([]string, 0, len(managed))
+	for k, ok := range managed {
+		if ok {
+			keys = append(keys, k)
+		}
+	}
+	sort.Strings(keys)
+	data, err := json.MarshalIndent(keys, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(path, append(data, '\n'), 0o644)
+}
+
+func writeFileAtomic(dest string, data []byte, perm os.FileMode) error {
+	tmp := dest + ".tmp"
+	if err := os.WriteFile(tmp, data, perm); err != nil {
+		return err
+	}
+	return os.Rename(tmp, dest)
+}
+
+// mergeChallenges installs new remote challenges and refreshes previously synced
+// (managed) challenges inside destDir without deleting or overriding user-added
+// challenges.
+func mergeChallenges(stageDir, destDir string, remote []*Manifest, managed map[string]bool, force bool) (added, replaced, skipped int, nextManaged map[string]bool, err error) {
+	if err := os.MkdirAll(destDir, 0o755); err != nil {
+		return 0, 0, 0, nil, err
+	}
+
+	existingList, err := NewRegistry(destDir).List()
+	if err != nil {
+		return 0, 0, 0, nil, fmt.Errorf("list existing challenges: %w", err)
+	}
+	existingByKey := make(map[string]*Manifest, len(existingList))
+	for _, m := range existingList {
+		existingByKey[challengeKey(m)] = m
+	}
+
+	nextManaged = make(map[string]bool, len(remote))
+	for _, rm := range remote {
+		key := challengeKey(rm)
+		relDir, relErr := filepath.Rel(stageDir, rm.Dir)
+		if relErr != nil {
+			return added, replaced, skipped, nil, relErr
+		}
+		destPath := filepath.Join(destDir, relDir)
+		cleanDest := filepath.Clean(destPath)
+
+		existing, hasKey := existingByKey[key]
+		_, statErr := os.Stat(destPath)
+		destExists := statErr == nil
+		if statErr != nil && !os.IsNotExist(statErr) {
+			return added, replaced, skipped, nil, statErr
+		}
+
+		if !hasKey && !destExists {
+			if err := os.MkdirAll(filepath.Dir(destPath), 0o755); err != nil {
+				return added, replaced, skipped, nil, err
+			}
+			if err := swapDirAtomic(rm.Dir, destPath); err != nil {
+				return added, replaced, skipped, nil, err
+			}
+			added++
+			nextManaged[key] = true
+			continue
+		}
+
+		// Preserve user-added/unmanaged challenges (and avoid duplicating an id@version
+		// that already lives in a different directory).
+		if !managed[key] && !force {
+			skipped++
+			continue
+		}
+		if hasKey && filepath.Clean(existing.Dir) != cleanDest {
+			if !managed[key] {
+				skipped++
+				continue
+			}
+			if err := swapDirAtomic(rm.Dir, existing.Dir); err != nil {
+				return added, replaced, skipped, nil, err
+			}
+			replaced++
+			nextManaged[key] = true
+			continue
+		}
+
+		if err := os.MkdirAll(filepath.Dir(destPath), 0o755); err != nil {
+			return added, replaced, skipped, nil, err
+		}
+		if err := swapDirAtomic(rm.Dir, destPath); err != nil {
+			return added, replaced, skipped, nil, err
+		}
+		replaced++
+		nextManaged[key] = true
+	}
+
+	return added, replaced, skipped, nextManaged, nil
 }
 
 func validateSyncBaseURL(raw string) error {

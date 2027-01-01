@@ -283,6 +283,20 @@ export async function renameFile(
   await checkResponse(res);
 }
 
+export async function resetFile(
+  sessionId: string,
+  token: string,
+  filePath: string,
+): Promise<string> {
+  const res = await fetch(`/api/codinglab/sessions/${encodeURIComponent(sessionId)}/file/reset`, {
+    method: 'POST',
+    headers: tokenHeaders(token, { 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ path: filePath }),
+  });
+  const data = await checkResponse<{ ok: boolean; path: string; content: string }>(res);
+  return data.content;
+}
+
 export async function createDir(sessionId: string, token: string, dirPath: string): Promise<void> {
   const res = await fetch(`/api/codinglab/sessions/${encodeURIComponent(sessionId)}/mkdir`, {
     method: 'POST',

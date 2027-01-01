@@ -31,6 +31,7 @@ import {
   fetchTree,
   readFile,
   renameFile,
+  resetFile,
   runTests,
   setupDocker,
   startSession,
@@ -79,6 +80,7 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({ onSessionActiveCha
   const [tabs, setTabs] = useState<OpenTab[]>([]);
   const [activePath, setActivePath] = useState<string | null>(null);
   const [savingFile, setSavingFile] = useState(false);
+  const [resettingFile, setResettingFile] = useState(false);
 
   const [attempts, setAttempts] = useState<TestAttempt[]>([]);
   const [runningTests, setRunningTests] = useState(false);
@@ -315,6 +317,27 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({ onSessionActiveCha
       push(err instanceof Error ? err.message : `Failed to save ${filePath}`, 'error');
     } finally {
       setSavingFile(false);
+    }
+  };
+
+  const handleResetTab = async (filePath: string) => {
+    if (!session || !token) return;
+    if (!window.confirm(`Reset "${filePath}" back to the original challenge version? This will discard your changes to this file.`)) {
+      return;
+    }
+    setResettingFile(true);
+    try {
+      const original = await resetFile(session.id, token, filePath);
+      setTabs((prev) =>
+        prev.map((t) =>
+          t.path === filePath ? { ...t, content: original, savedContent: original } : t,
+        ),
+      );
+      push(`Reset ${filePath} to original`, 'success');
+    } catch (err) {
+      push(err instanceof Error ? err.message : `Failed to reset ${filePath}`, 'error');
+    } finally {
+      setResettingFile(false);
     }
   };
 
@@ -654,10 +677,12 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({ onSessionActiveCha
                 tabs={tabs}
                 activePath={activePath}
                 saving={savingFile}
+                resetting={resettingFile}
                 onSelectTab={setActivePath}
                 onCloseTab={handleCloseTab}
                 onChangeContent={handleChangeContent}
                 onSaveTab={(p) => void handleSaveTab(p)}
+                onResetTab={(p) => void handleResetTab(p)}
                 onQuickOpen={() => setQuickOpen(true)}
               />
             </div>

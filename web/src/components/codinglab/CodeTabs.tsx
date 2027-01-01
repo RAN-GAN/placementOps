@@ -6,7 +6,7 @@ import { indentWithTab } from '@codemirror/commands';
 import { syntaxHighlighting } from '@codemirror/language';
 import { javascript } from '@codemirror/lang-javascript';
 import { json } from '@codemirror/lang-json';
-import { Save, X, FileCode2, Search } from 'lucide-react';
+import { Save, RotateCcw, X, FileCode2, Search } from 'lucide-react';
 import { Button } from '../../ui';
 import { softDarkEditorTheme, softDarkHighlight } from '../../lib/editorTheme';
 import { getFileAccentClass } from './labUtils';
@@ -21,10 +21,12 @@ interface CodeTabsProps {
   tabs: OpenTab[];
   activePath: string | null;
   saving?: boolean;
+  resetting?: boolean;
   onSelectTab: (path: string) => void;
   onCloseTab: (path: string) => void;
   onChangeContent: (path: string, content: string) => void;
   onSaveTab: (path: string) => void;
+  onResetTab?: (path: string) => void;
   onQuickOpen?: () => void;
 }
 
@@ -40,10 +42,12 @@ export const CodeTabs: React.FC<CodeTabsProps> = ({
   tabs,
   activePath,
   saving = false,
+  resetting = false,
   onSelectTab,
   onCloseTab,
   onChangeContent,
   onSaveTab,
+  onResetTab,
   onQuickOpen,
 }) => {
   const hostRef = useRef<HTMLDivElement | null>(null);
@@ -181,11 +185,24 @@ export const CodeTabs: React.FC<CodeTabsProps> = ({
 
         {activeTab && (
           <div className="px-2 shrink-0 flex items-center gap-1.5 border-l border-hair h-full bg-panel">
+            {onResetTab && (
+              <Button
+                variant="ghost"
+                size="xs"
+                loading={resetting}
+                disabled={saving || resetting}
+                title="Reset file to original challenge state"
+                onClick={() => onResetTab(activeTab.path)}
+              >
+                <RotateCcw className="w-3 h-3" />
+                Reset
+              </Button>
+            )}
             <Button
               variant={activeIsDirty ? 'primary' : 'ghost'}
               size="xs"
               loading={saving}
-              disabled={!activeIsDirty || saving}
+              disabled={!activeIsDirty || saving || resetting}
               onClick={() => onSaveTab(activeTab.path)}
             >
               <Save className="w-3 h-3" />

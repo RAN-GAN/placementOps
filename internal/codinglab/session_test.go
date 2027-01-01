@@ -278,3 +278,59 @@ func TestSubmitSessionIdempotent(t *testing.T) {
 		t.Fatalf("expected idempotent report output")
 	}
 }
+
+func TestSessionResetFileAndCompileErrorSummary(t *testing.T) {
+	dir := t.TempDir()
+	repo := filepath.Join(dir, "repository")
+	if err := os.MkdirAll(filepath.Join(repo, "src"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(repo, "src", "App.java")
+	if err := os.WriteFile(target, []byte("class App { int v = 1; }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	baseSHA, err := InitBaseline(repo)
+	if err != nil {
+		t.Fatalf("InitBaseline failed: %v", err)
+	}
+	if err := os.WriteFile(target, []byte("class App { broken syntax\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	sess := &Session{
+		ID:       "cl-reset1",
+		BaseSHA:  baseSHA,
+		dir:      dir,
+		manifest: &Manifest{HideInExplorer: []string{"src/test/**"}},
+	}
+
+	restored, err := sess.ResetFile("src/App.java")
+	if err != nil {
+		t.Fatalf("ResetFile failed: %v", err)
+	}
+	if restored != "class App { int v = 1; }\n" {
+		t.Fatalf("unexpected restored content: %q", restored)
+	}
+	onDisk, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(onDisk) != restored {
+		t.Fatalf("expected disk content %q, got %q", restored, string(onDisk))
+	}
+	if _, err := sess.ResetFile("../secret"); err == nil {
+		t.Fatalf("expected path traversal reset rejected")
+	}
+	if _, err := sess.ResetFile("src/test/HiddenTest.java"); err == nil {
+		t.Fatalf("expected hidden path reset rejected")
+	}
+
+	mvnOut := `[INFO] --- compiler:3.14.1:compile (default-compile) @ tasks ---
+[ERROR] COMPILATION ERROR :
+[ERROR] /tmp/eval-build/src/main/java/TaskController.java:[46,47] incompatible types: TaskResponse cannot be converted to java.net.URI
+[INFO] BUILD FAILURE`
+	msg := summarizeTestRunError("JUnit XML", os.ErrNotExist, mvnOut, ExecResult{ExitCode: 1}, os.ErrNotExist)
+	if !strings.Contains(msg, "Compilation failed") || !strings.Contains(msg, "TaskController.java:[46,47]") {
+		t.Fatalf("unexpected compile error summary: %q", msg)
+	}
+}

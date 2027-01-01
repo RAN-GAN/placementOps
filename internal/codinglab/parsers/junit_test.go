@@ -72,6 +72,9 @@ func TestParseJUnitXMLErrorElementAndEmpty(t *testing.T) {
 	if _, err := ParseJUnitXML([]byte("   ")); err == nil {
 		t.Fatalf("expected error for empty input")
 	}
+	if _, err := ParseJUnitXML([]byte("<testsuites>\n</testsuites>")); err == nil {
+		t.Fatalf("expected error for empty testsuites wrapper")
+	}
 
 	raw := `<testsuite name="com.example.ErrTest" tests="1" errors="1" skipped="0" failures="0" time="0.05">
   <testcase name="boom" classname="com.example.ErrTest" time="0.05">

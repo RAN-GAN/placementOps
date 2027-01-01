@@ -54,6 +54,19 @@ func CollectPatch(repoDir, baseSHA string) (patch string, untracked []string, er
 	return patch, untracked, nil
 }
 
+// ReadBaselineFile returns the contents of relPath as committed at baseSHA.
+func ReadBaselineFile(repoDir, baseSHA, relPath string) (string, error) {
+	if strings.TrimSpace(baseSHA) == "" {
+		return "", fmt.Errorf("missing baseline SHA")
+	}
+	spec := strings.TrimSpace(baseSHA) + ":" + strings.TrimPrefix(relPath, "/")
+	content, err := runGitOutput(repoDir, "show", spec)
+	if err != nil {
+		return "", fmt.Errorf("git show %s: %w", spec, err)
+	}
+	return content, nil
+}
+
 func runGit(dir string, args ...string) error {
 	_, err := runGitOutput(dir, args...)
 	return err

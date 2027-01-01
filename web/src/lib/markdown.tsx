@@ -43,7 +43,7 @@ function renderInline(text: string): React.ReactNode[] {
       nodes.push(
         <code
           key={key++}
-          className="rounded border border-hair bg-panel px-1.5 py-px font-mono text-[12.5px] text-ink"
+          className="rounded border border-hair bg-panel px-1.5 py-px font-mono text-[12.5px] text-ink [overflow-wrap:anywhere]"
         >
           {token.slice(1, -1)}
         </code>,
@@ -237,7 +237,7 @@ function renderBlock(block: Block, key: number): React.ReactNode {
       return (
         <pre
           key={key}
-          className="overflow-x-auto rounded-control border border-hair bg-editor p-3.5 font-mono text-[12.5px] leading-[1.6] text-ink-2"
+          className="overflow-x-auto whitespace-pre-wrap [overflow-wrap:anywhere] rounded-control border border-hair bg-editor p-3.5 font-mono text-[12.5px] leading-[1.6] text-ink-2"
         >
           <code>{block.code}</code>
         </pre>

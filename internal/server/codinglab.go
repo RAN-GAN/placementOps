@@ -238,6 +238,8 @@ func (s *Server) handleCodingLabSessionRoutes(w http.ResponseWriter, r *http.Req
 		s.handleCodingLabFile(w, r, sess)
 	case "file/rename":
 		s.handleCodingLabFileRename(w, r, sess)
+	case "file/reset":
+		s.handleCodingLabFileReset(w, r, sess)
 	case "mkdir":
 		s.handleCodingLabMkdir(w, r, sess)
 	case "tests/run":
@@ -393,6 +395,34 @@ func (s *Server) handleCodingLabFileRename(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handleCodingLabFileReset(w http.ResponseWriter, r *http.Request, sess *codinglab.Session) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var body struct {
+		Path string `json:"path"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&body); err != nil {
+		http.Error(w, "invalid request body: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	content, err := sess.ResetFile(body.Path)
+	if err != nil {
+		if errors.Is(err, codinglab.ErrPathForbidden) {
+			http.Error(w, err.Error(), http.StatusForbidden)
+			return
+		}
+		if strings.Contains(err.Error(), "does not exist in the original challenge baseline") {
+			http.Error(w, err.Error(), http.StatusNotFound)
+			return
+		}
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "path": body.Path, "content": content})
 }
 
 func (s *Server) handleCodingLabMkdir(w http.ResponseWriter, r *http.Request, sess *codinglab.Session) {

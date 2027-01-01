@@ -786,8 +786,43 @@ func (s *Session) SubscribeChanges() (<-chan []string, func()) {
 	return w.Subscribe()
 }
 
+// ResetFile restores relPath in the session workspace to its baseline commit contents
+// using an in-place write so container file watchers keep tracking the inode.
+func (s *Session) ResetFile(relPath string) (string, error) {
+	wfs, err := s.Workspace()
+	if err != nil {
+		return "", err
+	}
+	_, cleanRel, err := wfs.safePath(relPath)
+	if err != nil {
+		return "", err
+	}
+
+	s.mu.Lock()
+	baseSHA := s.BaseSHA
+	repoDir := filepath.Join(s.dir, "repository")
+	s.mu.Unlock()
+
+	if strings.TrimSpace(baseSHA) == "" {
+		return "", fmt.Errorf("session has no baseline snapshot")
+	}
+	content, err := ReadBaselineFile(repoDir, baseSHA, cleanRel)
+	if err != nil {
+		return "", fmt.Errorf("file does not exist in the original challenge baseline: %w", err)
+	}
+	if err := wfs.Write(cleanRel, content); err != nil {
+		return "", err
+	}
+
+	s.mu.Lock()
+	s.appendEvent("file_reset", map[string]any{"path": cleanRel})
+	s.mu.Unlock()
+	return content, nil
+}
+
 // OpenTerminal starts an interactive PTY shell inside the running service container.
-// For the workspace service it always runs as non-root `node` so locked tests remain unreadable.
+// When service is the workspace service, leave user empty so Docker uses the image's
+// configured non-root USER (e.g. `node` for Node images, `dev` for Spring Boot images).
 func (m *Manager) OpenTerminal(ctx context.Context, id, service string, cols, rows uint16) (PTYProcess, error) {
 	sess, err := m.GetSession(id)
 	if err != nil {
@@ -807,12 +842,8 @@ func (m *Manager) OpenTerminal(ctx context.Context, id, service string, cols, ro
 	if _, ok := manifest.Services[service]; !ok {
 		return nil, fmt.Errorf("unknown service %q", service)
 	}
-	user := ""
-	if service == manifest.WorkspaceService {
-		user = "node"
-	}
 	sess.LogTerminalOpened()
-	return m.docker.StartPTY(ctx, env.Project, env.ComposeFiles, service, user, "sh", cols, rows)
+	return m.docker.StartPTY(ctx, env.Project, env.ComposeFiles, service, "", "sh", cols, rows)
 }
 
 // OpenLogs streams stdout/stderr logs of a service in the running session stack.
@@ -1060,9 +1091,11 @@ func (m *Manager) ListSessionTests(id string) ([]*TestAttempt, error) {
 				}
 				if r.RawPath != "" {
 					if raw, err := os.ReadFile(r.RawPath); err == nil {
-						if parsed, err := parsers.ParseJestJSON(raw); err == nil {
+						if parsed, err := parseRawReport(r.RawPath, raw); err == nil {
 							ta.Result = parsed
 							ta.Success = parsed.Success
+						} else if ta.Total == 0 {
+							ta.Error = err.Error()
 						}
 					}
 				}
@@ -1073,6 +1106,13 @@ func (m *Manager) ListSessionTests(id string) ([]*TestAttempt, error) {
 	}
 
 	return loadAttemptsFromDisk(dir), nil
+}
+
+func parseRawReport(rawPath string, raw []byte) (*parsers.TestResult, error) {
+	if strings.HasSuffix(strings.ToLower(rawPath), ".xml") {
+		return parsers.ParseJUnitXML(raw)
+	}
+	return parsers.ParseJestJSON(raw)
 }
 
 func loadAttemptsFromDisk(sessionDir string) []*TestAttempt {
@@ -1087,14 +1127,16 @@ func loadAttemptsFromDisk(sessionDir string) []*TestAttempt {
 	var out []*TestAttempt
 	var prev *parsers.TestResult
 	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasPrefix(entry.Name(), "attempt-") || !strings.HasSuffix(entry.Name(), ".json") {
+		name := entry.Name()
+		if entry.IsDir() || !strings.HasPrefix(name, "attempt-") || (!strings.HasSuffix(name, ".json") && !strings.HasSuffix(name, ".xml")) {
 			continue
 		}
+		ext := filepath.Ext(name)
 		var attemptNum int
-		if _, err := fmt.Sscanf(entry.Name(), "attempt-%d.json", &attemptNum); err != nil || attemptNum <= 0 {
+		if _, err := fmt.Sscanf(name, "attempt-%d"+ext, &attemptNum); err != nil || attemptNum <= 0 {
 			continue
 		}
-		fullPath := filepath.Join(resultsDir, entry.Name())
+		fullPath := filepath.Join(resultsDir, name)
 		raw, err := os.ReadFile(fullPath)
 		if err != nil {
 			continue
@@ -1110,7 +1152,7 @@ func loadAttemptsFromDisk(sessionDir string) []*TestAttempt {
 			RawPath:     fullPath,
 			CreatedAt:   created,
 		}
-		if parsed, err := parsers.ParseJestJSON(raw); err == nil {
+		if parsed, err := parseRawReport(fullPath, raw); err == nil {
 			ta.Result = parsed
 			ta.Passed = parsed.Passed
 			ta.Failed = parsed.Failed

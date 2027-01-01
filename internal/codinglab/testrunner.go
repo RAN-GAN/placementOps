@@ -95,27 +95,74 @@ func RunTests(
 	case "jest-json", "":
 		parsed, err := parsers.ParseJestJSON([]byte(rawReport))
 		if err != nil {
-			ta.Error = fmt.Sprintf("failed to parse Jest JSON output: %v", err)
-			if execErr != nil {
-				ta.Error += fmt.Sprintf(" (exec error: %v)", execErr)
-			}
+			ta.Error = summarizeTestRunError("Jest JSON", err, combined, execRes, execErr)
 			return ta, nil
 		}
 		applyParsedTestResult(ta, parsed, prev)
+		if ta.Total == 0 && (execErr != nil || execRes.ExitCode != 0) {
+			ta.Success = false
+			ta.Error = summarizeTestRunError("Jest JSON", fmt.Errorf("no test cases executed"), combined, execRes, execErr)
+		}
 	case "junit-xml", "junit":
 		parsed, err := parsers.ParseJUnitXML([]byte(rawReport))
 		if err != nil {
-			ta.Error = fmt.Sprintf("failed to parse JUnit XML output: %v", err)
-			if execErr != nil {
-				ta.Error += fmt.Sprintf(" (exec error: %v)", execErr)
-			}
+			ta.Error = summarizeTestRunError("JUnit XML", err, combined, execRes, execErr)
 			return ta, nil
 		}
 		applyParsedTestResult(ta, parsed, prev)
+		if ta.Total == 0 && (execErr != nil || execRes.ExitCode != 0) {
+			ta.Success = false
+			ta.Error = summarizeTestRunError("JUnit XML", fmt.Errorf("no test cases executed"), combined, execRes, execErr)
+		}
 	default:
 		ta.Error = fmt.Sprintf("unsupported test format %q", manifest.TestRunner.Format)
 	}
 	return ta, nil
+}
+
+func summarizeTestRunError(format string, parseErr error, combined string, execRes ExecResult, execErr error) string {
+	// Detect Maven/javac compilation failures explicitly so learners see the root cause immediately.
+	if strings.Contains(combined, "COMPILATION ERROR") || strings.Contains(combined, "Compilation failure") {
+		if detail := extractFirstErrorLine(combined); detail != "" {
+			return fmt.Sprintf("Compilation failed before tests could run: %s", detail)
+		}
+		return "Compilation failed before tests could run — see Console Output below."
+	}
+	if execErr != nil || execRes.ExitCode != 0 {
+		msg := fmt.Sprintf("Test run exited before producing %s results: %v", format, parseErr)
+		if detail := extractFirstErrorLine(combined); detail != "" {
+			msg = fmt.Sprintf("Test run failed before producing results: %s", detail)
+		} else if execErr != nil {
+			msg += fmt.Sprintf(" (exec error: %v)", execErr)
+		}
+		return msg
+	}
+	return fmt.Sprintf("failed to parse %s output: %v", format, parseErr)
+}
+
+func extractFirstErrorLine(output string) string {
+	for _, line := range strings.Split(output, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "[ERROR] /") {
+			return strings.TrimPrefix(trimmed, "[ERROR] ")
+		}
+	}
+	for _, line := range strings.Split(output, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "[ERROR] ") {
+			body := strings.TrimSpace(strings.TrimPrefix(trimmed, "[ERROR] "))
+			if body != "" &&
+				body != "COMPILATION ERROR :" &&
+				!strings.HasPrefix(body, "-> [Help") &&
+				!strings.HasPrefix(body, "To see the full") &&
+				!strings.HasPrefix(body, "Re-run Maven") &&
+				!strings.HasPrefix(body, "For more information") &&
+				!strings.HasPrefix(body, "[Help ") {
+				return body
+			}
+		}
+	}
+	return ""
 }
 
 func applyParsedTestResult(ta *TestAttempt, parsed *parsers.TestResult, prev *parsers.TestResult) {

@@ -169,6 +169,9 @@ func ParseJUnitXML(raw []byte) (*TestResult, error) {
 	}
 
 	res.DurationMS = totalDurMS
+	if res.Total == 0 {
+		return nil, fmt.Errorf("no test cases found in junit xml output")
+	}
 	res.Success = res.Total > 0 && res.Failed == 0 && res.FailedSuites == 0
 	return res, nil
 }

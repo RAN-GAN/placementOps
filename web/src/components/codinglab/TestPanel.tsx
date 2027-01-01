@@ -82,12 +82,19 @@ export const TestPanel: React.FC<TestPanelProps> = ({
             {/* Apple-clean summary card with thin progress bar */}
             <div className="rounded-card border border-hair bg-card p-3 space-y-2">
               <div className="flex items-baseline justify-between gap-2">
-                <div className="flex items-baseline gap-1.5 tabular-nums">
-                  <span className="text-[18px] font-semibold text-ink leading-none">
-                    {active.passed}
-                  </span>
-                  <span className="text-[12px] text-ink-4">/ {active.total} passed</span>
-                </div>
+                {active.total === 0 && active.error ? (
+                  <div className="flex items-center gap-1.5 text-[14px] font-semibold text-bad leading-none">
+                    <XCircle className="w-4 h-4 shrink-0" />
+                    <span>No tests ran</span>
+                  </div>
+                ) : (
+                  <div className="flex items-baseline gap-1.5 tabular-nums">
+                    <span className="text-[18px] font-semibold text-ink leading-none">
+                      {active.passed}
+                    </span>
+                    <span className="text-[12px] text-ink-4">/ {active.total} passed</span>
+                  </div>
+                )}
                 <span className="font-mono text-[10.5px] text-ink-4 tabular-nums">
                   #{active.attempt} · {active.duration_ms}ms
                 </span>
@@ -147,7 +154,7 @@ export const TestPanel: React.FC<TestPanelProps> = ({
                       }`}
                     >
                       <span className={`w-1.5 h-1.5 rounded-full ${attOk ? 'bg-ok' : 'bg-bad'}`} />
-                      #{att.attempt} · {att.passed}/{att.total}
+                      #{att.attempt} · {att.total === 0 && att.error ? 'error' : `${att.passed}/${att.total}`}
                     </button>
                   );
                 })}
